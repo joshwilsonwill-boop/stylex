@@ -1,4 +1,4 @@
-//! Ported from the earlier SWC-based implementation (`crates/stylex-js/src/exact_pow.rs`), our own MIT code.
+//! Ported from the previous version (`crates/stylex-js/src/exact_pow.rs`), our own MIT code.
 //!
 //! The correctly rounded value of `|x|^y`, with how close the exact power
 //! sits to a rounding midpoint, from 256-bit fixed-point logarithm and

@@ -860,7 +860,7 @@ const OBJECT_METHODS: &[&str] = &["toString", "valueOf", "hasOwnProperty"];
 /// True when `this[name]` is a built-in method in JS.
 pub fn has_method(this: &Val, name: &str) -> bool {
   match this {
-    // `localeCompare` on ASCII text only: other text needs ICU's collation tables (A24).
+    // `localeCompare` on ASCII text only: other text needs ICU's collation tables.
     Val::Str(s) if name == "localeCompare" => s.is_ascii(),
     Val::Str(_) => {
       (STRING_METHODS.contains(&name) && host_has("String.prototype", name))
@@ -1088,7 +1088,7 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
         ));
       }
       // Latin-1 text has no combining marks, so NFC leaves it as it is; other forms and other
-      // text need Unicode's tables (A24).
+      // text need Unicode's tables.
       let latin1 = s.chars().all(|c| (c as u32) < 0x100);
       if !(s.is_ascii() || (latin1 && form == "NFC")) {
         return type_error("normalize() of non-ASCII text is not supported".into());

@@ -1,4 +1,4 @@
-// Real Babel behaviors that the earlier SWC-based implementation had and this compiler once missed:
+// Real Babel behaviors that the previous version had and this compiler once missed:
 // empty `[]` fallbacks, the `<length-percentage>` syntax name, `defaultMarker()`, and the
 // legacy `stylex()` call.
 

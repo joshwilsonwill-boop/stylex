@@ -1,4 +1,4 @@
-//! The compiler thread, after the earlier SWC-based implementation's `src/node.rs`.
+//! The compiler thread, after the previous version's `src/node.rs`.
 //!
 //! Transforms recurse over the syntax tree deeper than a JS thread's stack allows (a Node worker
 //! has 4 MiB, and V8 leaves native code about 192 KiB past its own limit). So each JS thread gets
@@ -27,7 +27,7 @@ use crate::value::Val;
 pub const COMPILER_STACK_SIZE: usize = 512 * 1024 * 1024;
 
 /// Stack an operation needs left on the calling JS thread, or it throws V8's RangeError
-/// message: V8's own stack check does not cover native frames (the earlier SWC-based implementation's `ensure_js_stack`).
+/// message: V8's own stack check does not cover native frames (the previous version's `ensure_js_stack`).
 pub const MIN_JS_THREAD_STACK: usize = 256 * 1024;
 
 pub fn ensure_js_stack() -> Result<()> {

@@ -1032,7 +1032,7 @@ mod normalize_css_property_value_tests {
     assert_eq!(result, "@");
   }
 
-  /// Babel's plugin prints `}`, `{`, `;` and an unclosed `/*` as written (oxs: the earlier SWC-based implementation refused
+  /// Babel's plugin prints `}`, `{`, `;` and an unclosed `/*` as written (oxs: the previous version refused
   /// them). Expected values are Babel's.
   #[test]
   fn rule_breaking_values_are_kept_like_babel() {
@@ -1746,7 +1746,7 @@ mod colon_prefixed_property_tests {
   use crate::css::common::normalize_css_property_value;
   use crate::css::tests::support::default_options;
 
-  /// A braced value is kept as written, as Babel's plugin does (oxs: the earlier SWC-based implementation refused it).
+  /// A braced value is kept as written, as Babel's plugin does (oxs: the previous version refused it).
   #[test]
   fn keeps_a_braced_value_under_a_pseudo_key() {
     assert_eq!(

@@ -1,6 +1,6 @@
 //! The pre-parse bound that keeps the parsers within their stack.
 //!
-//! Ported from the earlier SWC-based implementation's `stylex-frontend-oxc/src/limits.rs`. oxc's parser and Flow's have no
+//! Ported from the previous version's `stylex-frontend-oxc/src/limits.rs`. oxc's parser and Flow's have no
 //! recursion guard, so deeply nested input could overflow the compiler thread's stack before
 //! the post-parse nesting check (`nesting.rs`) sees the tree. [`scan`] runs before parsing on
 //! input long enough to exhaust the stack (each level of recursion takes at least one byte). It

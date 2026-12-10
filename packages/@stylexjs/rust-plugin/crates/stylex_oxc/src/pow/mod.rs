@@ -125,7 +125,7 @@ mod tests {
 
   #[test]
   fn the_builds_round_as_v8_does() {
-    // From the earlier SWC-based implementation's tests: plain fdlibm (V8 without FMA) and GCC's fused build differ here.
+    // From the previous version's tests: plain fdlibm (V8 without FMA) and GCC's fused build differ here.
     let (x, y) = (4.122116227630333e-8, -0.5889129638671875);
     assert_eq!(fdlibm::pow(x, y), 22338.367495174356);
     assert_eq!(fdlibm::pow_fused(x, y), 22338.36749517436);

@@ -17,6 +17,11 @@ process.on('message', (msg) => {
   } catch (e) {
     result = { primary: 'harness-error', kinds: ['harness-error'], error: String(e && e.stack) };
   }
-  process.send({ id: msg.id, result });
+  try {
+    process.send({ id: msg.id, result });
+  } catch {
+    // Options with functions (custom module resolution) cannot cross IPC. Send them as text.
+    process.send({ id: msg.id, result: JSON.parse(JSON.stringify(result, (_k, v) => (typeof v === 'function' ? `[function ${v.name || 'anonymous'}]` : v))) });
+  }
 });
 process.send({ ready: true });

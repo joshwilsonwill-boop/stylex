@@ -1,4 +1,4 @@
-//! oxs: a StyleX compiler on oxc. See OWNERS.md at the repo root for who owns which module.
+//! oxs: a StyleX compiler on oxc.
 //!
 //! Flow of one file: `parse` -> `imports` (scope) -> `transform` pass 1 (`api/*` for top-level
 //! declarations) -> pass 2 (`api::props`, nested creates, DCE references) -> `emit` (splice,

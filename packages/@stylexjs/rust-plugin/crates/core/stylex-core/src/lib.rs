@@ -8,7 +8,7 @@
 //! One [`StyleXCore`] lives for one file compile. It owns the options, a per-file value cache
 //! and the rules collected so far, in registration order (Babel's `metadata.stylex`).
 //!
-//! The logic is the earlier SWC-based implementation's (`stylex-transform/src/shared/transformers/*` and the utilities they
+//! The logic is the previous version's (`stylex-transform/src/shared/transformers/*` and the utilities they
 //! call), ported from `Expr` to [`Value`]; every CSS decision goes through the vendored
 //! `stylex-css` crate unchanged.
 
@@ -45,7 +45,7 @@ pub use stylex_enums::{
 pub use stylex_structures::stylex_state_options::StyleXStateOptions;
 
 /// The Babel plugin's defaults on stylex main (`default-options.js`). They differ from
-/// `StyleXStateOptions::default()` (and from the earlier SWC-based implementation, based on 2026-11-13) in one place:
+/// `StyleXStateOptions::default()` (and from the previous version, based on 2026-11-13) in one place:
 /// `styleResolution` became `application-order` in facebook/stylex#2056 (2026-11-18).
 pub fn babel_main_defaults() -> StyleXStateOptions {
   StyleXStateOptions::default().with_style_resolution(StyleResolution::ApplicationOrder)
@@ -56,7 +56,7 @@ pub use stylex_stylesheet::{
 };
 pub use stylex_value::{Object, OpaqueId, Value, object_from_js_entries};
 
-/// A StyleX compile error: the earlier SWC-based implementation's message, without a source location (the front end owns
+/// A StyleX compile error: the previous version's message, without a source location (the front end owns
 /// spans and adds the frame).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoreError {
@@ -73,7 +73,7 @@ impl std::error::Error for CoreError {}
 
 pub type CoreResult<T> = Result<T, CoreError>;
 
-/// Runs a body that reports errors the way the earlier SWC-based implementation does (`stylex_panic!`) and turns the panic
+/// Runs a body that reports errors the way the previous version does (`stylex_panic!`) and turns the panic
 /// into a [`CoreError`]. The vendored crates panic on invalid input; this keeps the boundary
 /// a plain `Result`.
 fn guarded<T>(body: impl FnOnce() -> T) -> CoreResult<T> {
@@ -113,10 +113,10 @@ pub struct CompiledNamespace {
 
 impl CompiledNamespace {
   /// The dynamic leaf whose value decides whether `class_name` applies: the leaf whose key
-  /// path equals the class's original path (the earlier SWC-based implementation's `class_names_for_prop`). A front end
+  /// path equals the class's original path (the previous version's `class_names_for_prop`). A front end
   /// guards the class with `expr != null` unless the expression cannot be nullish.
   /// Not covered: `styleResolution: 'legacy-expand-shorthands'` re-keys leaves first
-  /// (the earlier SWC-based implementation's `legacy_expand_shorthands`), and rules whose `var()` points at a leaf with an
+  /// (the previous version's `legacy_expand_shorthands`), and rules whose `var()` points at a leaf with an
   /// explicit nullish fallback; both stay front-end work for now.
   pub fn controlling_leaf(&self, class_name: &str) -> Option<&DynamicLeaf> {
     let path = self.class_paths.get(class_name)?.join("_");
@@ -149,7 +149,7 @@ impl CompiledNamespace {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CreateOutput {
   pub namespaces: IndexMap<String, CompiledNamespace>,
-  /// Rules this call added, in order, duplicates dropped (first wins, as the earlier SWC-based implementation's map does).
+  /// Rules this call added, in order, duplicates dropped (first wins, as the previous version's map does).
   pub rules: Vec<RuleEntry>,
 }
 
@@ -227,7 +227,7 @@ impl StyleXCore {
 
   /// `file_name//export_name`, the id `defineVars`/`defineConsts`/`defineMarker` hash.
   /// `file_name` is the front end's hashing name (relative to the package or root, per
-  /// `unstable_moduleResolution`; see the earlier SWC-based implementation's `get_filename_for_hashing`).
+  /// `unstable_moduleResolution`; see the previous version's `get_filename_for_hashing`).
   pub fn export_id(file_name: &str, export_name: &str) -> String {
     gen_file_based_identifier(file_name, export_name, None)
   }
@@ -325,7 +325,7 @@ impl StyleXCore {
       out.namespaces.insert(namespace_name.clone(), compiled);
     }
 
-    // Dynamic leaves get an `@property` rule after the class rules (the earlier SWC-based implementation's
+    // Dynamic leaves get an `@property` rule after the class rules (the previous version's
     // `injected_inherit_styles`); pseudo elements read the variable by inheritance.
     for compiled in out.namespaces.values() {
       for leaf in compiled.dynamic.iter().flatten() {

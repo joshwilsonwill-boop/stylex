@@ -59,8 +59,9 @@ was smaller than adapting it.
     no parser reads back, so the outputs cannot be compared. oxs keeps the declaration.
   - StyleX's own Flow sources: 260 of 260 identical.
   - React `packages/*/src`: 1,415 of 1,415 identical.
-  - A private corpus of 4,000 Flow files from a large product codebase (`tests/private/run.cjs`,
-    counts only): 4,000 of 4,000 identical in prod and in dev options.
+  - A private corpus of 8,000 Flow files from a large product codebase (`tests/private/run.cjs`,
+    counts only): 7,995 of the 7,998 that Babel compiles are identical, in prod and in dev
+    options.
 - Lowering vs hermes-parser (`tests/flow/fuzz-lower.cjs`): 4,000 random `match`, `component`
   and `hook` programs, 2,885 identical after normalization, 0 different, 1,115 rejected by both.
   2,000 more with records: 1,645 identical, 0 different, 355 rejected by both.
@@ -85,8 +86,8 @@ was smaller than adapting it.
 - Fast path speed: perf/createTheme-complex.js (28 KB, `@flow strict`, only `import type`) went
   from 1,530 µs to 715 µs. createTheme-basic.js from 150 to 79 µs. The perf
   common set from 10.45 ms to 9.6 ms. StyleX's own Flow files that use StyleX from 15.6 to
-  18.3 MB/s. "flow blanking" dropped from 6.0% of oxs samples to under 0.1% in
-  tools/perf/breakdown.cjs.
+  18.3 MB/s. "flow blanking" dropped from 6.0% of oxs samples to under 0.1% in a
+  profile.
 - Cost on Flow files: Flow's parser runs at 13 to 23 MB/s and dominates when it runs. StyleX's own Flow files
   that use StyleX compile at about 15 MB/s end to end. Flow files without StyleX skip parsing.
 - Build: the addon grows from 7.3 MB to 9.7 MB stripped and gains 47 crates. `flow_parser` is
@@ -128,7 +129,7 @@ In priority order. 1 to 3 unblock a crates.io release of open-source StyleX.
    `flow_server_utils`) that builds on stable, and have it return edits or a source map. We
    would still need our own edit-based lowering unless it keeps untouched code in place.
 7. **Parse speed.** Flow's parser is about 10x slower than oxc on the same text, and it is most
-   of the cost of a typical product Flow file (about 0.42 of 0.64 ms per file). The earlier SWC-based implementation
+   of the cost of a typical product Flow file (about 0.42 of 0.64 ms per file). The previous version
    vendored the parser and made it faster without changing its output: identifier characters
    through a 256-entry table and ASCII blanks skipped in one loop, keywords matched once on the
    identifier packed into a `u128`, runs of plain JSX, attribute and template text read at once,

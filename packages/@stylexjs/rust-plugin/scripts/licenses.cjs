@@ -276,8 +276,8 @@ function render({ rows, groups }) {
     'each text comes from.',
     '',
     '- The StyleX core in `crates/core` comes from',
-    '  [stylex-swc-plugin](https://github.com/Dwlad90/stylex-swc-plugin) through the earlier',
-    '  SWC-based implementation, under the MIT license. `crates/core/LICENSE` has its license and copyright, and',
+    '  [stylex-swc-plugin](https://github.com/Dwlad90/stylex-swc-plugin) through the previous',
+    '  version of this package, under the MIT license. `crates/core/LICENSE` has its license and copyright, and',
     '  `crates/core/NOTICE.md` its attributions (StyleX, styleq, postcss-value-parser). Both are',
     '  reproduced below.',
     `- Flow's Rust parser (\`flow_parser\`, \`flow_data_structure_wrapper\`) comes from`,
@@ -293,7 +293,7 @@ function render({ rows, groups }) {
     '|---|---|---|---|',
     ...rows.map(
       (r) =>
-        `| ${r.name} ${r.version} | ${r.license ? r.license.replace(/\|/g, '\\|') : 'not declared'} | ${r.source === 'crates.io' || r.source === 'this repository' ? r.source : 'git'} | ${[...r.groups]
+        `| ${r.name} ${r.version} | ${r.license ? r.license.replace(/[\\|]/g, '\\$&') : 'not declared'} | ${r.source === 'crates.io' || r.source === 'this repository' ? r.source : 'git'} | ${[...r.groups]
           .sort(byCount)
           .map((g) => g.id)
           .join(', ')} |`,

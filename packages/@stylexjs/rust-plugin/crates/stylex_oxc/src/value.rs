@@ -19,7 +19,7 @@ pub enum Val {
   /// A `defineVars` export of another `.stylex` file: (canonical file name, export name).
   VarsProxy(String, String),
   /// A JS function from the options (an `env` function), by its id in the JS-side table.
-  /// Call it with `crate::eval::call_js`. See INTERFACES.md.
+  /// Call it with `crate::eval::call_js`.
   JsFn(u32),
   /// An arrow function closure made by one evaluator: (evaluator id, closure index).
   Closure(u32, u32),
@@ -97,7 +97,7 @@ impl Val {
     from_bridge_json(j)
   }
 
-  /// Encodes a value for the host bridge (see INTERFACES.md).
+  /// Encodes a value for the host bridge (see docs/host-bridge.md).
   pub fn to_bridge_json(&self) -> J {
     let tag = |s: &str| serde_json::json!({ "__oxs": s });
     match self {
@@ -131,7 +131,7 @@ impl Val {
   }
 }
 
-/// Converts a JSON value from the host bridge (see INTERFACES.md).
+/// Converts a JSON value from the host bridge (see docs/host-bridge.md).
 pub fn from_bridge_json(j: &J) -> Val {
   match j {
     J::Null => Val::Null,
@@ -184,7 +184,7 @@ pub fn js_fn_id(j: &J) -> Option<u32> {
 // ---- JS coercions -------------------------------------------------------------------------
 
 /// `String(f)` for an evaluated arrow function in Babel: the source of the plugin's own
-/// `evaluatedFn` closure (meta/stylex b39a8c4d, `lib/index.js`).
+/// `evaluatedFn` closure (its built `lib/index.js`).
 pub const CLOSURE_SOURCE: &str = "(...args) => {\n        const identifierEntries = identParams.map((ident, index) => [ident, args[index]]);\n        const identifiersObj = Object.fromEntries(identifierEntries);\n        const result = evaluate(evaluatedExpr, state.traversalState, {\n          ...state.functions,\n          identifiers: {\n            ...state.functions.identifiers,\n            ...identifiersObj\n          }\n        });\n        if (!result.confident) {\n          throw new Error(result.reason ?? NON_CONSTANT);\n        }\n        return result.value;\n      }";
 
 /// How V8 names a value in a TypeError message (`'#<Object>'`, `'[object Array]'`).
@@ -484,7 +484,7 @@ pub fn js_order(o: Obj) -> Obj {
 
 /// A double-quoted JS string literal, escaped like Babel's generator (jsesc with
 /// `minimal: false`): non-ASCII as `\xHH` / `\uHHHH` (astral as surrogate pairs), so a
-/// reprint by Babel matches Babel's own output. Owner of the format: emit.
+/// reprint by Babel matches Babel's own output.
 pub fn js_string(s: &str) -> String {
   use std::fmt::Write;
   let mut out = String::with_capacity(s.len() + 2);

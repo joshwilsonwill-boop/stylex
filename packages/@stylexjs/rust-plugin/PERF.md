@@ -1,14 +1,15 @@
 # Performance
 
-How fast oxs is against the Babel plugin, the earlier SWC-based implementation (`86aa3b917c`) and oj, how to
-measure it, and what the numbers say.
+How fast the compiler is against the Babel plugin, the previous version of this package
+(meta/stylex `86aa3b917c`, built on SWC) and oj_stylex (another oxc-based StyleX compiler), how
+to measure it, and what the numbers say. The bench names them `babel`, `oxs`, `b` and `oj`.
 
 ## Run it
 
 ```sh
 yarn workspace @stylexjs/rust-plugin build
 node tools/bench/record-apps.cjs          # once: records the example apps' calls to .bench/apps
-tools/bench/build-b.sh                    # once: builds the earlier SWC-based implementation in .bench/b with its own target dir
+tools/bench/build-b.sh                    # once: builds the previous version in .bench/b
 STYLEX_BENCH_OJ=<oj-compat.cjs> yarn workspace @stylexjs/rust-plugin bench
 ```
 
@@ -42,14 +43,15 @@ build, and compares.
 ## Results
 
 <!-- bench:start -->
-Before is the branch before the speed work below, after is the branch with it. Both ran
+Before and after are this package without and with the speed work below. Both ran
 with the harness above, at the same time, on 2026-12-10 01:56Z (load 20 to 30, unpinned). Per-file
 medians in µs. "oxs ahead" is the geomean of engine time / oxs time on files both compile. oj
-parses everything as TSX, so on the private corpus it compiles 255 of the 8,000 files (no Flow-only syntax) and
-its columns there cover only those. The earlier SWC-based implementation fails 2 private corpus files and 1 app file. A/A spread (oxs timed
-twice as two engines) stayed within 1.04x on every set in the after run.
+parses everything as TSX, so on the private corpus it compiles 255 of the 8,000 files (no
+Flow-only syntax) and its columns there cover only those. The previous version fails 2 private
+corpus files and 1 app file. A/A spread (oxs timed twice as two engines) stayed within 1.04x on
+every set in the after run.
 
-| set | oxs before µs | oxs after µs | SWC-based µs | oj µs | oxs vs Babel before → after | SWC-based vs Babel | oj vs Babel | oxs ahead of SWC-based / oj (after) |
+| set | oxs before µs | oxs after µs | b µs | oj µs | oxs vs Babel before → after | b vs Babel | oj vs Babel | oxs ahead of b / oj (after) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | fixtures warm | 151 | 113 | 192 | 170 | 43.81x → 47.95x | 19.34x | 36.17x | 2.48x / 1.51x |
 | fixtures cold | 381 | 117 | 275 | 207 | 14.74x → 45.06x | 18.53x | 30.53x | 2.43x / 1.67x |
@@ -60,11 +62,11 @@ twice as two engines) stayed within 1.04x on every set in the after run.
 | private warm | 464 | 420 | 677 | 163 | 14.11x → 15.24x | 9.30x | 26.31x | 1.64x / 1.18x |
 | private cold | 888 | 476 | 780 | 175 | 6.82x → 13.21x | 7.82x | 24.74x | 1.69x / 1.02x |
 
-| first call (load + first, ms) | oxs before | oxs after | SWC-based | oj | Babel |
+| first call (load + first, ms) | oxs before | oxs after | b | oj | Babel |
 |---|---:|---:|---:|---:|---:|
 | create-complex.js, fresh process | 6.30 | 6.37 | 13.2 | 2.97 | 257 |
 
-| 8-worker pool (files/s) | oxs before | oxs after | SWC-based | oj | Babel |
+| 8-worker pool (files/s) | oxs before | oxs after | b | oj | Babel |
 |---|---:|---:|---:|---:|---:|
 | fixtures + apps | see below | see below | 5933 | 22715 | 305 |
 
@@ -80,23 +82,25 @@ Notes on the table:
   whose names hash the prefix, so those rules are new work, and the JS side adds about 5 µs per
   call with app options. Natively (no JS), apps cold are within 7% of warm. The rest varies from
   run to run and is not explained yet.
-- **Per file**, oxs is faster than both the earlier SWC-based implementation and oj on every fixture and every app file, warm
-  and cold, including the big create files (create-complex, createTheme-complex,
-  props-runtime, lotsOfStylesDynamic) that were 1.15 to 1.37x oj in an earlier comparison.
-- **The private corpus** went from 6.8x to 13.2x Babel cold, and oxs is 1.6 to 1.7x ahead of the earlier SWC-based implementation per file.
+- **Per file**, oxs is faster than both the previous version and oj on every fixture and every
+  app file, warm and cold, including the create-heavy files (create-complex,
+  createTheme-complex, props-runtime, lotsOfStylesDynamic).
+- **The private corpus** went from 6.8x to 13.2x Babel cold, and oxs is 1.6 to 1.7x ahead of
+  the previous version per file.
   Against oj on the 255 files oj compiles, oxs is 1.18x ahead warm and even cold (1.02x).
 - **lotsOfStyles** is about 10% slower than before these changes. The safety
   checks added with them (the pre-parse depth scan on files over 157 KB, the post-parse nesting
-  walk) explain most of it (see below). oxs is still 1.8 to 1.9x ahead of the earlier SWC-based implementation and oj.
-- **First call** is 6.4 ms against oj's 3.0 and the earlier SWC-based implementation's 13.2. The branch added about 0.5 to 0.7 ms
-  recently (the compiler thread, more option handling); the startup changes took it back,
-  but not more.
+  walk) explain most of it (see below). oxs is still 1.8 to 1.9x ahead of the previous version
+  and oj.
+- **First call** is 6.4 ms against oj's 3.0 and the previous version's 13.2. The compiler
+  thread and more option handling added about 0.5 to 0.7 ms, and the startup changes below
+  took that back.
 
 ## Recent speed work
 
 - **Cold calls.** A new `classNamePrefix` per call used to cost about as much as a first
   call. Three causes: option validation built several `Error`s per options object (stack
-  traces, about 130 µs, 200 µs on main before the fix), the compiled-rule cache was cleared on
+  traces, about 130 µs, 200 µs before the fix), the compiled-rule cache was cleared on
   any change to the options it read, the prefix included, and every new options value built and
   parsed its own native options. Now failed checks are plain objects whose shape descriptions
   are built only when read, the rule cache holds the prefix-free part of each rule (hash,
@@ -111,7 +115,7 @@ Notes on the table:
   the compiler thread compiles two small files while JS loads.
 - **build:pgo** works again. `scripts/cargo.cjs` dropped the caller's `RUSTFLAGS`, so the
   instrumented build was a plain one and training wrote no profiles.
-- **Bench fairness.** the earlier SWC-based implementation keeps its last Flow parse per thread. Every timed call now gets a
+- **Bench fairness.** The previous version keeps its last Flow parse per thread. Every timed call now gets a
   unique trailing comment, as a build that compiles each file once would see.
 
 ## Where the time goes
@@ -147,12 +151,12 @@ private corpus files), unpinned. Build time is a fresh `cargo build` of the addo
 | PGO (`build:pgo`) | 114.5 | 79.9 | 250.9 | 96 s (two builds and a training run) | 11.8 MB |
 
 The default stays plain. Fat LTO with one codegen unit wins 5 to 9% but triples the build,
-and every gate run builds the addon and the release test binaries. PGO wins 10 to 20% and stays
+and every CI run builds the addon and the release test binaries. PGO wins 10 to 20% and stays
 opt-in: it needs `llvm-tools`, a built Babel plugin and two builds.
 
 The release profile's `lto` setting does nothing for `cargo build` here: the crate is both a
 `cdylib` and an `rlib`, and cargo does not run LTO for a crate with an `rlib` output. LTO numbers
-above come from `cargo rustc --lib --crate-type cdylib`, as the earlier SWC-based implementation's build script does.
+above come from `cargo rustc --lib --crate-type cdylib`, as the previous version's build script does.
 
 ## Full after run
 

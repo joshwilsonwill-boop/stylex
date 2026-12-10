@@ -7,7 +7,8 @@
 
 'use strict';
 
-// One benchmark for Babel, oxs, the earlier SWC-based implementation and oj on the same files.
+// One benchmark for Babel, oxs, the previous version of this package (`b`) and oj_stylex (`oj`)
+// on the same files.
 //
 //   yarn workspace @stylexjs/rust-plugin bench [--sets fixtures,apps,lots,private]
 //     [--modes warm,cold,first,pool] [--engines babel,oxs,b,oj] [--reps 11] [--rounds 2]
@@ -28,11 +29,11 @@
 // PERF.md between the bench markers.
 //
 // Where the other engines live:
-//   STYLEX_BENCH_B    the package dir of the earlier SWC-based implementation (packages/@stylexjs/rust-plugin of a worktree of
+//   STYLEX_BENCH_B    the package dir of the previous version (packages/@stylexjs/rust-plugin of a worktree of
 //                     86aa3b917c, built with its own target dir).
 //                     Default .bench/b/packages/@stylexjs/rust-plugin. tools/bench/build-b.sh
 //                     makes it.
-//   STYLEX_BENCH_OJ   an oj build's entry (a module with transformSync and
+//   STYLEX_BENCH_OJ   an oj_stylex build's entry (a module with transformSync and
 //                     processStylexRules).
 //   STYLEX_BENCH_OXS  the oxs entry to time (default js/index.js here). With OXS_ADDON, a
 //                     baseline build can be timed by the same harness.
@@ -226,7 +227,7 @@ function timed(engines, cases, cold, reps, rounds, stagesOf) {
   const impl = Object.fromEntries(engines.map((e) => [e, ENGINES[e.replace(/~$/, '')].load()]));
   let counter = 0;
   // A unique trailing comment on every call, so no engine can answer a repeat of the same text
-  // from a cache of its last parse (the earlier SWC-based implementation keeps the last Flow parse per thread). A real build
+  // from a cache of its last parse (the previous version keeps the last Flow parse per thread). A real build
   // compiles each file once.
   let serial = 0;
   const unique = (c) => ({ ...c, code: `${c.code}\n// bench ${++serial}\n` });

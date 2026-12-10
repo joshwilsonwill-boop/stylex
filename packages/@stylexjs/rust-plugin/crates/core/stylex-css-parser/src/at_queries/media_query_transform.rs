@@ -10,7 +10,7 @@ use stylex_macros::stylex_panic;
 use stylex_utils::collections::{FxBuildHasher, FxIndexMap, IndexMapEntry};
 use stylex_value::Value;
 
-/// One property of a style object, as the transform needs to see it. The earlier SWC-based implementation ran this pass
+/// One property of a style object, as the transform needs to see it. The previous version ran this pass
 /// over SWC `KeyValueProp`; the carve makes it generic so any front end (SWC, oxc) or the
 /// core's own [`Value`] tree can use it. The behaviour is unchanged.
 pub trait MediaQueryProp: Sized + Clone {

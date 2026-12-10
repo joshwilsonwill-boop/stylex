@@ -51,7 +51,24 @@ function rng(seed, i) {
   return R;
 }
 
-const js = (v) => JSON.stringify(v);
+// Literals for generated code. A string gets the same text JSON.stringify gives it, and U+2028
+// and U+2029 are escaped too, so the literal is safe in any JS context. Plain data (arrays,
+// objects, numbers) prints like JSON.
+const ESCAPES = { '"': '\\"', '\\': '\\\\', '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\u2028': '\\u2028', '\u2029': '\\u2029' };
+const UNSAFE = /["\\\u0000-\u001f\u2028\u2029]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+const strLit = (s) => `"${s.replace(UNSAFE, (c) => ESCAPES[c] ?? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}"`;
+function js(v) {
+  if (typeof v === 'string') return strLit(v);
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'null';
+  if (v === null || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return `[${v.map((x) => (x === undefined || typeof x === 'function' ? 'null' : js(x))).join(',')}]`;
+  if (typeof v === 'object') {
+    const keys = Object.keys(v).filter((k) => v[k] !== undefined && typeof v[k] !== 'function');
+    return `{${keys.map((k) => `${strLit(k)}:${js(v[k])}`).join(',')}}`;
+  }
+  // undefined, functions and symbols: no literal, like JSON.stringify
+  return undefined;
+}
 const IDENT = /^[A-Za-z_$][\w$]*$/;
 const keyText = (k) => (IDENT.test(k) ? k : js(k));
 
@@ -341,7 +358,7 @@ function num(R, S, d) {
         `Array.of(${a()}, ${a()}).length`,
         `${s()}.${R.pick(['indexOf', 'lastIndexOf'])}(${js(R.pick(['e', 'x', '']))})`,
         `${s()}.codePointAt(0) ?? 0`,
-        // ICU-dependent (A24): rare
+        // ICU-dependent : rare
         R.chance(0.1) ? `${s()}.localeCompare(${s()})` : `${s()}.length`,
         `String.fromCharCode(${R.pick(['65', '97', '0x263a'])}).length`,
       ]);

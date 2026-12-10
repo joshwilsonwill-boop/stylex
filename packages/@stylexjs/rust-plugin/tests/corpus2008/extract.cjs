@@ -8,7 +8,7 @@
 
 'use strict';
 
-// Builds corpus.json from the earlier SWC-based implementation's tests (meta/stylex `86aa3b917c`,
+// Builds corpus.json from the previous version's tests (meta/stylex `86aa3b917c`,
 // packages/@stylexjs/rust-plugin). Two sources:
 //   static   every string literal in its Rust tests, goldens, Flow tests and JS suites that is a
 //            whole StyleX program, run under two option profiles.
@@ -16,7 +16,7 @@
 //            (source, filename, serialized options) and every @babel/core call that ran the
 //            StyleX plugin (code, filename, plugin options).
 //   node tests/corpus2008/extract.cjs --src <rust-plugin dir> [--capture a.jsonl,b.jsonl] [--out corpus.json]
-// The corpus is committed. The gate runs it with run.cjs and never needs the earlier SWC-based implementation.
+// The corpus is committed. The gate runs it with run.cjs and never needs the previous version.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -385,7 +385,7 @@ for (const f of captures) {
   }
 }
 
-// The earlier SWC-based implementation's own harness keys (`__sourceType`, `__verifyOutput`, ...) are not plugin options. Only
+// The previous version's own harness keys (`__sourceType`, `__verifyOutput`, ...) are not plugin options. Only
 // the source type matters to Babel; it moves to the case.
 function harnessKeys(o) {
   const out = {};

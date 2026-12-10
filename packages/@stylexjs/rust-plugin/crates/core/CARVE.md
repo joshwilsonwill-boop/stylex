@@ -1,8 +1,9 @@
 # What the carve changed
 
-The crates here are the earlier SWC-based implementation's vendored copies (Dwlad90/stylex-swc-plugin 0.19.2, see
-`PROVENANCE.md`) taken from `packages/@stylexjs/rust-plugin/crates` at commit `9553897528`.
-This file lists every change made to drop SWC. Removed code is kept under `../cut/`.
+The crates here are the vendored copies of Dwlad90/stylex-swc-plugin 0.19.2 (see
+`PROVENANCE.md`) that the previous version of this package used, taken from
+`packages/@stylexjs/rust-plugin/crates` at commit `9553897528`. This file lists every change made
+to drop SWC.
 
 ## Unchanged (byte-identical sources)
 
@@ -16,7 +17,7 @@ upstream benches, which were never vendored).
 | # | where | SWC type | replacement |
 |---|---|---|---|
 | 1 | `stylex-utils/src/collection.rs` | `swc_core::atoms::Atom` keys of `get_hash_map_value_difference`, `sum_hash_map_values` | generic `K: Eq + Hash + Clone` |
-| 2 | `stylex-utils/src/hash.rs` | `Expr`, `CallExpr`, `MemberExpr`, ~40 node types, `drop_span` in `stable_hash_unspanned*` | cut to `cut/stylex-utils/hash_unspanned.rs` (AST hashing is front-end work). `WideHasher`, `new`, `finish_wide` and `MAX_UNSPANNED_HASH_COLLECTION_LEN` made `pub` so a front end reuses them |
+| 2 | `stylex-utils/src/hash.rs` | `Expr`, `CallExpr`, `MemberExpr`, ~40 node types, `drop_span` in `stable_hash_unspanned*` | cut (AST hashing is front-end work). `WideHasher`, `new`, `finish_wide` and `MAX_UNSPANNED_HASH_COLLECTION_LEN` made `pub` so a front end reuses them |
 | 3 | `stylex-utils/src/swc.rs` | `Expr`, `BinaryOp`, `Syntax` helpers | cut (front end) |
 | 4 | `stylex-utils/src/tests/support.rs` | SWC parser for tests | cut with the tests that used it |
 | 5 | `stylex-enums/src/style_vars_to_keep.rs` | `Atom` | `NonNullProp<A = String>`, `NonNullProps<A = String>` |
@@ -28,12 +29,13 @@ upstream benches, which were never vendored).
 | 11 | `stylex-structures/src/plugin_pass.rs` | `swc_core::common::FileName` | own `FileName { Real(PathBuf), Anon }` |
 | 12 | `stylex-structures/src/uid_generator.rs` | `generate_ident() -> Ident` | removed; `generate() -> String` stays, the front end wraps it |
 | 13 | `stylex-structures/src/stylex_env.rs` | `EnvEntry::Expr(Expr)`, `JSFunction(Fn(Vec<Expr>) -> Expr)` | `EnvEntry::Value(Value)`, `JSFunction(Fn(Vec<Value>) -> Value)`. Reaches `CoreStyleXOptions::env` and `debug_file_path` |
-| 14 | `stylex-structures/src/base_css_type.rs` | `ObjectLit`, `Expr`, `KeyValueProp`, `PropOrSpread`, `stylex_ast` convertors and factories | rewritten over `Value`: `BaseCSSType::from_object`, `to_value`, `value_to_entries`, `get_css_value(&Value)`. SWC version in `cut/` |
+| 14 | `stylex-structures/src/base_css_type.rs` | `ObjectLit`, `Expr`, `KeyValueProp`, `PropOrSpread`, `stylex_ast` convertors and factories | rewritten over `Value`: `BaseCSSType::from_object`, `to_value`, `value_to_entries`, `get_css_value(&Value)` |
 | 15 | `stylex-css-parser/src/at_queries/media_query_transform.rs` | `KeyValueProp`, `ObjectLit`, `PropName`, `Str`, `Wtf8Atom`, `DUMMY_SP` | generic over a `MediaQueryProp` trait; implemented for `(String, Value)`. Its two test suites run against a 150-line test-only stand-in for the SWC shapes (`tests/at_queries/mini_swc_ast.rs`), assertions unchanged |
 | 16 | `stylex-css-parser/src/lib.rs` | doc example built `KeyValueProp` | doc example uses the value tree |
 | 17 | manifests | `swc_core` (css-parser, enums, structures, utils), `swc_ecma_parser` (utils), `stylex_ast` (structures) | dropped |
 
-`stylex-stylesheet` is the earlier SWC-based implementation's `src/stylesheet` moved into a crate (`mod.rs` became `lib.rs`).
+`stylex-stylesheet` is the previous version's `src/stylesheet` moved into a crate (`mod.rs` became
+`lib.rs`).
 It needed `ryu-js`, which the root crate supplied.
 
 ## Tests
@@ -62,8 +64,8 @@ It needed `ryu-js`, which the root crate supplied.
   `rtlVal ? ... : null` does.
 - Rule-breaking values (2026-11-23). `stylex-css/src/css/common.rs`
   `normalize_css_property_value` no longer refuses a value with a `{`, `}` or `;` outside strings
-  and comments, or an unclosed `/*`. The earlier SWC-based implementation refused them to keep a value from splicing CSS into
-  the stylesheet. Babel's plugin accepts them and prints the value as written (for example
+  and comments, or an unclosed `/*`. The previous version refused them to keep a value from
+  splicing CSS into the stylesheet. Babel's plugin accepts them and prints the value as written (for example
   `.x1vhilna{font-family:x{y}}`), so oxs does too. `ValueStructure` keeps only the nesting depth.
   Tests `rule_breaking_values_are_kept_like_babel`,
   `rule_breaking_relative_color_values_are_kept_like_babel` and

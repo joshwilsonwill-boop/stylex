@@ -6,7 +6,7 @@
 // properties, array elements, JSX children and attributes, specifiers).
 //
 //   node tools/fuzz/reduce-file.cjs --candidate js/index.js --dir <apps module repro dir>
-//        [--file input.tsx --options options.json] [--pattern REGEX] [--out DIR] [--budget 3000]
+//        [--file input.tsx --options options.json] [--pattern TEXT] [--out DIR] [--budget 3000]
 //
 // Default predicate: both compile, and the first Babel-only and candidate-only
 // output chunks (hashes masked) stay the same. With --pattern, the predicate is
@@ -55,7 +55,8 @@ const mkInput = (code) => ({ code, filename, options, parserPlugins, sourceType:
 const orig = fs.readFileSync(inputFile, 'utf8');
 const d0 = diffChunks(orig, mkInput(orig));
 if (!d0) throw new Error('original does not compile on both sides');
-const pattern = args.pattern ? new RegExp(args.pattern) : null;
+// A plain substring, not a regular expression.
+const pattern = args.pattern || null;
 const key0 = `${mask(d0.onlyBabel[0] ?? '')}|${mask(d0.onlyCand[0] ?? '')}`;
 if (!pattern && !d0.onlyBabel.length && !d0.onlyCand.length) throw new Error('no code difference to keep');
 console.error(`original: ${orig.length} bytes. keep: ${pattern ? pattern : key0.slice(0, 200)}`);
@@ -63,7 +64,7 @@ console.error(`original: ${orig.length} bytes. keep: ${pattern ? pattern : key0.
 function holds(code) {
   const d = diffChunks(code, mkInput(code));
   if (!d) return false;
-  if (pattern) return d.onlyBabel.some((l) => pattern.test(l));
+  if (pattern) return d.onlyBabel.some((l) => l.includes(pattern));
   return `${mask(d.onlyBabel[0] ?? '')}|${mask(d.onlyCand[0] ?? '')}` === key0;
 }
 

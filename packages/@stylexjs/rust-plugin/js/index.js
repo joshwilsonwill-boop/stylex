@@ -95,7 +95,7 @@ function mockedModuleResolve() {
   return null;
 }
 
-// callJs(id, argsJson) -> resultJson, the one callback Rust uses (INTERFACES.md).
+// callJs(id, argsJson) -> resultJson, the one callback Rust uses.
 //
 // A throw from a caller's function (env function, resolver, getCanonicalFilePath,
 // debugFilePath) is kept here as thrown, and `run` throws that value when the transform

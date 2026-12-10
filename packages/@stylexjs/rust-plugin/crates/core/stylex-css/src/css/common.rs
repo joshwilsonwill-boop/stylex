@@ -615,7 +615,7 @@ pub fn normalize_css_property_value(
     );
   }
 
-  // oxs: the earlier SWC-based implementation refused an unclosed comment or a rule-breaking `{`, `}` or `;` here. Babel's
+  // oxs: the previous version refused an unclosed comment or a rule-breaking `{`, `}` or `;` here. Babel's
   // plugin accepts both and prints the value as is, so the refusals are gone (see CARVE.md).
   normalize_value_guarded(css_property_value, css_property, options, None)
 }

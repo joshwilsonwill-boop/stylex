@@ -24,7 +24,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 // ---------------------------------------------------------------- callbacks
 
-/// The arguments of a JS callback as `callJs` takes them (INTERFACES.md).
+/// The arguments of a JS callback as `callJs` takes them.
 pub fn encode_args(args: &[Val]) -> String {
   let args = Value::Array(args.iter().map(Val::to_bridge_json).collect()).to_string();
   if stylex_utils::lone::is_on() {
@@ -34,7 +34,7 @@ pub fn encode_args(args: &[Val]) -> String {
   }
 }
 
-/// Reads the reply of `callJs(id, argsJson) -> resultJson` (INTERFACES.md). A thrown
+/// Reads the reply of `callJs(id, argsJson) -> resultJson`. A thrown
 /// callback replies `{"__oxsErr": message}`.
 pub fn decode_reply(reply: &str) -> std::result::Result<Val, String> {
   let j: Value = serde_json::from_str(reply).map_err(|e| e.to_string())?;
@@ -163,7 +163,7 @@ pub(crate) fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
   } else {
     "unknown panic".into()
   };
-  // The earlier SWC-based implementation's panics render as "[StyleX] <message>" with ANSI colours; keep the message.
+  // The previous version's panics render as "[StyleX] <message>" with ANSI colours; keep the message.
   let stripped = regex::Regex::new(r"\x1b\[[0-9;]*m")
     .unwrap()
     .replace_all(&raw, "")

@@ -138,7 +138,7 @@ const fadeIn = stylex.keyframes({ "from": { marginInlineStart: [] } });
   );
 }
 
-// FAILURES "core". Babel prints values with `{`, `}`, `;` or an unclosed comment as written.
+// Babel prints values with `{`, `}`, `;` or an unclosed comment as written.
 #[test]
 fn rule_breaking_values_compile_like_babel() {
   let code = r#"import * as stylex from "@stylexjs/stylex";

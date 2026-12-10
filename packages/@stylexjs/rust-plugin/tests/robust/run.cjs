@@ -2,7 +2,7 @@
 'use strict';
 // Robustness probes: inputs and host situations where Babel throws a catchable error and the
 // compiler must never take the Node process down. Each probe runs in its own process.
-//   node tests/robust/run.cjs [--json out.json] [--jobs N] [--filter re] [--pkg dir]
+//   node tests/robust/run.cjs [--json out.json] [--jobs N] [--filter text] [--pkg dir]
 // --pkg runs the probes against another package checkout (to compare before and after a fix).
 // Ids: `robust > <probe>`. Exit 1 when any probe fails, unless --report-only (the gate).
 const fs = require('node:fs');
@@ -14,8 +14,11 @@ const argv = process.argv.slice(2);
 const flag = (n, d) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : d);
 const pkg = path.resolve(flag('--pkg', path.join(__dirname, '../..')));
 const jobs = Number(flag('--jobs', Math.max(2, Math.min(16, Math.floor(os.cpus().length / 8)))));
-const filter = flag('--filter') ? new RegExp(flag('--filter')) : null;
+// --filter keeps the probes whose id contains the text.
+const filter = flag('--filter') || null;
 const jsonOut = flag('--json');
+
+const prlimit = process.platform === 'linux' ? ['/usr/bin/prlimit', '/bin/prlimit'].find((f) => fs.existsSync(f)) : undefined;
 
 const caught = (r) => r && (r.status === 'ok' || r.status === 'error');
 const ok = (r) => r && r.status === 'ok';
@@ -63,9 +66,10 @@ for (const [kind, n] of [['double', 26], ['double', 40], ['template', 26], ['rep
 function runProbe(p) {
   return new Promise((resolve) => {
     const t = Date.now();
-    // No core dumps from the probes that crash.
+    // No core dumps from the probes that crash: run under prlimit when the host has it. No shell.
     const cmd = [process.execPath, path.join(__dirname, 'probe.cjs'), ...p.args.map(String)];
-    const child = spawn(process.platform === 'win32' ? cmd[0] : '/bin/sh', process.platform === 'win32' ? cmd.slice(1) : ['-c', 'ulimit -c 0; exec "$@"', 'sh', ...cmd], {
+    const [file, ...rest] = prlimit ? [prlimit, '--core=0', '--', ...cmd] : cmd;
+    const child = spawn(file, rest, {
       env: { ...process.env, ROBUST_PKG: pkg, RUST_BACKTRACE: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -88,7 +92,7 @@ function runProbe(p) {
 }
 
 (async () => {
-  const todo = probes.filter((p) => !filter || filter.test(p.id));
+  const todo = probes.filter((p) => !filter || p.id.includes(filter));
   const results = new Array(todo.length);
   let next = 0;
   await Promise.all(

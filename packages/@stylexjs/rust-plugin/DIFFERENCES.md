@@ -1,6 +1,6 @@
 # Known differences from the Babel plugin
 
-Every place where oxs output is allowed to differ from `@stylexjs/babel-plugin` (main b39a8c4d).
+Every place where oxs output is allowed to differ from `@stylexjs/babel-plugin` at the same checkout.
 Anything not listed here is a bug. Add an entry with a repro when you make a difference on
 purpose, and say why.
 
@@ -65,10 +65,7 @@ position, in every file and in cross-file imports (`crates/stylex_oxc/src/early.
 
 ## Not differences
 
-- `tools/fuzz` `cssproc-diff` used to show for programs with imported `.stylex` files. That was the
-  check feeding only the file's own rules to the candidate. Fixed in the tool.
 - Source maps through `js/babel.js`. oxs's map becomes the generator's input map (core and
   direct-generator callers like Next.js), so Babel-printed maps point at the source.
-  `tools/smcheck.cjs` (`oxs-babel`, `oxs-babel-gen`) matches or beats Babel's own maps.
 - A block comment right before a replaced StyleX call. Babel prints it on its own line because
   the replacement has no location. `js/babel.js` drops the location of such a node too.

@@ -5,7 +5,7 @@ use stylex_macros::stylex_panic;
 use stylex_utils::number::to_js_string;
 use stylex_value::{Object, Value};
 
-// Carve note: the earlier SWC-based implementation built and read this type through SWC `ObjectLit`/`Expr`
+// Carve note: the previous version built and read this type through SWC `ObjectLit`/`Expr`
 // (`From<ObjectLit>`, `From<BaseCSSType> for Expr`, `get_css_value(KeyValueProp)`). Those
 // conversions are front-end code now (see cut/stylex-structures/base_css_type.rs); the core
 // reads and writes the same shapes as `stylex_value::Value`.
@@ -55,7 +55,7 @@ impl BaseCSSType {
     }
   }
 
-  /// Reads a `{ syntax, value }` object. Panics with the earlier SWC-based implementation's messages on a malformed one.
+  /// Reads a `{ syntax, value }` object. Panics with the previous version's messages on a malformed one.
   pub fn from_object(obj: &Object) -> BaseCSSType {
     let mut syntax: Option<CSSSyntax> = None;
     let mut values: IndexMap<String, ValueWithDefault> = IndexMap::new();

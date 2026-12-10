@@ -1,15 +1,15 @@
 # StyleX core: front-end boundary
 
 This is the contract between a StyleX front end (SWC, oxc, anything that parses JS) and the
-parser-independent core in `crates/stylex-core`. The code is real and tested
-(`crates/stylex-core/src/tests.rs`, values copied from the Babel plugin's snapshots).
+parser-independent core in `crates/stylex-core`. Its tests (`crates/stylex-core/src/tests.rs`)
+use values copied from the Babel plugin's snapshots.
 
 ## The split
 
 The front end owns everything that needs an AST:
 
 - finding StyleX imports and calls, scopes, bindings, `env`, cross-file imports
-- evaluating each call's arguments (the earlier SWC-based implementation's `stylex-evaluator`)
+- evaluating each call's arguments
 - validation that reports source spans
 - writing results back, hoisting, runtime injection, dev class names and `data-style-src`
 - the `cond && styles.a` fan-out of `props`/`attrs`
@@ -23,8 +23,8 @@ The core owns everything that only needs values:
 - styleq merging for static `props`/`attrs`
 - `processStylexRules`
 
-The line sits where the earlier SWC-based implementation already has it: after `evaluate_*` returns and before the
-`shared/transformers/*` functions run. Those functions read the evaluated `Expr` only as data.
+The line sits after the arguments are evaluated and before the style transformers run. The
+vendored transformers already read the evaluated `Expr` only as data.
 
 ## Types
 
@@ -42,8 +42,7 @@ pub struct OpaqueId(pub u32);        // index into a table the front end owns
 puts non-static leaves in its own table and hands the core their indexes. The core copies
 indexes into its output. It never looks inside.
 
-Errors come back as `CoreError { message }` with the earlier SWC-based implementation's message text. The vendored crates
-report errors by panicking (`stylex_panic!`); the boundary catches that, so callers get a
+Errors come back as `CoreError { message }`. The vendored crates report errors by panicking (`stylex_panic!`); the boundary catches that, so callers get a
 `Result`. Spans are the front end's job.
 
 Rules come back as `RuleEntry(key, RuleFields { ltr, rtl, constKey, constVal }, priority)`,
@@ -52,7 +51,7 @@ the same type `processStylexRules` takes and the same shape as Babel's `metadata
 ## API
 
 One `StyleXCore` per file. It holds `StyleXStateOptions`, a per-file value cache and the
-rules registered so far (first registration of a key wins, as in the earlier SWC-based implementation).
+rules registered so far (first registration of a key wins).
 
 ```rust
 impl StyleXCore {
@@ -110,8 +109,7 @@ to write back (`{ kMwMTN: "xju2f9n", $$css: true }`). Keys are minified per
 
 Dynamic namespaces (`root: (color) => ({ color })`): evaluate the arrow's object body with the
 parameters unbound. Every leaf the evaluator cannot fold becomes `Value::Opaque`. A leaf is a
-whole property value, as in the earlier SWC-based implementation's `evaluate_partial_object_recursively`. The core swaps each
-opaque leaf for `var(--x-…)`, compiles the result like a static namespace, adds the
+whole property value. The core swaps each opaque leaf for `var(--x-…)`, compiles the result like a static namespace, adds the
 `@property --x-… { syntax: "*"; inherits: … }` rules, and lists the leaves. The front end then
 emits the runtime function:
 
@@ -127,13 +125,13 @@ depends on the expression (`is_safe_to_skip_null_check`), so the front end decid
 
 Nested `keyframes()`/`positionTry()` calls inside a `create` argument: the front end's
 evaluator calls `core.keyframes(...)` when it meets one and folds it to the returned name.
-The rule is registered in the same `StyleXCore`, before the create rules, which is the earlier SWC-based implementation's
-order (`take_nested_rules_before`).
+The rule is registered in the same `StyleXCore`, before the create rules
+(`take_nested_rules_before`).
 
 ### defineVars, defineConsts, createTheme, defineMarker
 
 `export_id` is `StyleXCore::export_id(file_name_for_hashing, export_name)`. The file name is
-the front end's job (`unstable_moduleResolution`, see the earlier SWC-based implementation's `get_filename_for_hashing`).
+the front end's job (`unstable_moduleResolution`).
 
 - `define_vars` returns the tokens object (`{ color: "var(--xwx8imx)", __varGroupHash__: … }`).
   Typed values (`stylex.types.color(...)`) are passed as the `{ syntax, value }` objects the
@@ -155,12 +153,12 @@ pub enum PropsArg { Style(Object), Nullish }
 
 Pass each argument as the compiled namespace object (`to_value()` of a static namespace) or
 `Nullish` for `null`, `undefined`, `false`. For conditional arguments, call once per
-combination, as the earlier SWC-based implementation's `stylex_merge` does. Dynamic namespaces stay runtime calls.
+combination. Dynamic namespaces stay runtime calls.
 
 ### processStylexRules
 
-`process_stylex_rules(&core.rules(), Some(&config))` gives the stylesheet. It is the earlier SWC-based implementation's
-`src/stylesheet` unchanged, now its own crate.
+`process_stylex_rules(&core.rules(), Some(&config))` gives the stylesheet. It lives in the
+`stylex-stylesheet` crate.
 
 
 ## How an oxc front end calls it
@@ -171,8 +169,8 @@ the core does not pin an oxc version.
 
 ## Not in the core (yet)
 
-- Validation with spans (`validators.rs`, 975 lines in the earlier SWC-based implementation). The core raises the earlier SWC-based implementation's
-  messages for illegal values, but not every structural check (`validate_namespace`).
+- Validation with spans. The core raises the error messages for illegal values, but not every
+  structural check (`validate_namespace`).
 - Dev class names, `data-style-src` labels and `debug` source-map data (need the variable
   name, file name and lines).
 - The `legacy-expand-shorthands` re-keying of dynamic leaves and the explicit-nullish-fallback

@@ -13,7 +13,7 @@ for (const e of fs.readdirSync(nm)) {
     specs.add(name);
     let pj; try { pj = JSON.parse(fs.readFileSync(path.join(nm, name, 'package.json'), 'utf8')); } catch { continue; }
     if (pj.exports && typeof pj.exports === 'object' && !Array.isArray(pj.exports)) {
-      for (const k of Object.keys(pj.exports)) if (k.startsWith('./') ) specs.add(name + '/' + k.slice(2).replace('*', 'index'));
+      for (const k of Object.keys(pj.exports)) if (k.startsWith('./') ) specs.add(name + '/' + k.slice(2).replaceAll('*', 'index'));
     }
     if (pj.main) specs.add(name + '/' + pj.main.replace(/^\.\//, ''));
     specs.add(name + '/package.json');

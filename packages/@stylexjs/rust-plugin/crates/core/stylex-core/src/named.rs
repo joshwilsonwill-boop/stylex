@@ -1,5 +1,5 @@
 //! `keyframes`, `positionTry` and `viewTransitionClass`: one object in, a generated name and
-//! one rule out. Ported from the earlier SWC-based implementation's `stylex_keyframes.rs`, `stylex_position_try.rs` and
+//! one rule out. Ported from the previous version's `stylex_keyframes.rs`, `stylex_position_try.rs` and
 //! `stylex_view_transition_class.rs`.
 
 use std::{borrow::Cow, fmt::Write};

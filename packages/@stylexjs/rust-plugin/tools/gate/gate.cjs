@@ -280,7 +280,7 @@ async function main() {
       },
     },
     {
-      // The earlier SWC-based implementation's test inputs (tests/corpus2008/corpus.json) vs the Babel plugin. Filed
+      // The previous version's test inputs (tests/corpus2008/corpus.json) vs the Babel plugin. Filed
       // differences (known.json) get no id; any other difference fails the step.
       name: 'corpus2008 vs Babel',
       run: () =>

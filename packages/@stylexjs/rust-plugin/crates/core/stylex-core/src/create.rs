@@ -1,5 +1,5 @@
 //! `stylex.create` over plain values: flatten, pre-rules, class names and rules, and the
-//! dynamic-style placeholder pass. Ported from the earlier SWC-based implementation's `flatten_raw_style_object.rs`,
+//! dynamic-style placeholder pass. Ported from the previous version's `flatten_raw_style_object.rs`,
 //! `pre_rule*.rs`, `stylex_create.rs` and `evaluate_stylex_create_arg.rs`.
 
 use std::borrow::Cow;
@@ -97,7 +97,7 @@ impl PreRules {
     }
   }
 
-  /// `None` is the earlier SWC-based implementation's `CompiledResult::Null`.
+  /// `None` is the previous version's `CompiledResult::Null`.
   pub(crate) fn compiled(&mut self, core: &mut StyleXCore) -> Option<Vec<ComputedStyle>> {
     match self {
       PreRules::Null => None,

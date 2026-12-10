@@ -1,9 +1,9 @@
 //! The compiler's nesting budgets over a parsed program.
 //!
-//! Ported from the earlier SWC-based implementation's `src/utils/nesting.rs`. The parse is bounded by stack (`limits.rs`), but
+//! Ported from the previous version's `src/utils/nesting.rs`. The parse is bounded by stack (`limits.rs`), but
 //! the compiler walks the tree recursively, so it refuses trees nested past fixed budgets before
 //! any pass runs. The count stops descending at a budget, so the check itself stays shallow. What
-//! counts toward each budget is the earlier SWC-based implementation's (statement depth, recursive expression and delimiter
+//! counts toward each budget is the previous version's (statement depth, recursive expression and delimiter
 //! depth, and a combined complexity).
 
 use oxc_ast::ast::{

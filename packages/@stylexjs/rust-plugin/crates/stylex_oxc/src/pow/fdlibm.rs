@@ -1,6 +1,6 @@
 //! `pow` as Node computes it: fdlibm's `e_pow.c`, as V8 adapted it
 //! (`src/base/ieee754.cc`, `base::ieee754::pow`), so a folded `**` or
-//! `Math.pow` rounds as Babel's evaluation does. Ported from the earlier SWC-based implementation
+//! `Math.pow` rounds as Babel's evaluation does. Ported from the previous version
 //! (`crates/stylex-js/src/fdlibm_pow.rs`).
 //
 // ====================================================

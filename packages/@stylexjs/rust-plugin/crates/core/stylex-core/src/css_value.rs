@@ -1,4 +1,4 @@
-//! Value-level CSS helpers, ported from the earlier SWC-based implementation's `stylex-transform` with `Expr` replaced by
+//! Value-level CSS helpers, ported from the previous version's `stylex-transform` with `Expr` replaced by
 //! [`Value`]: `transform_value`, `flat_map_expanded_shorthands`, `convert_style_to_class_name`
 //! and the object helpers `keyframes`, `positionTry` and `viewTransitionClass` share.
 
@@ -33,7 +33,7 @@ use stylex_value::Value;
 
 use crate::StyleXCore;
 
-/// The core's pre-rule value: the earlier SWC-based implementation's `PreRuleValue` with a [`Value`] where it held an `Expr`.
+/// The core's pre-rule value: the previous version's `PreRuleValue` with a [`Value`] where it held an `Expr`.
 pub(crate) type CorePreRuleValue = PreRuleValue<Value>;
 
 /// Converts a CSS value in JS to the final CSS string value.

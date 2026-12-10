@@ -422,7 +422,7 @@ fn to_precision_ties_round_up() {
   assert!(ltr.contains("22.313 1.00e+3 1e+1"), "{ltr}");
 }
 
-// A22. Under legacy-expand-shorthands a blank shorthand splits to nothing, so Babel's longhands
+// Under legacy-expand-shorthands a blank shorthand splits to nothing, so Babel's longhands
 // are `undefined`: each is still a rule, hashed as `undefined`, printed with no value.
 #[test]
 fn legacy_blank_shorthand_expands_to_empty_longhands() {
@@ -437,7 +437,7 @@ fn legacy_blank_shorthand_expands_to_empty_longhands() {
   assert_eq!(rules.len(), 13, "{rules:?}");
 }
 
-// A16. defineVars function values that a call returned (closures over the call's parameters)
+// defineVars function values that a call returned (closures over the call's parameters)
 // are called, `stylex.types` calls included, and `tokens.__IS_PROXY` is Babel's proxy flag.
 #[test]
 fn define_vars_closure_values_from_a_call() {
@@ -452,7 +452,7 @@ fn define_vars_closure_values_from_a_call() {
   assert!(out["metadata"]["stylex"].to_string().contains(":red;"));
 }
 
-// A8. Babel's helper-module-imports adds the injection import to the file's first value import
+// Babel's helper-module-imports adds the injection import to the file's first value import
 // of that module (not a namespace import); the inject variable follows the import stylex's loop
 // stops at.
 #[test]
@@ -515,7 +515,7 @@ fn var_like_key_with_a_trailing_non_ascii_character() {
   assert!(out["metadata"]["stylex"].as_array().is_some());
 }
 
-// A24 (partly). localeCompare on ASCII follows ICU's root collation; NFC of Latin-1 text is the
+// localeCompare on ASCII follows ICU's root collation; NFC of Latin-1 text is the
 // text itself.
 #[test]
 fn ascii_locale_compare_and_latin1_nfc() {
@@ -542,7 +542,7 @@ fn repeated_dynamic_key_has_one_inline_variable() {
   );
 }
 
-// A21. In dev, an integer-like property key enumerates before the dev class name, as in
+// In dev, an integer-like property key enumerates before the dev class name, as in
 // Babel's object.
 #[test]
 fn dev_class_name_follows_integer_keys() {
@@ -559,7 +559,7 @@ fn dev_class_name_follows_integer_keys() {
 
 // props()/attrs() with inline style objects: Babel's compile-time merge (styleq) keeps objects
 // without `$$css` as the inline style; oxs used their values as class names. A props() branch
-// that calls a compiled dynamic style runs the arrow and merges its inline variables too (A27).
+// that calls a compiled dynamic style runs the arrow and merges its inline variables too.
 #[test]
 fn inline_style_objects_in_props() {
   let head = "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({a: {color: 'red'}, f: (v) => ({color: v})});\n";
@@ -585,7 +585,7 @@ fn inline_style_objects_in_props() {
   assert!(text.contains("\"--x-color\": \"red\""), "{text}");
 }
 
-// A18. A file the host parsed as a script is sloppy: legacy octal literals and `with` compile.
+// A file the host parsed as a script is sloppy: legacy octal literals and `with` compile.
 #[test]
 fn script_files_are_sloppy() {
   let code = "// stylex\nconst legacy = 010; with (obj) { read(value); }\n";
@@ -597,7 +597,7 @@ fn script_files_are_sloppy() {
   );
 }
 
-// A9 (part). An unused create alone on its lines is removed with its line break, unless the
+// An unused create alone on its lines is removed with its line break, unless the
 // next line could continue the previous statement.
 #[test]
 fn removed_create_takes_its_line() {

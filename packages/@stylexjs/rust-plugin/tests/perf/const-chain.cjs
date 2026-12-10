@@ -1,6 +1,6 @@
 'use strict';
 // Perf repro: member access through a chain of top-level constant objects.
-// Each level looks up keys of the level below. Babel and the earlier SWC-based implementation are linear here.
+// Each level looks up keys of the level below. Babel and the previous version are linear here.
 //   node tests/perf/const-chain.cjs [path/to/js/index.js]
 const path = require('node:path');
 const c = require(path.resolve(process.argv[2] || path.join(__dirname, '../../js/index.js')));

@@ -2,7 +2,7 @@
 //!
 //! A front end resolves each argument to a compiled style object (what `create` returned for
 //! the namespace, `$$css: true` included), `null`/`false`/`undefined`, or gives up. For
-//! `cond && styles.a`, `cond ? a : b`, the earlier SWC-based implementation's `stylex_merge` calls the merge once per
+//! `cond && styles.a`, `cond ? a : b`, the previous version's `stylex_merge` calls the merge once per
 //! combination and emits a lookup; that fan-out is front-end work and calls [`props`] per
 //! combination.
 

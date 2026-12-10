@@ -2,7 +2,7 @@
 //!
 //! `js/options.js` validates options with Babel's messages and defaults and sends every option
 //! explicitly. `from_json` still applies Babel's defaults so Rust callers can pass partial JSON.
-//! Function options arrive as `{"__oxsFn": id}` markers (INTERFACES.md).
+//! Function options arrive as `{"__oxsFn": id}` markers.
 
 use serde_json::Value as J;
 use stylex_enums::{

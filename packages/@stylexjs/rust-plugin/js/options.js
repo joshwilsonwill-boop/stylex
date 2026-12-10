@@ -254,7 +254,7 @@ const checkEnv = (value, name = 'options.env') => {
 
 const checkAliases = z.unionOf(z.nullish(), z.objectOf(z.unionOf(z.string(), z.array(z.string()))));
 
-// Bridge JSON (INTERFACES.md). A function becomes {"__oxsFn": id}, an index into `fns`
+// Bridge JSON. A function becomes {"__oxsFn": id}, an index into `fns`
 // ({fn, self}: `self` is the object holding it, Babel's `this` for the call). Values JSON
 // cannot hold become {"__oxs": "undefined" | "NaN" | "Infinity" | "-Infinity" | "-0"}.
 // Lone surrogates cannot cross as JSON text into Rust. Each becomes the private-use character

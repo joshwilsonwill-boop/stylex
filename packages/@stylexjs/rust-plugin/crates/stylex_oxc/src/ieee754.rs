@@ -6,7 +6,7 @@
 //! rounds correctly everywhere). Babel evaluates in Node, so these are the spec here.
 //!
 //! The host's Node (a GCC build with FMA contraction) still differs in rare last digits for
-//! `asin`, `acos` and `cosh`, which a plain fdlibm port cannot follow; see FAILURES.md A29.
+//! `asin`, `acos` and `cosh`, which a plain fdlibm port cannot follow.
 //!
 
 // Ported from fdlibm by way of FreeBSD msun and V8, which carry this notice:

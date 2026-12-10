@@ -655,8 +655,23 @@ function gen(seed, caseIndex, opts = {}) {
 
 const IDENT = /^[A-Za-z_$][\w$]*$/;
 
+// Literals for generated code. A string gets the same text JSON.stringify gives it, and U+2028
+// and U+2029 are escaped too, so the literal is safe in any JS context. Plain data (arrays,
+// objects, numbers) prints like JSON.
+const ESCAPES = { '"': '\\"', '\\': '\\\\', '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\u2028': '\\u2028', '\u2029': '\\u2029' };
+const UNSAFE = /["\\\u0000-\u001f\u2028\u2029]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+const strLit = (s) => `"${s.replace(UNSAFE, (c) => ESCAPES[c] ?? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}"`;
 function q(s) {
-  return JSON.stringify(s);
+  if (typeof s === 'string') return strLit(s);
+  if (typeof s === 'number') return Number.isFinite(s) ? String(s) : 'null';
+  if (s === null || typeof s === 'boolean') return String(s);
+  if (Array.isArray(s)) return `[${s.map((x) => (x === undefined || typeof x === 'function' ? 'null' : q(x))).join(',')}]`;
+  if (typeof s === 'object') {
+    const keys = Object.keys(s).filter((k) => s[k] !== undefined && typeof s[k] !== 'function');
+    return `{${keys.map((k) => `${strLit(k)}:${q(s[k])}`).join(',')}}`;
+  }
+  // undefined, functions and symbols: no literal, like JSON.stringify
+  return undefined;
 }
 
 function key(k, quoted) {

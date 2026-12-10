@@ -1,5 +1,5 @@
 //! `defineVars`, `defineConsts`, `createTheme` and `defineMarker` over plain values.
-//! Ported from the earlier SWC-based implementation's `stylex_define_vars.rs`, `define_vars_utils.rs`,
+//! Ported from the previous version's `stylex_define_vars.rs`, `define_vars_utils.rs`,
 //! `stylex_define_consts.rs`, `stylex_create_theme.rs` and `transform_define_marker_call.rs`.
 
 use indexmap::IndexMap;
@@ -20,7 +20,7 @@ use stylex_utils::{
 };
 use stylex_value::{Object, Value};
 
-/// Rules keyed the way the earlier SWC-based implementation keys its `InjectableStylesMap`.
+/// Rules keyed the way the previous version keys its `InjectableStylesMap`.
 pub(crate) type Injectables = IndexMap<String, InjectableStyleKind>;
 
 fn regular(ltr: String, priority: f64) -> InjectableStyleKind {
@@ -163,7 +163,7 @@ pub(crate) fn define_vars(
   let mut typed = Injectables::new();
   let mut by_at_rule: IndexMap<String, Vec<String>> = IndexMap::new();
 
-  // The earlier SWC-based implementation builds the full variables map first, then collects; key order is the same.
+  // The previous version builds the full variables map first, then collects; key order is the same.
   let entries: Vec<(String, String, Value, Option<BaseCSSType>)> = variables
     .iter()
     .map(|(key, value)| {

@@ -1,5 +1,5 @@
 //! The Rust entry point on small threads: deep input compiles or fails with an error, never a
-//! stack overflow. Like the earlier SWC-based implementation's tests/rust_api_stack.rs.
+//! stack overflow. Like the previous version's tests/rust_api_stack.rs.
 
 use serde_json::json;
 

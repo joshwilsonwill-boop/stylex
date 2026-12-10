@@ -39,7 +39,7 @@ stacker.workspace = true
 encoding_rs = "0.8"
 napi.workspace = true
 napi-derive.workspace = true
-# Core crates, carved from the earlier SWC-based implementation (see crates/core/PROVENANCE.md).
+# Core crates, carved from the previous version (see crates/core/PROVENANCE.md).
 stylex_css = { path = "../core/stylex-css" }
 stylex_css_parser = { path = "../core/stylex-css-parser" }
 stylex_structures = { path = "../core/stylex-structures" }
@@ -50,7 +50,7 @@ stylex_stylesheet = { path = "../core/stylex-stylesheet" }
 stylex_enums = { path = "../core/stylex-enums" }
 flow_blank = { path = "../flow_blank", optional = true }
 # mimalloc v2: v3 frees its main thread data when the thread that loaded the addon exits, which
-# crashes a later worker (the earlier SWC-based implementation's Cargo.toml). local_dynamic_tls keeps the addon off the static TLS
+# crashes a later worker (the previous version's Cargo.toml). local_dynamic_tls keeps the addon off the static TLS
 # block, so a second copy can load in the same process (what swc_malloc sets on Linux).
 mimalloc = { version = "0.1", default-features = false, features = ["v2", "local_dynamic_tls"], optional = true }
 

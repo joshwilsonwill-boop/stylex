@@ -1452,7 +1452,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           Some(Ok(v)) => Ok(v),
           Some(Err(msg)) => Err(builtins::thrown(msg)),
           None => Err(builtins::thrown(
-            "stylex.env functions need the host bridge (see INTERFACES.md)".into(),
+            "stylex.env functions need the host bridge (see docs/host-bridge.md)".into(),
           )),
         }
       },
@@ -1719,7 +1719,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 }
 
-// ---------------------------------------------------------------- JS callbacks (INTERFACES.md)
+// ---------------------------------------------------------------- JS callbacks
 
 /// Calls a JS function by id with evaluated arguments. Built by the host from the napi callback.
 pub type JsCaller<'a> = dyn Fn(u32, &[Val]) -> Result<Val, String> + 'a;
@@ -1795,7 +1795,7 @@ pub fn host_op(args: &[Val]) -> Res<Val> {
     Some(Ok(v)) => Ok(v),
     Some(Err(msg)) => Err(builtins::thrown(msg)),
     None => Err(builtins::thrown(
-      "host values need the host bridge (see INTERFACES.md)".into(),
+      "host values need the host bridge (see docs/host-bridge.md)".into(),
     )),
   }
 }

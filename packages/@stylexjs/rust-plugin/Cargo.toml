@@ -1,5 +1,5 @@
 # @stylexjs/rust-plugin: a StyleX compiler on oxc.
-# crates/core/*   parser-independent StyleX core, carved from the earlier SWC-based implementation
+# crates/core/*   parser-independent StyleX core, carved from the previous version
 #                 (crates from Dwlad90/stylex-swc-plugin, MIT; see crates/core/NOTICE.md).
 # crates/stylex_oxc  the oxc front end and napi addon.
 # crates/flow_blank  Flow type blanking on Flow's Rust parser.

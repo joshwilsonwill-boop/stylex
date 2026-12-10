@@ -12,13 +12,10 @@ private and not published.
 - Eight example apps (Vite, Vite React, Vite RSC, webpack, Next.js, esbuild, Rspack, React
   Router) build byte-identical CSS and JS bundles.
 - Per file, 45x to 70x faster than the Babel plugin on the benchmark fixtures and example apps,
-  warm or with a new `classNamePrefix` per call, and faster than the earlier SWC-based implementation and the fastest other
-  native StyleX compiler we compared with on every one of those files. [PERF.md](PERF.md) has
-  the numbers. `yarn workspace @stylexjs/rust-plugin bench` reproduces them.
+  warm or with a new `classNamePrefix` per call. [PERF.md](PERF.md) has the numbers and the
+  comparison with other native StyleX compilers.
 - `yarn workspace @stylexjs/rust-plugin build:pgo` makes an opt-in profile-guided build, 10 to
   20% faster with byte-identical output.
-- Loading the addon plus the first call takes about 6.4 ms, against about 3 ms for that
-  compiler and 13 ms for the earlier SWC-based implementation.
 
 ## Build and test
 
@@ -69,15 +66,18 @@ dependency, because it is not on crates.io yet. It builds on stable Rust.
 - `crates/stylex_oxc` is the oxc front end and the napi addon.
 - `crates/flow_blank` is Flow type blanking and lowering.
 - `js` holds the Node API and the Babel plugin.
-- `tests` and `tools` hold the golden runner, the Flow corpora, the fuzzer and the perf script.
+- `tests` and `tools` hold the golden runner, the Flow corpora, the fuzzers and the benchmark.
 
-The code and the notes call the compiler oxs.
+The compiler's internal name is oxs. It shows up in code, test names and tool output.
+Function options and `env` values cross to Rust through one callback, described in
+[docs/host-bridge.md](docs/host-bridge.md).
 
 ## Provenance
 
-`crates/core` is carved from the earlier SWC-based implementation, with the SWC parts removed. Those crates
-come from [Dwlad90/stylex-swc-plugin](https://github.com/Dwlad90/stylex-swc-plugin) under the
-MIT license. `crates/core/LICENSE`, `NOTICE.md` and `PROVENANCE.md` keep the license, the
+`crates/core` comes from the previous version of this package (meta/stylex 86aa3b917c, built
+on SWC), with the SWC parts removed. Those crates come from
+[Dwlad90/stylex-swc-plugin](https://github.com/Dwlad90/stylex-swc-plugin) under the MIT
+license. `crates/core/LICENSE`, `NOTICE.md` and `PROVENANCE.md` keep the license, the
 third-party notices and the upstream tree ids. `THIRD_PARTY_NOTICES.md` has the license texts
 of every crate the addon is built from. The rest was written for this package, with
 the Babel plugin as the behavioral spec. It does not use code from any other oxc-based StyleX

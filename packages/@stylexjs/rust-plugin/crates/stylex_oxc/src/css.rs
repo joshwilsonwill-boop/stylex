@@ -3,7 +3,7 @@
 //!
 //! StyleX's parser-independent compilation steps over `Val`, ported from the Babel plugin's
 //! `shared/` directory. CSS generation itself (`generate_css_rule`, value normalization,
-//! LTR/RTL, priorities, shorthand tables) is reused from the earlier SWC-based implementation's crates.
+//! LTR/RTL, priorities, shorthand tables) is reused from the previous version's crates.
 
 use std::borrow::Cow;
 
@@ -942,7 +942,7 @@ pub fn first_that_works(args: Vec<Val>) -> Val {
 }
 
 // ---------------------------------------------------------------- last media query wins
-// Adapted from the earlier SWC-based implementation's `stylex-css-parser/src/at_queries/media_query_transform.rs`, which
+// Adapted from the previous version's `stylex-css-parser/src/at_queries/media_query_transform.rs`, which
 // is typed over SWC `KeyValueProp`s; this version walks `Val` objects instead.
 
 /// True when an object at depth 1 or deeper has an `@media ` key (what last_media_query_wins acts on).

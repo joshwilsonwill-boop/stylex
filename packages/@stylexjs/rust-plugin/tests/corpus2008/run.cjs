@@ -8,7 +8,7 @@
 
 'use strict';
 
-// Runs the earlier SWC-based implementation's test corpus (corpus.json, see extract.cjs) through the Babel plugin at this
+// Runs the previous version's test corpus (corpus.json, see extract.cjs) through the Babel plugin at this
 // checkout and through oxs's Babel drop-in (js/babel.js), and compares Babel-printed code,
 // ordered metadata, CSS (two processStylexRules configs), warnings and errors.
 //   node tests/corpus2008/run.cjs [--json out.json] [--jobs N] [--cache DIR] [--case ID] [--verbose]
@@ -42,7 +42,7 @@ function main() {
   const t0 = Date.now();
   const results = new Array(cases.length);
   // Captured env callbacks can share globals (`kept = fn` in one, `kept('x')` in another), as
-  // they did in the earlier SWC-based implementation's own suite. They all run in one worker, in corpus order, so the result
+  // they did in the previous version's own suite. They all run in one worker, in corpus order, so the result
   // does not depend on scheduling.
   const fnQueue = cases.map((c, i) => i).filter((i) => cases[i].hasFn);
   const queue = cases.map((c, i) => i).filter((i) => !cases[i].hasFn);
