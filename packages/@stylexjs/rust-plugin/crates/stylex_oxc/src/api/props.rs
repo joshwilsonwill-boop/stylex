@@ -100,6 +100,11 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
             }
           },
           Ok(Err(bail_index)) => {
+            // Babel compiles the element's props() spreads in attribute order, the sx one at its
+            // place: earlier attributes hoist first.
+            for attr in &it.attributes[..attr_index] {
+              self.visit_jsx_attribute_item(attr);
+            }
             self.record_bailed_exprs(&[Some(e)], bail_index);
             // Splice around the value so edits inside it (atoms, hoists) still apply.
             let es = e.span();
@@ -114,7 +119,9 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
             self.in_bail += 1;
             self.visit_expression(e);
             self.in_bail -= 1;
-            self.walk_other_attrs(it, attr_index);
+            for attr in &it.attributes[attr_index + 1..] {
+              self.visit_jsx_attribute_item(attr);
+            }
             return true;
           },
         };
@@ -889,6 +896,15 @@ pub(crate) struct BailCollector<'k, 's, 'p, 'a> {
 }
 
 impl<'k, 's, 'p, 'a> Visit<'a> for BailCollector<'k, 's, 'p, 'a> {
+  // Babel compiles `defaultMarker()` to an object as its traversal enters the call, before it
+  // folds props() at Program exit, so there is no member expression left in it to evaluate.
+  fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+    if it.arguments.is_empty() && self.scope.imports.api(&it.callee) == Some("defaultMarker") {
+      return;
+    }
+    walk::walk_call_expression(self, it);
+  }
+
   fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
     // Babel sees a static atom as an object literal, not a member expression.
     if self.is_static_atom(it) {

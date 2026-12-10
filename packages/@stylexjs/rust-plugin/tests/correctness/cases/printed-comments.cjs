@@ -48,6 +48,18 @@ const programs = {
   // A commented operand of throw, yield and await.
   'throw-commented': "const styles = stylex.create({a: {color: 'red'}});\nexport function f() { throw /* b */ stylex.props(styles.a); }",
   'await-commented-multiline': "const styles = stylex.create({a: {color: 'red'}});\nexport async function f() { await (/* b\n c */ stylex.props(styles.a)); }",
+  // A statement Babel inserts before another (`_inject2(...)`, a hoisted `_temp`) takes none of
+  // the comments above it, so the blank lines around them stay the file's.
+  'inject-after-comment-and-blank': "const C0 = 1;\n\n/* note */\n\nexport const styles = stylex.create({a: {color: 'red'}});",
+  'inject-after-line-comment': "const C0 = 1;\n// note\n\nexport const styles = stylex.create({a: {color: 'red'}});",
+  'temp-after-comment-and-blank': 'const C0 = 1;\n\n/* note */\n\nexport const C = (x) => stylex.props(x, stylex.defaultMarker());',
+  'temp-after-comment-no-blank': 'const C0 = 1;\n/* note */\nexport const C = (x) => stylex.props(x, stylex.defaultMarker());',
+  // Comments after the brace of a folded JSX spread keep the file's line breaks.
+  'spread-comment-conditional': "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const C = ({x}) => <div {/* c */ ...stylex.props(x ? styles.a : styles.b) /* after */} />;",
+  'spread-comment-plain': "const styles = stylex.create({a: {color: 'red'}});\nexport const C = ({x}) => <div {/** doc */ ...stylex.props(styles.a, x)} />;",
+  'spread-comment-pure': "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const C = ({x}) => <div {/*#__PURE__*/ ...stylex.props(x && styles.a, styles.b)} />;",
+  'spread-comment-own-line': "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const C = ({x}) => <div {/* c */\n  ...stylex.props(x ? styles.a : styles.b)} />;",
+  'spread-two-comments': "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const C = ({x}) => <div {/* a */ /* b */ ...stylex.props(x ? styles.a : styles.b)} />;",
   // Comments between the parentheses of a props() call with no arguments stay in the object.
   'empty-props-two-blocks': 'export const C = () => <span {...stylex.props(/* a */ /* b */)} />;',
   'empty-props-block': 'export const x = stylex.props(/* a */);',

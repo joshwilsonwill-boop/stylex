@@ -209,6 +209,41 @@ pub fn set_math_via_host(on: bool) {
   MATH_VIA_HOST.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+thread_local! {
+  /// A string method needed the host Node and this transform had no callback for it.
+  static HOST_WANTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the transform needed the host (and clears it). js/main.js then compiles the file
+/// again with a host callback.
+pub fn take_host_wanted() -> bool {
+  HOST_WANTED.with(|w| w.replace(false))
+}
+
+pub fn set_host_wanted() {
+  HOST_WANTED.with(|w| w.set(true));
+}
+
+/// `String.prototype[name]` called in the host Node, for text whose result needs Unicode or
+/// ICU tables (`normalize`, `localeCompare` beyond ASCII). Without a host callback it records
+/// that the transform needs one and gives `None`.
+fn host_string_method(name: &str, this: &str, args: &[Val]) -> Option<Res<Val>> {
+  let mut req = vec![
+    Val::Str("strmethod".into()),
+    Val::Str(name.into()),
+    Val::Str(this.into()),
+  ];
+  req.extend(args.iter().cloned());
+  match crate::eval::call_js(crate::eval::HOST_OP, &req) {
+    None => {
+      set_host_wanted();
+      None
+    },
+    Some(Ok(v)) => Some(Ok(v)),
+    Some(Err(msg)) => Some(Err(thrown(msg))),
+  }
+}
+
 /// `Math[name](...args)` in the host Node (js/index.js), `None` without one.
 pub fn host_math(name: &str, args: &[f64]) -> Option<f64> {
   let mut req = vec![Val::Str("math".into()), Val::Str(name.into())];
@@ -860,8 +895,8 @@ const OBJECT_METHODS: &[&str] = &["toString", "valueOf", "hasOwnProperty"];
 /// True when `this[name]` is a built-in method in JS.
 pub fn has_method(this: &Val, name: &str) -> bool {
   match this {
-    // `localeCompare` on ASCII text only: other text needs ICU's collation tables.
-    Val::Str(s) if name == "localeCompare" => s.is_ascii(),
+    // ASCII text compares natively and other text in the host (`host_string_method`).
+    Val::Str(_) if name == "localeCompare" => true,
     Val::Str(_) => {
       (STRING_METHODS.contains(&name) && host_has("String.prototype", name))
         || OBJECT_METHODS.contains(&name)
@@ -887,10 +922,12 @@ pub fn call_method(this: &Val, name: &str, args: &[Val], call: CallFn, ps: Proxy
   match this {
     Val::Str(s) if name == "localeCompare" => {
       let that = js_str(&arg(args, 0), ps);
-      if !that.is_ascii() || args.len() > 1 {
-        return type_error(
-          "localeCompare() of non-ASCII text or with locales is not supported".into(),
-        );
+      if !s.is_ascii() || !that.is_ascii() || args.len() > 1 {
+        // ICU's collation: the host compares.
+        return match host_string_method(name, s, args) {
+          Some(r) => r,
+          None => type_error("localeCompare() of non-ASCII text needs the host".into()),
+        };
       }
       Ok(Val::Num(f64::from(ascii_locale_compare(s, &that) as i8)))
     },
@@ -1088,10 +1125,13 @@ fn string_method(s: &str, name: &str, args: &[Val], ps: ProxyStr) -> Res<Val> {
         ));
       }
       // Latin-1 text has no combining marks, so NFC leaves it as it is; other forms and other
-      // text need Unicode's tables.
+      // text need Unicode's tables, which the host has.
       let latin1 = s.chars().all(|c| (c as u32) < 0x100);
       if !(s.is_ascii() || (latin1 && form == "NFC")) {
-        return type_error("normalize() of non-ASCII text is not supported".into());
+        return match host_string_method(name, s, &[Val::Str(form)]) {
+          Some(r) => r,
+          None => type_error("normalize() of non-ASCII text needs the host".into()),
+        };
       }
       Val::Str(s.to_string())
     },

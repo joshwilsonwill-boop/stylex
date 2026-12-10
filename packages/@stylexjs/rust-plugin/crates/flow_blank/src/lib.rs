@@ -354,7 +354,8 @@ struct Blanker<'s> {
     has_enums: bool,
     gen_r: u32,
     src: &'s str,
-    idx: LineIndex,
+    /// Built on first use: the TS fast path (`ts_fast`) has offsets already and never needs it.
+    idx: std::cell::OnceCell<LineIndex>,
     ranges: Vec<(u32, u32)>,
     inserts: Vec<(u32, u8)>,
     unsupported: Vec<(&'static str, u32)>,
@@ -373,7 +374,7 @@ impl<'s> Blanker<'s> {
             has_enums: false,
             gen_r: 0,
             src,
-            idx: LineIndex::new(src),
+            idx: std::cell::OnceCell::new(),
             ranges: Vec::new(),
             inserts: Vec::new(),
             unsupported: Vec::new(),
@@ -381,11 +382,14 @@ impl<'s> Blanker<'s> {
         }
     }
 
+    fn idx(&self) -> &LineIndex {
+        self.idx.get_or_init(|| LineIndex::new(self.src))
+    }
     fn start(&self, l: &Loc) -> u32 {
-        self.idx.offset(l.start)
+        self.idx().offset(l.start)
     }
     fn end(&self, l: &Loc) -> u32 {
-        self.idx.offset(l.end)
+        self.idx().offset(l.end)
     }
     fn blank(&mut self, s: u32, e: u32) {
         if e > s {

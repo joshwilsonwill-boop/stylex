@@ -34,7 +34,9 @@ pub fn fast_prepare(src: &str) -> Option<Prepared> {
     // Skip the TS parse when the text already shows Flow-only syntax. Only a shortcut: a hit in
     // a comment or string just sends the file to Flow's parser.
     const FLOW_ONLY: [&str; 4] = ["opaque type", "import typeof", "%checks", "{|"];
-    if FLOW_ONLY.iter().any(|p| src.contains(p)) || has_flow_declaration(src) {
+    if FLOW_ONLY.iter().any(|p| memchr::memmem::find(src.as_bytes(), p.as_bytes()).is_some())
+        || has_flow_declaration(src)
+    {
         return None;
     }
     // Flow maybe types (`: ?T`) and empty type args (`StyleXStyles<>`) are the most common syntax
@@ -92,12 +94,33 @@ pub fn fast_prepare(src: &str) -> Option<Prepared> {
 /// would read up to it before failing. Only a shortcut: a hit inside a template literal or comment
 /// just sends the file to Flow's parser.
 fn has_flow_declaration(src: &str) -> bool {
-    src.lines().any(|line| {
+    const KEYWORDS: [&str; 5] = ["component ", "hook ", "enum ", "record ", "declare "];
+    let starts_declaration = |line: &str| {
         let mut l = line.trim_start();
         for p in ["export ", "default "] {
             l = l.strip_prefix(p).map_or(l, str::trim_start);
         }
-        ["component ", "hook ", "enum ", "record ", "declare "].iter().any(|k| l.starts_with(k))
+        KEYWORDS.iter().any(|k| l.starts_with(k))
+    };
+    // Only a line holding a keyword can start one: check the lines around each keyword's
+    // occurrences (the same lines `str::lines` gives) instead of every line.
+    let b = src.as_bytes();
+    KEYWORDS.iter().any(|k| {
+        let mut from = 0;
+        while let Some(i) = memchr::memmem::find(&b[from..], k.as_bytes()) {
+            let at = from + i;
+            let start = memchr::memrchr(b'\n', &b[..at]).map_or(0, |n| n + 1);
+            let end = memchr::memchr(b'\n', &b[at..]).map_or(b.len(), |n| at + n);
+            let line = &src[start..end];
+            if starts_declaration(line.strip_suffix('\r').unwrap_or(line)) {
+                return true;
+            }
+            from = end.min(b.len());
+            if from >= b.len() {
+                break;
+            }
+        }
+        false
     })
 }
 
@@ -107,8 +130,9 @@ fn has_flow_declaration(src: &str) -> bool {
 fn empty_type_args(src: &str) -> Vec<usize> {
     let b = src.as_bytes();
     let mut out = vec![];
-    for (i, w) in b.windows(2).enumerate() {
-        if w == b"<>" && i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b'$')) {
+    for i in memchr_iter(b'<', b) {
+        if b.get(i + 1) == Some(&b'>') && i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b'$'))
+        {
             out.push(i);
             out.push(i + 1);
         }
@@ -132,7 +156,7 @@ fn maybe_type_marks(src: &str) -> Vec<usize> {
 }
 
 fn memchr_iter(needle: u8, hay: &[u8]) -> impl Iterator<Item = usize> + '_ {
-    hay.iter().enumerate().filter(move |(_, c)| **c == needle).map(|(i, _)| i)
+    memchr::memchr_iter(needle, hay)
 }
 
 struct Fast<'s> {

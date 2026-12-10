@@ -1,5 +1,5 @@
 {
-  "note": "comments inside a JSX spread whose props() folds to a conditional object: Babel keeps them, js/babel.js dropped them (fixed; a line break after the leading comment remains, A9 layout)",
+  "note": "comments inside a JSX spread whose props() folds to a conditional object: Babel keeps them, js/babel.js dropped them (fixed; a line break after the leading comment remains, a comment placement difference)",
   "filename": "$ROOT/src/App.js",
   "options": {
     "unstable_moduleResolution": {

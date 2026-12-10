@@ -1,5 +1,5 @@
 {
-  "note": "AF10 with a typed parameter: (v: number) => ({ height: v }) called with no arguments in a conditional array in props(). Babel throws Unsupported expression: CallExpression, oxs compiles",
+  "note": "A typed parameter: (v: number) => ({ height: v }) called with no arguments in a conditional array in props(). Babel throws Unsupported expression: CallExpression, oxs compiles",
   "filename": "$ROOT/src/App.js",
   "syntax": "flow",
   "options": {

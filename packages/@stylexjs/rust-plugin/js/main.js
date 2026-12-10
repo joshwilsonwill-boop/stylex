@@ -21,10 +21,11 @@ function addon() {
 }
 // Folding computes as this Node does (crates/stylex_oxc/src/pow, builtins.rs). `**` uses the
 // port of the `pow` this Node runs, or asks this Node where no port is exact: a `pow` none of
-// the known ones, and Windows, where node.exe links its own C runtime. Math functions use V8's
-// fdlibm ports unless this Node was built with fused multiply-adds (macOS arm64), and then ask
-// this Node too. Built-ins this Node lacks (String.prototype.isWellFormed on Node 18,
-// Math.f16round before Node 24) deopt, as Babel's evaluation does here.
+// the known ones, and Windows, where node.exe links its own C runtime. Math functions always
+// ask this Node: builds with fused multiply-adds (macOS arm64, some GCC builds) round the last
+// digit of V8's fdlibm differently on inputs no probe list covers. Built-ins this Node lacks
+// (String.prototype.isWellFormed on Node 18, Math.f16round before Node 24) deopt, as Babel's
+// evaluation does here.
 let HOST_FOLDS = false;
 {
   // OXS_FOLD_WITH_NODE=1 asks Node for every fold it can (tests use it to run the Windows and
@@ -37,12 +38,8 @@ let HOST_FOLDS = false;
   // 2: none of the known pows; 3: the C library's (Node 24's --use-std-math-pow).
   const powViaHost = force || variant === 2 || (variant === 3 && process.platform === 'win32');
   native.setPowViaHost(powViaHost);
-  const m = native.mathProbes();
-  const mathResults = [];
-  for (let i = 0; i < m.length; i += 3) mathResults.push(Math[m[i]](m[i + 1], m[i + 2]));
-  const mathViaHost = force || !native.mathResultsMatch(mathResults);
-  native.setMathViaHost(mathViaHost);
-  HOST_FOLDS = powViaHost || mathViaHost;
+  native.setMathViaHost(true);
+  HOST_FOLDS = true;
   const missing = native.builtinNames().filter((name) => {
     let v = globalThis;
     for (const part of name.split('.')) v = v == null ? undefined : v[part];
@@ -105,6 +102,8 @@ function mockedModuleResolve() {
 const NO_THROW = Symbol('no throw');
 // The callJs id of a request on a host value (crate::eval::HOST_OP).
 const HOST_OP = 0xffffffff;
+// The error of a transform that needed a host callback it did not have (crate::host::NEEDS_HOST).
+const NEEDS_HOST = '\u0000needs-host';
 function makeCallJs(fns, state) {
   // A function from the compiled file, passed to a callback. Calling it runs it on the waiting
   // compiler thread, as Babel's evaluated functions run. A callback it calls that throws throws
@@ -152,6 +151,9 @@ function makeCallJs(fns, state) {
         return [Object[args[2]](...args.slice(3)), undefined];
       case 'math':
         return [Math[args[1]](...args.slice(2)), undefined];
+      case 'strmethod':
+        // Text whose result needs Unicode or ICU tables (crate::builtins::host_string_method).
+        return [String.prototype[args[1]].apply(args[2], args.slice(3)), undefined];
     }
     throw new Error(`unknown host request ${args[0]}`);
   };
@@ -601,6 +603,12 @@ function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows
     if (prefixHostThrows) babelRethrow(thrown, filename);
     throw new HostThrow(thrown);
   }
+  if (failure !== null && entry.callJs === undefined && String(failure.message) === NEEDS_HOST) {
+    // A string method needed the host (normalize() or localeCompare() beyond ASCII): compile
+    // again with a callback. The entry keeps it for later files.
+    entry.callJs = makeCallJs(entry.fns, host);
+    return run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows);
+  }
   if (failure !== null) throw toError(failure);
   if (out.lone) unmapLone(out);
   if (VERIFY_OUTPUT && out.code != null && out.code !== code) verifyOutput(out.code, filename, syntaxHint);
@@ -622,6 +630,8 @@ function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows
   }
   // UTF-8 byte ranges [start, end, ...] of text that replaced a source span (js/babel.js).
   if (out.generated != null) Object.defineProperty(result, 'generated', { value: out.generated });
+  // Runs copied from the source [output start, source start, length, ...] in bytes (js/babel.js).
+  if (out.copied != null) Object.defineProperty(result, 'copied', { value: out.copied });
   return result;
 }
 

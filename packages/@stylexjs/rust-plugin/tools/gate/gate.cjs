@@ -361,7 +361,7 @@ async function main() {
     },
     {
       // The third fuzzer (file trees, comments, Flow and TS, JSX positions, options). Differences
-      // under open items (tools/fuzz3/known.json, A9) do not fail it.
+      // under open items (tools/fuzz3/known.json, comment placement) do not fail it.
       name: 'fuzz3 smoke vs the Babel plugin',
       skip: !fs.existsSync(path.join(pkg, 'tools/fuzz3/run.cjs')),
       run: () =>

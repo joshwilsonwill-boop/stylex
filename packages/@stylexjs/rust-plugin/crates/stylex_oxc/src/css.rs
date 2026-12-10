@@ -797,8 +797,7 @@ impl Prepared {
     class_name.push_str(&self.hash);
     let rule = self
       .decls
-      .clone()
-      .into_rule(&class_name, pseudos, at_rules, const_rules);
+      .to_rule(&class_name, pseudos, at_rules, const_rules);
     (
       class_name,
       Injectable {

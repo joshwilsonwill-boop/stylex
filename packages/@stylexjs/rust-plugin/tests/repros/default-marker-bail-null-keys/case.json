@@ -1,0 +1,8 @@
+{
+  "note": "a props() call that bails after a defaultMarker() argument: Babel drops the null-valued keys of the namespace it keeps, oxs keeps kY2c9j: null. Babel traverses defaultMarker() and evaluates the member S.defaultMarker confidently, so the later namespace gets a non-null key list",
+  "filename": "$ROOT/src/App.js",
+  "syntax": "flow",
+  "options": {},
+  "files": [],
+  "code": "import * as S from \"@stylexjs/stylex\";\nconst styles = S.create({ b: { zIndex: null } });\nexport function C() {\n  return <div {...S.props(S.defaultMarker(), (styles.b: any))} />;\n}\n"
+}

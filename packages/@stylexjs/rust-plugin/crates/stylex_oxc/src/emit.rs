@@ -41,13 +41,19 @@ impl Edits {
   pub(crate) fn insert(&mut self, at: u32, text: String) {
     self.list.push((at, at, text));
   }
-  /// Splices the edits into `code`. Returns the output, the map JSON when `map` is given, and
-  /// the output byte ranges of text that replaced a source span.
+  /// Splices the edits into `code`. Returns the output, the map JSON when `map` is given, the
+  /// output byte ranges of text that replaced a source span, and the runs copied from `code`
+  /// (output start, `code` start, length).
   pub(crate) fn apply(
     mut self,
     code: &str,
     map: Option<MapSpec<'_>>,
-  ) -> (String, Option<String>, Vec<(u32, u32)>) {
+  ) -> (
+    String,
+    Option<String>,
+    Vec<(u32, u32)>,
+    Vec<(u32, u32, u32)>,
+  ) {
     // Stable sort keeps insertions at one point in the order they were made.
     self.list.sort_by_key(|(s, e, _)| (*s, *e));
     let mut cap = code.len();
@@ -56,6 +62,12 @@ impl Edits {
     }
     let mut out = String::with_capacity(cap);
     let mut generated = vec![];
+    let mut copied = vec![];
+    let note = |copied: &mut Vec<(u32, u32, u32)>, out: usize, from: usize, to: usize| {
+      if to > from {
+        copied.push((out as u32, from as u32, (to - from) as u32));
+      }
+    };
     let Some(spec) = map else {
       let mut pos = 0usize;
       for (s, e, t) in &self.list {
@@ -63,6 +75,7 @@ impl Edits {
         if s < pos {
           continue; // overlapping edit: the outer one already replaced this range
         }
+        note(&mut copied, out.len(), pos, s);
         out.push_str(&code[pos..s]);
         if s < e && !t.is_empty() {
           generated.push((out.len() as u32, (out.len() + t.len()) as u32));
@@ -70,8 +83,9 @@ impl Edits {
         out.push_str(t);
         pos = e;
       }
+      note(&mut copied, out.len(), pos, code.len());
       out.push_str(&code[pos..]);
-      return (out, None, generated);
+      return (out, None, generated, copied);
     };
     let mut map = MapWriter::new(code, spec.info, spec.input);
     let mut pos = 0usize;
@@ -80,6 +94,7 @@ impl Edits {
       if s < pos {
         continue;
       }
+      note(&mut copied, out.len(), pos, s);
       map.copied(&mut out, pos, s);
       if s < e && !t.is_empty() {
         generated.push((out.len() as u32, (out.len() + t.len()) as u32));
@@ -87,8 +102,9 @@ impl Edits {
       map.generated(&mut out, s, e, t);
       pos = e;
     }
+    note(&mut copied, out.len(), pos, code.len());
     map.copied(&mut out, pos, code.len());
-    (out, Some(map.finish(spec.source_name)), generated)
+    (out, Some(map.finish(spec.source_name)), generated, copied)
   }
 }
 
@@ -974,12 +990,18 @@ impl<'c> Cx<'c> {
       &mut edits,
       lowering,
     );
-    let (code, map, generated) = edits.apply(self.code, spec);
+    let (code, map, generated, copied) = edits.apply(self.code, spec);
     Ok(Output {
       code,
       rules: self.rules,
       map,
       generated,
+      // Only the Babel adapter reads them. Positions in lowered Flow text are not the file's.
+      copied: if self.lowered.is_some() || !self.opts.jsx_fold_marker {
+        vec![]
+      } else {
+        copied
+      },
     })
   }
 }
@@ -1245,6 +1267,7 @@ pub(crate) fn rewrite_only(
       rules: vec![],
       map: None,
       generated: vec![],
+      copied: vec![],
     };
   }
   let source_name = source_file_name(opts);
@@ -1256,12 +1279,17 @@ pub(crate) fn rewrite_only(
     &mut edits,
     lowered.map(|s| (original, s)),
   );
-  let (code, map, generated) = edits.apply(code, spec);
+  let (code, map, generated, copied) = edits.apply(code, spec);
   Output {
     code,
     rules: vec![],
     map,
     generated,
+    copied: if lowered.is_some() || !opts.jsx_fold_marker {
+      vec![]
+    } else {
+      copied
+    },
   }
 }
 

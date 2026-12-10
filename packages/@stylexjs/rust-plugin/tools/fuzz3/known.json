@@ -1,6 +1,6 @@
 [
   {
-    "id": "AF6",
+    "id": "cross-file-flow-annotated-theme",
     "note": "a theme file with Flow annotations read by cross-file parsing",
     "rewrite": [
       "(export const tokens): \\$FlowFixMe",
@@ -9,7 +9,7 @@
     ]
   },
   {
-    "id": "AF18",
+    "id": "typescript-preset-same-pass",
     "note": "a type-stripping plugin in the same Babel pass removes Flow casts and TS wrappers (as, as const, satisfies) before StyleX visits, so Babel folds or rejects what oxs (which compiles the source text) treats as wrapped",
     "pipelineOnly": true,
     "rewrite": [
@@ -19,37 +19,37 @@
     ]
   },
   {
-    "id": "AF19",
+    "id": "import-after-plugin-helpers",
     "note": "no StyleX import, sx, and a plugin that adds helpers in the same pass: the added import goes below the helpers",
     "pipelineOnly": true,
     "dropPlugin": "@babel/plugin-transform-object-rest-spread"
   },
   {
-    "id": "AF20",
+    "id": "react-compiler-same-pass",
     "note": "babel-plugin-react-compiler in the same pass: Babel's sx and props handling sees the compiled components",
     "pipelineOnly": true,
     "dropPlugin": "babel-plugin-react-compiler"
   },
   {
-    "id": "AF18",
+    "id": "typescript-preset-same-pass",
     "note": "(same item) the difference goes away without the Flow type-stripping plugin",
     "pipelineOnly": true,
     "dropPlugin": "@babel/plugin-transform-flow-strip-types"
   },
   {
-    "id": "AF18",
+    "id": "typescript-preset-same-pass",
     "note": "(same item) the difference goes away without the TypeScript plugin",
     "pipelineOnly": true,
     "dropPlugin": "@babel/plugin-transform-typescript"
   },
   {
-    "id": "AF21",
+    "id": "commonjs-before-stylex",
     "note": "the CommonJS modules transform in the same pass rewrites import references before StyleX folds props() at Program exit",
     "pipelineOnly": true,
     "dropPlugin": "@babel/plugin-transform-modules-commonjs"
   },
   {
-    "id": "AF19",
+    "id": "import-after-plugin-helpers",
     "note": "(same item) helpers from preset-env",
     "pipelineOnly": true,
     "dropPlugin": "@babel/preset-env"

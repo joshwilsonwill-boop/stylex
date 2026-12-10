@@ -185,6 +185,9 @@ pub struct Done {
   pub warnings: Vec<String>,
 }
 
+/// The error of a transform that needs a host callback it was not given (js/main.js).
+pub const NEEDS_HOST: &str = "\u{0}needs-host";
+
 /// Runs one transform with panics captured. `Err` is the message, with
 /// `"\u{0}line:column:endLine:endColumn"` appended when the error has a span. A syntax error
 /// in a file read for cross-file parsing ends in `"\u{0}parse:line:column:index"` instead, its
@@ -192,6 +195,7 @@ pub struct Done {
 pub fn run(code: &str, opts: &Opts) -> std::result::Result<Done, String> {
   // A transform nested in a callback keeps the outer transform's warnings apart.
   let outer = crate::diagnostics::take_warnings();
+  let outer_wanted = crate::builtins::take_host_wanted();
   // Rust callers on a small stack get a big one: the parse and the passes recurse per level of
   // nesting (`limits`, `nesting`). The compiler thread already has one, so nothing is mapped there.
   let r = quietly(|| {
@@ -204,6 +208,17 @@ pub fn run(code: &str, opts: &Opts) -> std::result::Result<Done, String> {
   let warnings = crate::diagnostics::take_warnings();
   for w in outer {
     crate::diagnostics::warn(w);
+  }
+  // A string method needed the host and there was no callback: js/main.js compiles the file
+  // again with one.
+  if crate::builtins::take_host_wanted() {
+    if outer_wanted {
+      crate::builtins::set_host_wanted();
+    }
+    return Err(NEEDS_HOST.to_string());
+  }
+  if outer_wanted {
+    crate::builtins::set_host_wanted();
   }
   match r {
     Ok(Ok(out)) => Ok(Done { out, warnings }),
@@ -425,6 +440,14 @@ pub fn output_of(code: &str, done: Done, lone: bool) -> TransformOutput {
     rules,
     tagged,
     warnings: done.warnings,
+    copied: (!done.out.copied.is_empty()).then(|| {
+      done
+        .out
+        .copied
+        .iter()
+        .flat_map(|&(a, b, c)| [a, b, c])
+        .collect()
+    }),
     generated: (!done.out.generated.is_empty()).then(|| {
       done
         .out
@@ -454,6 +477,9 @@ pub struct TransformOutput {
   /// Output byte ranges [start, end, start, end, ...] of text that replaced a source span
   /// (emit). js/babel.js reads them. None when there are none.
   pub generated: Option<Vec<u32>>,
+  /// Output runs copied from the source, [output start, source start, length, ...] in bytes.
+  /// js/babel.js reads them. None when there are none or the source was lowered Flow text.
+  pub copied: Option<Vec<u32>>,
 }
 
 /// A JS string as UTF-8. napi's own UTF-8 read scans the string twice in V8 (length, then
@@ -462,6 +488,13 @@ pub struct TransformOutput {
 /// (`stylex_utils::lone`). The flags say whether there were any, and whether the string already
 /// held characters in the mapped range.
 fn utf8_of(s: JsString<'_>) -> Result<(String, bool, bool)> {
+  // V8's own UTF-8 writer is fast for one-byte strings, which most source files are. It writes
+  // U+FFFD for a lone surrogate, so text without U+FFFD had none and is exact. Text with one
+  // (a lone surrogate or a real U+FFFD) takes the UTF-16 path below.
+  if let Some(text) = utf8_direct(&s)? {
+    let mapped = stylex_utils::lone::has_mapped_range(&text);
+    return Ok((text, false, mapped));
+  }
   let units = s.into_utf16()?;
   let all = units.as_slice();
   // `as_slice` keeps the NUL terminator napi wrote.
@@ -483,6 +516,51 @@ fn utf8_of(s: JsString<'_>) -> Result<(String, bool, bool)> {
   let text = unsafe { String::from_utf8_unchecked(out) };
   let mapped = stylex_utils::lone::has_mapped_range(&text);
   Ok((text, false, mapped))
+}
+
+/// The string through napi's UTF-8 read, or `None` when the result holds U+FFFD.
+fn utf8_direct(s: &JsString<'_>) -> Result<Option<String>> {
+  let v = s.value();
+  let mut len = 0usize;
+  // SAFETY: a length query with no buffer.
+  check(unsafe {
+    napi::sys::napi_get_value_string_utf8(v.env, v.value, std::ptr::null_mut(), 0, &mut len)
+  })?;
+  let mut buf: Vec<u8> = Vec::with_capacity(len + 1);
+  let mut written = 0usize;
+  // SAFETY: the buffer holds `len + 1` bytes; napi writes at most that many, NUL included,
+  // and reports the bytes written before the NUL.
+  check(unsafe {
+    napi::sys::napi_get_value_string_utf8(
+      v.env,
+      v.value,
+      buf.as_mut_ptr().cast(),
+      len + 1,
+      &mut written,
+    )
+  })?;
+  // SAFETY: napi initialized `written` bytes.
+  unsafe { buf.set_len(written.min(len)) };
+  // An encoded surrogate (ED A0..ED BF) would mean a Node that does not replace lone ones: the
+  // UTF-16 path handles that too.
+  let surrogate = memchr::memchr_iter(0xED, &buf)
+    .any(|i| buf.get(i + 1).is_some_and(|b| (0xA0..=0xBF).contains(b)));
+  if surrogate || memchr::memmem::find(&buf, "\u{FFFD}".as_bytes()).is_some() {
+    return Ok(None);
+  }
+  // SAFETY: V8 writes valid UTF-8 (lone surrogates as U+FFFD, checked above).
+  Ok(Some(unsafe { String::from_utf8_unchecked(buf) }))
+}
+
+fn check(status: napi::sys::napi_status) -> Result<()> {
+  if status == napi::sys::Status::napi_ok {
+    Ok(())
+  } else {
+    Err(Error::new(
+      Status::StringExpected,
+      "could not read the input string",
+    ))
+  }
 }
 
 /// One compiler per options object. Options are parsed once per compiler thread.

@@ -26,6 +26,9 @@ pub struct Output {
   pub map: Option<String>,
   /// Output byte ranges of text that replaced source spans (emit). js/babel.js uses them.
   pub generated: Vec<(u32, u32)>,
+  /// Runs of output copied from the source: (output start, source start, length), in bytes.
+  /// Empty when the source was lowered Flow text. js/babel.js uses them.
+  pub copied: Vec<(u32, u32, u32)>,
 }
 
 pub fn transform(code: &str, opts: &Opts) -> Res<Output> {
@@ -40,6 +43,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
       rules: vec![],
       map: None,
       generated: vec![],
+      copied: vec![],
     });
   }
   let allocator = Allocator::default();
@@ -85,6 +89,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
       rules: vec![],
       map: None,
       generated: vec![],
+      copied: vec![],
     });
   }
   // Spans index `parsed.code`, which is lowered text when the file had Flow runtime syntax.

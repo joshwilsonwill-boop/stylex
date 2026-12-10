@@ -41,6 +41,17 @@ pub fn build_nested_css_rule(
   at_rules: &mut [String],
   const_rules: &mut [String],
 ) -> String {
+  build_nested_css_rule_from(class_name, &decls, pseudos, at_rules, const_rules)
+}
+
+/// `build_nested_css_rule` with borrowed declarations.
+pub fn build_nested_css_rule_from(
+  class_name: &str,
+  decls: &str,
+  pseudos: &[String],
+  at_rules: &[String],
+  const_rules: &[String],
+) -> String {
   let has_thumb = pseudos.iter().any(|pseudo| pseudo == "::thumb");
   let has_where = pseudos
     .iter()
@@ -82,7 +93,7 @@ pub fn build_nested_css_rule(
   }
 
   result.push('{');
-  result.push_str(&decls);
+  result.push_str(decls);
   result.push('}');
 
   for _ in 0..wrapper_count {
@@ -176,10 +187,22 @@ impl CssDecls {
     at_rules: &mut [String],
     const_rules: &mut [String],
   ) -> InjectableStyle {
-    let ltr = build_nested_css_rule(class_name, self.ltr, pseudos, at_rules, const_rules);
+    self.to_rule(class_name, pseudos, at_rules, const_rules)
+  }
+
+  /// `into_rule` without consuming the declarations (a cached rule is finished per prefix).
+  pub fn to_rule(
+    &self,
+    class_name: &str,
+    pseudos: &[String],
+    at_rules: &[String],
+    const_rules: &[String],
+  ) -> InjectableStyle {
+    let ltr = build_nested_css_rule_from(class_name, &self.ltr, pseudos, at_rules, const_rules);
     let rtl = self
       .rtl
-      .map(|rtl| build_nested_css_rule(class_name, rtl, pseudos, at_rules, const_rules));
+      .as_deref()
+      .map(|rtl| build_nested_css_rule_from(class_name, rtl, pseudos, at_rules, const_rules));
     InjectableStyle {
       priority: Some(self.priority),
       rtl,

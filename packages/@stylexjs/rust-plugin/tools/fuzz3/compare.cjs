@@ -30,7 +30,7 @@ const RANK = [
 // Kinds that do not count against the compiler. Harmless ones are in DIFFERENCES.md.
 const SKIP = new Set(['agree', 'both-throw', 'invalid-input', 'babel-crash', 'warning-repeat']);
 // Kinds that are a known open item: they count, but under the item's id.
-const KNOWN_KIND = { comments: 'A9', layout: 'A9', 'jsx-text': 'AF13', 'import-order': 'AF19' };
+const KNOWN_KIND = { comments: 'comment-placement', layout: 'comment-placement', 'import-order': 'import-after-plugin-helpers' };
 
 function createComparer({ pkg, scratch }) {
   const repo = path.resolve(pkg, '../../..');

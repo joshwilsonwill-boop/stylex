@@ -73,11 +73,6 @@ them their own buckets and do not count them against the compiler.
 | case | Babel | this compiler | why it is harmless |
 |---|---|---|---|
 | an invalid option, `{test: 1}` or `{styleResolution: 'x'}` (bucket `warning-repeat`) | prints the option warning once per place that reads the option, often twice per file | prints each warning once per file | the same warnings, a different count. Nothing else changes |
-| `'ü'.localeCompare('u')`, or any `localeCompare` on non-ASCII text (bucket `icu-collation`) | folds with ICU's collation for the host's locale | throws `localeCompare() of non-ASCII text or with locales is not supported` | the result depends on the ICU build and locale of the machine, so Babel's own output is not portable. ASCII text folds as ICU's root collation does |
-| `Math.asin`, `Math.acos` and `Math.cosh` on rare inputs | the host Node's libm result | V8's fdlibm result (`ieee754.rs`) | the last digit can differ on a Node built with FMA contraction. It is machine-dependent in Babel too |
-
-`normalize()` of non-ASCII text is not in this list. Unicode normalization does not depend on the
-machine, so a throw there still counts.
 
 ## Not differences
 

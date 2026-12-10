@@ -105,9 +105,11 @@ impl CompilerThread {
       .name("stylex-oxc-compiler".to_owned())
       .stack_size(COMPILER_STACK_SIZE)
       .spawn(move || {
-        while let Ok(job) = recv_spinning(&queue) {
+        LIVE_THREADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        while let Ok(job) = recv_spinning(&queue, SPIN) {
           run_job(job);
         }
+        LIVE_THREADS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
       })
       .map_err(|_| {
         Error::new(
@@ -218,15 +220,40 @@ pub fn forget(id: u64) {
   });
 }
 
-/// Waits briefly before parking: a reply or the next file usually comes within microseconds,
-/// and waking a parked thread costs more. Only with at least four cores.
-fn recv_spinning<T>(rx: &mpsc::Receiver<T>) -> std::result::Result<T, mpsc::RecvError> {
-  static SPIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-  let spin = *SPIN.get_or_init(|| std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4));
-  if spin {
+/// How long a thread spins for a reply or the next file before parking.
+const SPIN: std::time::Duration = std::time::Duration::from_micros(50);
+/// How long a JS thread spins for its transform's result. A transform takes tens to hundreds
+/// of microseconds, and waking a parked thread costs 10 µs or more (more on a busy machine).
+const RESULT_SPIN: std::time::Duration = std::time::Duration::from_millis(1);
+
+/// Compiler threads alive in the process (one per JS thread that compiled).
+static LIVE_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn cores() -> usize {
+  static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+  *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+}
+
+/// The JS thread's wait for a result: the long spin only while one JS thread compiles. With
+/// several (a worker pool), spinning threads can slow the compilers that share their cores.
+fn result_spin() -> std::time::Duration {
+  if LIVE_THREADS.load(std::sync::atomic::Ordering::Relaxed) <= 1 {
+    RESULT_SPIN
+  } else {
+    SPIN
+  }
+}
+
+/// Waits up to `spin` before parking: a reply or the next file usually comes soon, and waking a
+/// parked thread costs more. Only with at least four cores.
+fn recv_spinning<T>(
+  rx: &mpsc::Receiver<T>,
+  spin: std::time::Duration,
+) -> std::result::Result<T, mpsc::RecvError> {
+  if cores() >= 4 {
     let start = std::time::Instant::now();
     let mut i = 0u32;
-    while start.elapsed() < std::time::Duration::from_micros(50) {
+    while start.elapsed() < spin {
       match rx.try_recv() {
         Ok(v) => return Ok(v),
         Err(mpsc::TryRecvError::Disconnected) => return Err(mpsc::RecvError),
@@ -345,7 +372,7 @@ fn call_host(
     .send(ToJs::Call(id, args, reply))
     .map_err(|_| host_gone())?;
   loop {
-    match recv_spinning(&replies).map_err(|_| host_gone())? {
+    match recv_spinning(&replies, SPIN).map_err(|_| host_gone())? {
       Reply::Value(r) => return host::decode_reply(&r?),
       Reply::Nested(job) => run_job(job),
     }
@@ -422,7 +449,7 @@ pub fn run_on_compiler_thread(
   })?;
   let mut escaped = Escaped(None);
   let out = loop {
-    match recv_spinning(&receiver) {
+    match recv_spinning(&receiver, result_spin()) {
       Ok(ToJs::Call(id, args, reply)) => {
         PENDING.with(|p| p.borrow_mut().push(reply.clone()));
         let guard = PendingGuard;

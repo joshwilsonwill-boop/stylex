@@ -280,10 +280,19 @@ pub fn cannot_use_stylex(code: &str, opts: &Opts) -> bool {
     return false;
   }
   // `sx={...}`, with any whitespace before the `=`.
+  // memmem's iterator finds the same non-overlapping matches as `match_indices`, faster. A
+  // UTF-8 needle only matches at character boundaries. An empty name matches at every
+  // character boundary, which `match_indices` gives.
+  let sx_assigned = |n: &str| {
+    let at = |i: usize| code[i + n.len()..].trim_start().starts_with('=');
+    if n.is_empty() {
+      code.match_indices(n).any(|(i, _)| at(i))
+    } else {
+      memchr::memmem::find_iter(code.as_bytes(), n.as_bytes()).any(at)
+    }
+  };
   if let Some(n) = &opts.sx_prop_name
-    && code
-      .match_indices(n.as_str())
-      .any(|(i, _)| code[i + n.len()..].trim_start().starts_with('='))
+    && sx_assigned(n)
   {
     return false;
   }

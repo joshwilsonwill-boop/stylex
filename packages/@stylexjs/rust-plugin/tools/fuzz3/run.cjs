@@ -19,8 +19,8 @@
 // Writes DIR/summary.json, DIR/report.md and DIR/cases/<id>/ (program.json, the minimized
 // program, and case.json in the tests/repros format) for every signature.
 // Kinds that do not count: agree, both-throw, invalid-input (a generator slip), babel-crash and
-// warning-repeat (DIFFERENCES.md). comments and layout count under A9, jsx-text (only the
-// indentation of multi-line JSX text differs) under AF13. A difference that goes
+// warning-repeat (DIFFERENCES.md). comments and layout count under comment-placement,
+// import-order under import-after-plugin-helpers. A difference that goes
 // away under an open item's rewrite in tools/fuzz3/known.json counts under that item. Exit code
 // 1 when anything else counts.
 
@@ -41,8 +41,8 @@ const pkg = path.resolve(opt('--pkg', path.join(__dirname, '../..')));
 // from the pipeline. `unless`: not for programs whose entry matches.
 const KNOWN = JSON.parse(fs.readFileSync(path.join(__dirname, 'known.json'), 'utf8'));
 function knownBy(cmp, program, r) {
-  // AF17: an error another plugin of the pipeline raises points at the compiled output's lines
-  if (program.pipeline && r && r.kind === 'error-position') return 'AF17';
+  // an error another plugin of the pipeline raises points at the compiled output's lines
+  if (program.pipeline && r && r.kind === 'error-position') return 'later-plugin-error-position';
   const change = (p, k) => {
     let out = p;
     if (k.rewrite) out = { ...out, files: out.files.map((f) => ({ ...f, code: f.code.replace(new RegExp(k.rewrite[0], k.rewrite[1]), k.rewrite[2]) })) };

@@ -1,0 +1,65 @@
+// A file parsed by hermes-parser's syntax plugin (component syntax), or edited by an earlier
+// plugin, is reprinted for the compiler. JSX text keeps its own indentation in the output, and
+// children an earlier plugin left without whitespace between them stay that way. Only Babel
+// runs plugins, so the transformSync form runs through the package's Babel plugin here too.
+
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '../../..');
+const SM = process.env.STYLEX_MAIN || path.resolve(ROOT, '../../..');
+const babel = require(require.resolve('@babel/core', { paths: [SM] }));
+const real = require(path.join(SM, 'packages/@stylexjs/babel-plugin/lib/index.js'));
+const oxsBabel = require(path.join(path.dirname(require.resolve(process.env.OXS || path.join(ROOT, 'js/index.js'))), 'babel.js'));
+const hermes = require.resolve('babel-plugin-syntax-hermes-parser', { paths: [SM] });
+
+// Drops whitespace-only JSX text when the traversal starts, as React Compiler's output has none.
+const dropJsxSpace = () => ({
+  visitor: {
+    Program(path) {
+      path.traverse({
+        JSXText(p) {
+          if (/^\s*$/.test(p.node.value)) p.remove();
+        },
+      });
+    },
+  },
+});
+
+function run(which, code, before = [hermes]) {
+  const plugin = which === 'babel' ? real.default ?? real : oxsBabel;
+  try {
+    return babel.transformSync(code, {
+      filename: '/app/src/a.js',
+      babelrc: false,
+      configFile: false,
+      ...(before.includes(hermes) ? {} : { parserOpts: { plugins: ['jsx', 'flow'] } }),
+      plugins: [...before, [plugin, {}]],
+    }).code;
+  } catch (e) {
+    return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
+  }
+}
+
+const H = "// @flow\nimport * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}});\n";
+const programs = {
+  'closing-tag-at-line-start': H + 'component C1() {\n  return <div {...stylex.props(styles.a)} />;\n}\nfunction C2() {\n  return (\n    <>\n    <div {...stylex.props(styles.a)}>\n</div>\n  </>\n  );\n}\n',
+  'text-then-closing-tag-at-line-start': H + 'export component C() {\n  return <p {...stylex.props(styles.a)}>\n  text\n</p>;\n}\n',
+  'component-text': H + 'export component C() {\n  return (\n    <div {...stylex.props(styles.a)}>\n      Hello\n      there\n    </div>\n  );\n}\n',
+  'function-text-beside-component': H + 'component C() {\n  return <i />;\n}\nexport function F() {\n  return <div>\n  </div>;\n}\n',
+  'nested-text': H + 'export component C() {\n  return (\n    <div>\n      <span {...stylex.props(styles.a)}>\n        a\n      </span>\n      b\n    </div>\n  );\n}\n',
+};
+
+const cases = {};
+for (const [name, code] of Object.entries(programs)) cases[name] = (_compile, { which }) => run(which, code);
+// Comment edits an earlier plugin made (flow-strip-types drops the @flow pragma) and comments
+// hermes-parser leaves unattached (the docblock) carry over to the compiled program.
+const flowStrip = require.resolve('@babel/plugin-transform-flow-strip-types', { paths: [SM] });
+const T = "import * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({b: {color: 'red'}});\nexport const x = stylex.props(s.b);\n";
+cases['flow-strip-before-block-pragma'] = (_c, { which }) => run(which, '/** @flow strict */\n' + T, [flowStrip]);
+cases['flow-strip-before-line-pragma'] = (_c, { which }) => run(which, '// @flow\n' + T, [flowStrip]);
+cases['flow-strip-before-pragma-with-text'] = (_c, { which }) => run(which, '/**\n * Header\n * @flow\n */\n' + T, [flowStrip]);
+cases['hermes-docblock-line'] = (_c, { which }) => run(which, '// @flow\n' + T);
+cases['hermes-docblock-block'] = (_c, { which }) => run(which, '/* @flow */\n' + T);
+const spaced = H + 'export function F() {\n  return (\n    <div {...stylex.props(styles.a)}>\n      <i />\n      {1}\n      <b>\n        x\n      </b>\n    </div>\n  );\n}\n';
+cases['children-without-space-from-earlier-plugin'] = (_compile, { which }) => run(which, spaced, [dropJsxSpace]);
+module.exports = cases;

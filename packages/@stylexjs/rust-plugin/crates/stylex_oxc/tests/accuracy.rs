@@ -649,7 +649,7 @@ fn sort_with_a_comparator_puts_undefined_last() {
   assert_eq!(ltr, [".x197jcof{width:.5px}", ".x15lzjd2{height:1-3-}"]);
 }
 
-// fuzz3 (tests/repros/AF8). Babel has no parenthesized nodes, so `{...(stylex.props(x))}` folds
+// fuzz3 (tests/repros/parenthesized-props-spread). Babel has no parenthesized nodes, so `{...(stylex.props(x))}` folds
 // to attributes like `{...stylex.props(x)}`.
 #[test]
 fn parenthesized_props_spread_folds() {
@@ -671,7 +671,7 @@ fn parenthesized_props_spread_folds() {
   );
 }
 
-// fuzz3 (tests/repros/AF4). A Flow cast that is itself an argument after Babel's one-level
+// fuzz3 (tests/repros/flow-cast-in-props-array). A Flow cast that is itself an argument after Babel's one-level
 // array flattening (an array element, or the sx value) is a TypeCastExpression Babel cannot
 // resolve, so props() stays. A cast inside a conditional branch is evaluated.
 #[test]
@@ -691,7 +691,7 @@ fn flow_cast_array_element_and_sx_value_bail() {
   assert!(text.contains("<div className=\"x1e2nbdu\" />"), "{text}");
 }
 
-// fuzz3 (tests/repros/AF5). Babel hoists dynamic styles' `_temp` objects in the namespace
+// fuzz3 (tests/repros/dynamic-temp-key-order). Babel hoists dynamic styles' `_temp` objects in the namespace
 // object's key order: integer-like keys first, ascending, then the rest as written.
 #[test]
 fn dynamic_temps_follow_js_key_order() {
@@ -714,7 +714,7 @@ fn dynamic_temps_follow_js_key_order() {
   );
 }
 
-// fuzz3 (tests/repros/AF11). Babel replaces only the props() call of a JSX spread, so comments
+// fuzz3 (tests/repros/comments-in-folded-spread). Babel replaces only the props() call of a JSX spread, so comments
 // inside the braces stay when the result is not plain attributes.
 #[test]
 fn comments_inside_a_folded_jsx_spread_stay() {
@@ -728,7 +728,7 @@ fn comments_inside_a_folded_jsx_spread_stay() {
   assert!(text.contains("] /* after */}"), "{text}");
 }
 
-// tools/fuzz 1gf5b5j (tests/repros/AF14). In keyframes with legacy-expand-shorthands, Babel
+// tools/fuzz 1gf5b5j (tests/repros/null-boolean-shorthand-legacy-expand). In keyframes with legacy-expand-shorthands, Babel
 // expands a boolean shorthand value to booleans and drops them, as it does for null.
 #[test]
 fn keyframes_boolean_shorthand_is_dropped() {
@@ -744,7 +744,7 @@ fn keyframes_boolean_shorthand_is_dropped() {
   assert_eq!(ltr, "@keyframes x1p638ym-B{50%{color:red;}}");
 }
 
-// The same for positionTry and viewTransitionClass (tests/repros/AF14).
+// The same for positionTry and viewTransitionClass (tests/repros/null-boolean-shorthand-legacy-expand).
 #[test]
 fn position_try_and_view_transition_drop_null_and_boolean_shorthands() {
   let opts = json!({"filename": "/app/a.js", "styleResolution": "legacy-expand-shorthands"});
@@ -774,4 +774,18 @@ fn import_require_in_a_namespace_parses() {
   let out = stylex_oxc::transform_json(code, &json!({"filename": "/app/a.ts"}));
   let out = out.expect("compiles");
   assert_eq!(out["metadata"]["stylex"].as_array().unwrap().len(), 1);
+}
+
+// fuzz3 (tests/repros/sx-hoist-order). Babel turns `sx` into a props() spread at the element and
+// compiles the spreads in attribute order, so a bailed props() spread before the sx prop hoists
+// its objects first.
+#[test]
+fn sx_after_a_bailed_spread_hoists_second() {
+  let code = "import * as $x from '@stylexjs/stylex';\nexport function C() { return <span {...$x.props(a, $x.defaultMarker())} sx={[b, $x.defaultMarker()]} />; }\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let text = code_of(&out);
+  assert!(
+    text.contains("<span {...$x.props(a, _temp)} {...$x.props([b, _temp2])} />"),
+    "{text}"
+  );
 }

@@ -8,11 +8,12 @@
 
 'use strict';
 
-// Minimized differences from the Babel plugin, one directory each (tests/repros/<id>/case.json:
-// code, filename, options, syntax, the app's other files and, optionally, `pipeline`: other Babel
-// plugins that run with StyleX, `{ plugins: [[name, options]], presets, stylexAt }`). Prints whether each still differs,
-// with tools/fuzz3/compare.cjs's kinds.
-//   node tests/repros/run.cjs [id ...] [--verbose]
+// Minimized differences from the Babel plugin, one directory each, named for the difference.
+// tests/repros/<name>/case.json holds code, filename, options, syntax, the app's other files
+// and, optionally, `pipeline`: other Babel plugins that run with StyleX
+// (`{ plugins: [[name, options]], presets, stylexAt }`). Prints whether each still differs, with
+// tools/fuzz3/compare.cjs's kinds.
+//   node tests/repros/run.cjs [name ...] [--verbose]
 // Exit code 0 always: an open repro is expected to differ until its fix lands.
 
 const fs = require('node:fs');
@@ -32,6 +33,7 @@ const ids = fs
   .map((e) => e.name)
   .filter((id) => !only.length || only.includes(id))
   .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+const width = Math.max(0, ...ids.map((id) => id.length));
 for (const id of ids) {
   const c = JSON.parse(fs.readFileSync(path.join(__dirname, id, 'case.json'), 'utf8'));
   const entry = c.filename.replace(/^\$ROOT\//, '');
@@ -39,7 +41,7 @@ for (const id of ids) {
   const files = [{ path: entry, code: c.code, compile: true }, ...(c.files || []).map((f) => ({ path: f.path, code: f.code, compile: !f.noCompile && /\.[jt]sx?$/.test(f.path) }))];
   const r = cmp.compare({ syntax, entry, files, options: c.options || {}, ...(c.pipeline ? { pipeline: c.pipeline } : {}) }, { full: verbose });
   const status = r.kind === 'agree' || r.kind === 'both-throw' ? 'agrees' : r.kind;
-  console.log(`${id.padEnd(8)} ${status.padEnd(18)} ${c.note || ''}`);
+  console.log(`${id.padEnd(width)} ${status.padEnd(16)} ${c.note || ''}`);
   if (verbose && status !== 'agrees') console.log(JSON.stringify(r.detail, null, 1));
 }
 fs.rmSync(scratch, { recursive: true, force: true });

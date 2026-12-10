@@ -67,6 +67,22 @@ const cases = {
         'export function C(c, x) { return stylex.props(styles.a, styles.fill(c), x[f()]); }\n',
     );
   },
+  // `defaultMarker()` is an object by the time props() bails, so it does not stop the null
+  // bookkeeping for later arguments.
+  'default-marker-then-flow-cast'(compile) {
+    return kept(
+      compile,
+      "// @flow\nconst styles = stylex.create({b: {zIndex: null, color: 'red'}});\n" +
+        'export const C = () => <div {...stylex.props(stylex.defaultMarker(), (styles.b: any))} />;\n',
+    );
+  },
+  'default-marker-in-array-then-bail'(compile) {
+    return kept(
+      compile,
+      "const styles = stylex.create({b: {zIndex: null, color: 'red'}});\n" +
+        'export const C = (x) => <div {...stylex.props([stylex.defaultMarker(), x], styles.b)} />;\n',
+    );
+  },
   'not-mutated-bail'(compile) {
     return kept(compile, S + BAIL + 'styles.map(1);\n');
   },

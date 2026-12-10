@@ -24,6 +24,8 @@ oxc_codegen.workspace = true
 oxc_ast_visit.workspace = true
 oxc_syntax.workspace = true
 dupe = "0.9.1"
+# SIMD byte search for the fast path's text checks. Already in the tree through oxc and regex.
+memchr = "2"
 
 [lints]
 workspace = true

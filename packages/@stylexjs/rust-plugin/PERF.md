@@ -98,6 +98,24 @@ Notes on the table:
 
 ## Recent speed work
 
+- **Flow files on the TypeScript fast path.** The fast path's text checks searched byte pairs
+  and every line; they now use memchr and look only at lines holding a keyword, and the Flow
+  line index is built only when Flow's parser runs. `fast_prepare` on the 232 private corpus
+  files that take it: 58.7 to 39.7 µs a file. `flow_blank fastcheck` still finds the fast path
+  equal to Flow's parser on all of them, and `fuzz-types` on 665 generated ones. On the 240
+  private files oj can compile (214 of them on this path), per-file interleaved runs had oj
+  about 1.27x faster than oxs before this change: oxs parses such a file up to three times
+  (a failing plain parse, the TSX parse, the blanked text) where oj parses it once.
+- **Less time around each call.** Three small changes, each checked with the output check.
+  The JS thread now spins up to 1 ms for its transform's result instead of 50 µs while it is
+  the only JS thread compiling (parking and waking cost 10 µs or more per call, more under
+  load): apps warm 2.9% and fixtures warm 3.6% faster in interleaved fresh processes. Worker
+  pools keep the short spin: an 8-worker pool measured the same either way within its noise
+  (±15% here), and spinning threads can slow compilers that share their cores. Copying a cached
+  rule's declarations before wrapping them is gone too (create-complex about 2% faster). The input string is read with V8's UTF-8 writer, falling back to the UTF-16 path
+  when the text holds U+FFFD or an encoded surrogate: reading lotsOfStyles.js went from about
+  15 to 5.6 ms, apps from 9.3 to 7 µs a call (apps warm 2.2% faster). The sx prop pre-check
+  searches with memchr's memmem instead of `match_indices` (about 1.5% of an app call).
 - **Apps cold.** A new `classNamePrefix` on an options set seen before now finds that set's
   entry while checking the recent option sets, so it builds no options key and takes no new
   slot. JS overhead of a cold call over a warm one, with the Next.js example's options on a

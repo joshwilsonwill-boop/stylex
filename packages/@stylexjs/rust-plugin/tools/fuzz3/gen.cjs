@@ -142,7 +142,10 @@ function makeOptions(R, ctx) {
   if (R.p(0.2)) o.styleResolution = R.pick(['application-order', 'property-specificity', 'legacy-expand-shorthands']);
   if (R.p(0.15)) o.runtimeInjection = R.pick([true, false, '@stylexjs/stylex/lib/stylex-inject', { from: './inject', as: 'inject' }]);
   if (R.p(0.12)) o.propertyValidationMode = R.pick(['throw', 'warn', 'silent']);
-  if (R.p(0.1)) o.env = { brand: 'tomato', size: 4, nested: { tone: 'dark' } };
+  if (R.p(0.1)) {
+    o.env = { brand: 'tomato', size: 4, nested: { tone: 'dark' } };
+    ctx.hasEnv = true;
+  }
   if (R.p(0.25)) {
     ctx.sx = R.choose([[3, 'sx'], [2, 'css'], [1, false]]);
     o.sxPropName = ctx.sx;
@@ -209,6 +212,11 @@ function value(R, ctx, prop, kind, depth) {
     if (ctx.tokensUsed && (kind === 'color' || kind === 'len')) opts.push([3, () => `${ctx.tokensName}.${kind === 'color' ? 'primary' : 'gap'}`]);
     if (ctx.constsImported && kind === 'len') opts.push([2, () => `${ctx.constsName}.space`]);
     if (kind === 'len') opts.push([2, () => `\`\${${R.pick([4, 8, '"1"'])}}px\``]);
+    // values from the env option (stylex.env), present or missing
+    if (ctx.hasEnv || R.p(0.02)) {
+      opts.push([2, () => (kind === 'color' ? `${ctx.api('env')}.brand` : kind === 'len' ? `${ctx.api('env')}.size` : `${ctx.api('env')}.${R.pick(['brand', 'missing', 'nested.tone'])}`)]);
+      ctx.tags.push('api:env');
+    }
     if (depth === 0) opts.push([1, () => 'null']);
     if (depth === 0 && R.p(0.5)) opts.push([1, () => `${ctx.api('firstThatWorks')}(${lit(R, R.pick(KIND_VALUES[kind]))}, ${lit(R, R.pick(KIND_VALUES[kind]))})`]);
     return R.choose(opts)();
@@ -234,6 +242,11 @@ function value(R, ctx, prop, kind, depth) {
   if (depth < 2 && R.p(depth === 0 ? 0.25 : 0.1)) {
     const entries = [`default:${G.inner()}${v}`];
     for (const c of R.some([...PSEUDOS, ...MEDIA], 2)) entries.push(`${str(c)}:${G.inner()}${value(R, ctx, prop, kind, depth + 1)}`);
+    // `when` with the default marker (no marker argument), which needs no import of a marker
+    if (!ctx.markerImported && R.p(0.06)) {
+      entries.push(`[${ctx.api('when')}.${R.pick(['ancestor', 'descendant', 'siblingAfter'])}(${sq(R.pick([':hover', ':focus-visible', ':has(> img)']))})]: ${lit(R, R.pick(KIND_VALUES[kind]))}`);
+      ctx.tags.push('api:whenDefault');
+    }
     if (ctx.markerImported && R.p(0.25)) {
       entries.push(`[${ctx.api('when')}.${R.pick(['ancestor', 'descendant', 'siblingBefore', 'anySibling'])}(${sq(':hover')}${R.p(0.5) ? `, ${ctx.markerName}` : ''})]: ${lit(R, R.pick(KIND_VALUES[kind]))}`);
       ctx.tags.push('api:when');
@@ -439,6 +452,8 @@ function styleArg(R, ctx, depth = 0) {
     [1, () => `${ref()}${G.inner()}`],
   ];
   if (depth < 1) opts.push([2, () => `[${styleArg(R, ctx, depth + 1)}, ${styleArg(R, ctx, depth + 1)}]`]);
+  if (depth === 0) opts.push([1, () => `${ctx.api('defaultMarker')}()`]);
+  if (ctx.markerImported && depth === 0) opts.push([1, () => ctx.markerName]);
   if (ctx.themeName && depth === 0) opts.push([2, () => (R.p(0.5) ? ctx.themeName : `isDark && ${ctx.themeName}`)]);
   if (ctx.hermes && R.p(0.05)) return R.p(0.5) ? `(${ref()} as any)` : `${ref()} as any`;
   if (ctx.syntax === 'flow' && R.p(0.05)) return `(${ref()}: any)`;
