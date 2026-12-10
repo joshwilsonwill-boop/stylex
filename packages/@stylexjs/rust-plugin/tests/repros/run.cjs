@@ -9,7 +9,8 @@
 'use strict';
 
 // Minimized differences from the Babel plugin, one directory each (tests/repros/<id>/case.json:
-// code, filename, options, syntax and the app's other files). Prints whether each still differs,
+// code, filename, options, syntax, the app's other files and, optionally, `pipeline`: other Babel
+// plugins that run with StyleX, `{ plugins: [[name, options]], presets, stylexAt }`). Prints whether each still differs,
 // with tools/fuzz3/compare.cjs's kinds.
 //   node tests/repros/run.cjs [id ...] [--verbose]
 // Exit code 0 always: an open repro is expected to differ until its fix lands.
@@ -34,9 +35,9 @@ const ids = fs
 for (const id of ids) {
   const c = JSON.parse(fs.readFileSync(path.join(__dirname, id, 'case.json'), 'utf8'));
   const entry = c.filename.replace(/^\$ROOT\//, '');
-  const syntax = c.syntax === 'typescript' ? (/\.tsx$/.test(entry) ? 'tsx' : 'ts') : c.syntax === 'flow' ? 'flow' : 'js';
+  const syntax = c.syntax === 'typescript' ? (/\.tsx$/.test(entry) ? 'tsx' : 'ts') : c.syntax === 'flow' || c.syntax === 'hermes' ? c.syntax : 'js';
   const files = [{ path: entry, code: c.code, compile: true }, ...(c.files || []).map((f) => ({ path: f.path, code: f.code, compile: !f.noCompile && /\.[jt]sx?$/.test(f.path) }))];
-  const r = cmp.compare({ syntax, entry, files, options: c.options || {} }, { full: verbose });
+  const r = cmp.compare({ syntax, entry, files, options: c.options || {}, ...(c.pipeline ? { pipeline: c.pipeline } : {}) }, { full: verbose });
   const status = r.kind === 'agree' || r.kind === 'both-throw' ? 'agrees' : r.kind;
   console.log(`${id.padEnd(8)} ${status.padEnd(18)} ${c.note || ''}`);
   if (verbose && status !== 'agrees') console.log(JSON.stringify(r.detail, null, 1));

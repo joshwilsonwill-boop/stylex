@@ -20,6 +20,19 @@ const native = require(ADDON);
 const FILES = ['options.js', 'main.js'];
 const WRAP = '(function (exports, require, module, __filename, __dirname) {\n';
 
+// Node's flags, which V8's cached data must match, without the code of `-e` or `-p` (every eval
+// script would get its own cache file).
+function nodeFlags() {
+  const out = [];
+  const argv = process.execArgv;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '-e' || a === '-p' || a === '--eval' || a === '--print') i++;
+    else if (!a.startsWith('--eval=') && !a.startsWith('--print=')) out.push(a);
+  }
+  return out.join(' ');
+}
+
 function loadCached() {
   if (process.env.NODE_DISABLE_COMPILE_CACHE || typeof native.codeCacheRead !== 'function') return null;
   // Under Jest (or any vm context) the code must run in that context, with its require: a
@@ -30,7 +43,7 @@ function loadCached() {
   const vm = require('node:vm');
   const files = FILES.map((f) => path.join(__dirname, f));
   const sources = files.map((f) => fs.readFileSync(f, 'utf8'));
-  const key = ['1', process.version, process.arch, process.platform, process.execArgv.join(' '), process.env.NODE_OPTIONS || '', ...sources].join('\0');
+  const key = ['1', process.version, process.arch, process.platform, nodeFlags(), process.env.NODE_OPTIONS || '', ...sources].join('\0');
   const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
   const dir = path.join(os.tmpdir(), uid === undefined ? 'stylex-rust-plugin' : `stylex-rust-plugin-${uid}`);
   let blobs;

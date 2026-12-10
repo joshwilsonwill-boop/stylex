@@ -66,6 +66,7 @@ steps.push(
   ['js: options parity', () => node(['js/test/options-parity.cjs'])],
   ['js: folds with Node', () => node(['js/test/host-folds.cjs'])],
   ['js: code cache', () => node(['js/test/code-cache.cjs'])],
+  ['js: prefix cache', () => node(['js/test/prefix-cache.cjs'])],
   [
     'fuzzer vs the Babel plugin',
     () => {

@@ -24,13 +24,13 @@ const path = require('node:path');
 // The order a program's kinds are ranked in to pick its primary kind.
 const RANK = [
   'oxs-crash', 'oxs-only-error', 'babel-only-error', 'error-text', 'error-position', 'metadata', 'css', 'cssproc',
-  'code', 'index-code', 'index-error', 'comments', 'layout', 'dep-code', 'dep-error', 'metadata-order', 'warnings',
+  'code', 'index-code', 'index-metadata', 'index-error', 'import-order', 'comments', 'layout', 'jsx-text', 'dep-code', 'dep-error', 'metadata-order', 'warnings',
   'warning-repeat',
 ];
 // Kinds that do not count against the compiler. Harmless ones are in DIFFERENCES.md.
 const SKIP = new Set(['agree', 'both-throw', 'invalid-input', 'babel-crash', 'warning-repeat']);
 // Kinds that are a known open item: they count, but under the item's id.
-const KNOWN_KIND = { comments: 'A9', layout: 'A9' };
+const KNOWN_KIND = { comments: 'A9', layout: 'A9', 'jsx-text': 'AF13', 'import-order': 'AF19' };
 
 function createComparer({ pkg, scratch }) {
   const repo = path.resolve(pkg, '../../..');
@@ -45,8 +45,19 @@ function createComparer({ pkg, scratch }) {
   const native = require(path.join(pkg, 'js/index.js'));
   fs.mkdirSync(scratch, { recursive: true });
   let serial = 0;
+  // hermes: Babel parses with hermes-parser through its syntax plugin, as Flow projects do
+  let hermesPlugin = null;
+  let hermesParser = null;
+  try {
+    const at = require.resolve('babel-plugin-syntax-hermes-parser', { paths: [babelPkg, repo] });
+    hermesPlugin = require(at);
+    hermesParser = require(require.resolve('hermes-parser', { paths: [path.dirname(at), babelPkg, repo] }));
+  } catch {}
+  const parse = (code, syntax, file) =>
+    syntax === 'hermes' ? hermesParser.parse(code, { babel: true, sourceType: 'module' }) : parser.parse(code, { sourceType: 'module', plugins: parserPlugins(syntax, file) });
 
   const parserPlugins = (syntax, file) => {
+    if (syntax === 'hermes') return [];
     if (syntax === 'flow') return ['jsx', 'flow'];
     if (syntax === 'js') return ['jsx'];
     return /\.tsx$/.test(file) ? ['typescript', 'jsx'] : ['typescript'];
@@ -85,6 +96,14 @@ function createComparer({ pkg, scratch }) {
 
   const unroot = (s, root) => String(s).split(root).join('$ROOT');
 
+  // StyleX among the program's other Babel plugins, at the same place on both sides
+  function pluginList(program, stylex) {
+    const list = program.pipeline ? program.pipeline.plugins.map(([name, o]) => [need(name), o]) : [];
+    list.splice(program.pipeline ? program.pipeline.stylexAt : 0, 0, stylex);
+    if (program.syntax === 'hermes') list.unshift(hermesPlugin);
+    return list;
+  }
+
   function errorOf(e, root) {
     const raw = unroot(String((e && e.message) || e), root);
     const first = raw.split('\n')[0].replace(/^(\$ROOT\/[^:]*|unknown file|unknown): /, '');
@@ -102,7 +121,11 @@ function createComparer({ pkg, scratch }) {
   function withConsole(fn, root) {
     const warnings = [];
     const saved = [console.warn, console.error, console.log];
-    console.warn = console.error = console.log = (...a) => warnings.push(unroot(a.map(String).join(' '), root));
+    console.warn = console.error = console.log = (...a) => {
+      const line = unroot(a.map(String).join(' '), root);
+      // printed once per process by preset-env's browser data, whichever side runs first
+      if (!line.startsWith('Browserslist:')) warnings.push(line);
+    };
     try {
       return { value: fn(), warnings };
     } catch (e) {
@@ -126,7 +149,8 @@ function createComparer({ pkg, scratch }) {
             highlightCode: false,
             sourceType: 'module',
             parserOpts: { plugins: parserPlugins(program.syntax, f.path) },
-            plugins: [[plugin, options]],
+            plugins: pluginList(program, [plugin, options]),
+            presets: (program.pipeline ? program.pipeline.presets : []).map(([name, o]) => [need(name), o]),
           }),
         root,
       );
@@ -152,9 +176,9 @@ function createComparer({ pkg, scratch }) {
     });
   }
 
-  function reprint(code, syntax, file, comments) {
+  function reprint(code, syntax, file, comments, jsxText = true, hoistImports = false) {
     try {
-      const ast = parser.parse(code, { sourceType: 'module', plugins: parserPlugins(syntax, file) });
+      const ast = parse(code, syntax, file);
       // drop positions so the printer cannot copy the input's line breaks
       const stack = [ast];
       while (stack.length) {
@@ -168,6 +192,10 @@ function createComparer({ pkg, scratch }) {
         delete n.start;
         delete n.end;
         if (n.extra && 'raw' in n.extra) delete n.extra.raw;
+        // JSX text as React renders it: lines trimmed, blank lines dropped, joined by spaces
+        if (jsxText && n.type === 'JSXText' && n.value.includes('\n')) {
+          n.value = n.value.split('\n').map((l) => l.trim()).filter(Boolean).join(' ') || '\n';
+        }
         if (!comments) {
           // comments also decide some parentheses (`(x) =>`), so take them off the tree
           delete n.leadingComments;
@@ -176,6 +204,11 @@ function createComparer({ pkg, scratch }) {
           if (n.type === 'File') delete n.comments;
         }
         for (const k of Object.keys(n)) if (n[k] && typeof n[k] === 'object') stack.push(n[k]);
+      }
+      if (hoistImports) {
+        // imports first, in their order: the place other plugins' helpers take does not count
+        const body = ast.program.body;
+        ast.program.body = [...body.filter((n) => n.type === 'ImportDeclaration'), ...body.filter((n) => n.type !== 'ImportDeclaration')];
       }
       return printer(ast, { comments, retainLines: false, compact: false }).code;
     } catch {
@@ -196,10 +229,17 @@ function createComparer({ pkg, scratch }) {
     if (a === b) return null;
     const ra = reprint(a, syntax, file, true);
     const rb = reprint(b, syntax, file, true);
-    if (ra != null && ra === rb) return 'layout';
+    if (ra != null && ra === rb) {
+      // equal only once JSX text is read as React renders it: its indentation differs
+      if (reprint(a, syntax, file, true, false) !== reprint(b, syntax, file, true, false)) return 'jsx-text';
+      return 'layout';
+    }
     const na = reprint(a, syntax, file, false);
     const nb = reprint(b, syntax, file, false);
     if (na != null && na === nb) return 'comments';
+    // equal once imports come first: an import's place among other plugins' helpers differs
+    const ha = reprint(a, syntax, file, false, true, true);
+    if (ha != null && ha === reprint(b, syntax, file, false, true, true)) return 'import-order';
     return 'code';
   }
 
@@ -213,7 +253,8 @@ function createComparer({ pkg, scratch }) {
       for (const f of program.files) {
         if (!f.compile) continue;
         try {
-          parser.parse(f.code, { sourceType: 'module', plugins: parserPlugins(program.syntax, f.path) });
+          if (program.syntax === 'hermes' && !hermesParser) throw new Error('hermes-parser is not installed');
+          parse(f.code, program.syntax, f.path);
         } catch (e) {
           return { kind: 'invalid-input', kinds: ['invalid-input'], detail: { file: f.path, babel: String(e.message) } };
         }
@@ -273,7 +314,9 @@ function createComparer({ pkg, scratch }) {
         const set = (w) => [...new Set(w)].sort().join('\n');
         add(set(wa) === set(wb) ? 'warning-repeat' : 'warnings', { babel: wa.slice(0, 3), oxs: wb.slice(0, 3) });
       }
-      // js/index.js on the entry: the same program, spliced
+      // js/index.js on the entry: the same program, spliced. Not for hermes (Babel's output has the
+      // syntax plugin's lowering of components) or with other Babel plugins in the pipeline.
+      if (program.syntax === 'hermes' || program.pipeline) return finish(ea, null);
       const direct = withConsole(
         () => native.transformSync(program.files[0].code, { ...withRoot(program.options, root), filename: path.join(root, program.entry), __parserPlugins: parserPlugins(program.syntax, program.entry) }),
         root,
@@ -282,14 +325,21 @@ function createComparer({ pkg, scratch }) {
         const na = reprint(ea.code, program.syntax, program.entry, false);
         const nIndex = reprint(unroot(direct.value.code, root), program.syntax, program.entry, false);
         if (na !== nIndex) add('index-code', firstLineDiff(na, nIndex));
+        const rules = unroot(JSON.stringify((direct.value.metadata && direct.value.metadata.stylex) || []), root);
+        if (rules !== JSON.stringify(ea.rules)) add('index-metadata', firstLineDiff(JSON.stringify(ea.rules), rules));
       } else if (ea.ok !== !direct.thrown) {
         add('index-error', { babel: ea.ok ? null : ea.error.text, index: direct.thrown ? errorOf(direct.thrown, root).text : null });
+      } else if (!ea.ok && errorOf(direct.thrown, root).text !== ea.error.text) {
+        add('index-error', { babel: ea.error.text, index: errorOf(direct.thrown, root).text });
       }
-      kinds.sort((x, y) => RANK.indexOf(x) - RANK.indexOf(y));
-      const kind = kinds.find((k) => !SKIP.has(k)) || kinds[0] || (ea.ok ? 'agree' : 'both-throw');
-      const r = { kind, kinds, detail: Object.keys(detail).length ? detail : undefined };
-      if (full) r.outputs = { babel: A, oxs: B, index: direct.thrown ? { error: errorOf(direct.thrown, root) } : { code: unroot(direct.value.code, root) } };
-      return r;
+      return finish(ea, direct);
+      function finish(first, direct) {
+        kinds.sort((x, y) => RANK.indexOf(x) - RANK.indexOf(y));
+        const kind = kinds.find((k) => !SKIP.has(k)) || kinds[0] || (first.ok ? 'agree' : 'both-throw');
+        const r = { kind, kinds, detail: Object.keys(detail).length ? detail : undefined };
+        if (full) r.outputs = { babel: A, oxs: B, index: direct == null ? null : direct.thrown ? { error: errorOf(direct.thrown, root) } : { code: unroot(direct.value.code, root) } };
+        return r;
+      }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

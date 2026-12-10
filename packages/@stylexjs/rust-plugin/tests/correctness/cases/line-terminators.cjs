@@ -9,7 +9,8 @@ function errorLine(compile, code) {
     return 'compiled';
   } catch (e) {
     // Babel puts the line in its code frame, transformSync in `loc`.
-    const m = String(e && e.message);
+    // Without ANSI colors: CI and FORCE_COLOR make Babel color its frame.
+    const m = String(e && e.message).replace(/\u001b\[[0-9;]*m/g, '');
     const frame = (m.match(/^> +(\d+) \|/m) || [])[1];
     return { line: frame != null ? Number(frame) : e.loc ? e.loc.line : null };
   }

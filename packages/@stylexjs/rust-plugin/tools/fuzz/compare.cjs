@@ -134,6 +134,10 @@ function setup({ repo, candidate, root }) {
         if (n.type === 'StringLiteral' || n.type === 'NumericLiteral') {
           delete n.extra;
         }
+        // comments decide some parentheses (`yield /* c */ ({...})`): take them off the tree
+        delete n.leadingComments;
+        delete n.trailingComments;
+        delete n.innerComments;
         for (const k of Object.keys(n)) {
           if (k === 'loc' || k === 'start' || k === 'end' || k === 'leadingComments' || k === 'trailingComments' || k === 'innerComments') continue;
           const v = n[k];

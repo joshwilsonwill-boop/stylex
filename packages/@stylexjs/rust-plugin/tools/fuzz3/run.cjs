@@ -19,7 +19,8 @@
 // Writes DIR/summary.json, DIR/report.md and DIR/cases/<id>/ (program.json, the minimized
 // program, and case.json in the tests/repros format) for every signature.
 // Kinds that do not count: agree, both-throw, invalid-input (a generator slip), babel-crash and
-// warning-repeat (DIFFERENCES.md). comments and layout count under A9. A difference that goes
+// warning-repeat (DIFFERENCES.md). comments and layout count under A9, jsx-text (only the
+// indentation of multi-line JSX text differs) under AF13. A difference that goes
 // away under an open item's rewrite in tools/fuzz3/known.json counts under that item. Exit code
 // 1 when anything else counts.
 
@@ -34,19 +35,37 @@ const argv = process.argv.slice(2);
 const opt = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
 const pkg = path.resolve(opt('--pkg', path.join(__dirname, '../..')));
 
-// tools/fuzz3/known.json: [{ id, rewrite: [pattern, flags, replacement] }]. A difference belongs
-// to an open item when the program agrees after the item's rewrite removes its trigger.
+// tools/fuzz3/known.json: [{ id, rewrite?: [pattern, flags, replacement], dropPlugin?: name,
+// pipelineOnly?, unless?: pattern }]. A difference belongs to an open item when the program agrees
+// after the item's change removes its trigger: a rewrite of the files' code, or dropping a plugin
+// from the pipeline. `unless`: not for programs whose entry matches.
 const KNOWN = JSON.parse(fs.readFileSync(path.join(__dirname, 'known.json'), 'utf8'));
-function knownBy(cmp, program) {
-  const rewrite = (files, k) => files.map((f) => ({ ...f, code: f.code.replace(new RegExp(k.rewrite[0], k.rewrite[1]), k.rewrite[2]) }));
-  const agrees = (files) => {
-    const r = cmp.compare({ ...program, files });
-    return SKIP.has(r.kind) || Boolean(KNOWN_KIND[r.kind]);
+function knownBy(cmp, program, r) {
+  // AF17: an error another plugin of the pipeline raises points at the compiled output's lines
+  if (program.pipeline && r && r.kind === 'error-position') return 'AF17';
+  const change = (p, k) => {
+    let out = p;
+    if (k.rewrite) out = { ...out, files: out.files.map((f) => ({ ...f, code: f.code.replace(new RegExp(k.rewrite[0], k.rewrite[1]), k.rewrite[2]) })) };
+    if (k.dropPlugin) {
+      const keep = ([n]) => n !== k.dropPlugin;
+      out = { ...out, pipeline: { ...out.pipeline, plugins: out.pipeline.plugins.filter(keep), presets: out.pipeline.presets.filter(keep) } };
+    }
+    return out;
   };
-  const hits = KNOWN.filter((k) => program.files.some((f) => new RegExp(k.rewrite[0], k.rewrite[1].replace('g', '')).test(f.code)));
-  for (const k of hits) if (agrees(rewrite(program.files, k))) return k.id;
-  // several open items in one program: all their rewrites together
-  if (hits.length > 1 && agrees(hits.reduce(rewrite, program.files))) return hits.map((k) => k.id).join('+');
+  const agrees = (p) => {
+    const x = cmp.compare(p);
+    return SKIP.has(x.kind) || Boolean(KNOWN_KIND[x.kind]) || (Boolean(p.pipeline) && x.kind === 'error-position');
+  };
+  const hits = KNOWN.filter(
+    (k) =>
+      (!k.pipelineOnly || program.pipeline) &&
+      (!k.unless || !new RegExp(k.unless).test(program.files[0].code)) &&
+      (k.rewrite ? program.files.some((f) => new RegExp(k.rewrite[0], k.rewrite[1].replace('g', '')).test(f.code)) : true) &&
+      (k.dropPlugin ? Boolean(program.pipeline && [...program.pipeline.plugins, ...program.pipeline.presets].some(([n]) => n === k.dropPlugin)) : true),
+  );
+  for (const k of hits) if (agrees(change(program, k))) return k.id;
+  // several open items in one program: all their changes together
+  if (hits.length > 1 && agrees(hits.reduce(change, program))) return [...new Set(hits.map((k) => k.id))].join('+');
   return null;
 }
 
@@ -68,7 +87,7 @@ function worker() {
         const program = m.program || generate(m.seed, m.i);
         const r = cmp.compare(program, { full: m.full });
         r.tags = program.tags;
-        if (!SKIP.has(r.kind) && !KNOWN_KIND[r.kind]) r.known = knownBy(cmp, program);
+        if (!SKIP.has(r.kind) && !KNOWN_KIND[r.kind]) r.known = knownBy(cmp, program, r);
         if (m.full) r.program = program;
         reply = r;
       } else if (m.type === 'minimize') {
@@ -77,7 +96,7 @@ function worker() {
         const target = signature(cmp.compare(m.program));
         const stillNew = (p) => {
           const r = cmp.compare(p);
-          return !SKIP.has(r.kind) && !KNOWN_KIND[r.kind] && knownBy(cmp, p) == null;
+          return !SKIP.has(r.kind) && !KNOWN_KIND[r.kind] && knownBy(cmp, p, r) == null;
         };
         const keeps = m.isNew ? stillNew : (p) => signature(cmp.compare(p)) === target;
         const res = minimize(m.program, keeps, { budget: m.budget });
@@ -191,10 +210,11 @@ function reproCase(program, note) {
   return {
     note,
     filename: `$ROOT/${entry.path}`,
-    syntax: program.syntax === 'flow' ? 'flow' : program.syntax === 'js' ? undefined : 'typescript',
+    syntax: program.syntax === 'flow' || program.syntax === 'hermes' ? program.syntax : program.syntax === 'js' ? undefined : 'typescript',
     options: program.options,
     files: rest.map((f) => ({ path: f.path, code: f.code, ...(f.compile ? {} : { noCompile: true }) })),
     code: entry.code,
+    ...(program.pipeline ? { pipeline: program.pipeline } : {}),
   };
 }
 
@@ -251,6 +271,7 @@ async function main() {
   }
   // minimize the new signatures first, then the known ones
   const list = [...sigs.values()].sort((a, b) => (a.known ? 1 : 0) - (b.known ? 1 : 0) || b.cases.length - a.cases.length);
+  fs.rmSync(path.join(out, 'cases'), { recursive: true, force: true });
   fs.mkdirSync(path.join(out, 'cases'), { recursive: true });
   const { generate } = require('./gen.cjs');
   await Promise.all(

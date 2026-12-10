@@ -1036,6 +1036,12 @@ pub(crate) fn preprocess_flat(
 ) -> Res<IndexMap<String, String>> {
   let mut pairs: IndexMap<String, Val> = IndexMap::default();
   for (k, v) in style {
+    // As in keyframes: Babel expands a null or boolean shorthand to nulls or booleans and drops
+    // them, where the carved core would give empty strings. The expansion still validates.
+    if matches!(v, Val::Null | Val::Undefined | Val::Bool(_)) {
+      expand(k, v, opts)?;
+      continue;
+    }
     for (prop, val) in expand(k, v, opts)? {
       if matches!(val, Val::Str(_) | Val::Num(_)) {
         pairs.insert(prop, val);

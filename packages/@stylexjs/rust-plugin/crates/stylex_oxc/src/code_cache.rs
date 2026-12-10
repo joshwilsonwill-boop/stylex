@@ -17,8 +17,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"SXCODE01";
-/// Cache files kept per directory (one per package version and Node build in use).
-const KEEP: usize = 16;
+/// Cache files kept per directory, about 46 KB each: one per package copy, Node build and
+/// flags in use. Test runs that start Node with many flag sets fill a small cap and evict the
+/// caches in daily use.
+const KEEP: usize = 64;
 
 fn hash(parts: &[&[u8]]) -> u64 {
   // SipHash with fixed keys: stable for a given addon build, which is all a cache needs.

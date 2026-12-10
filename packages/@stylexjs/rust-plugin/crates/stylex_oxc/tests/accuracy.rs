@@ -665,7 +665,7 @@ fn parenthesized_props_spread_folds() {
     json!({"filename": "/app/a.js", "jsxFoldMarker": true}),
   );
   assert!(
-    code_of(&out).contains("{...__oxs_folded_props__({"),
+    code_of(&out).contains("{...((__oxs_folded_props__({"),
     "{}",
     code_of(&out)
   );
@@ -712,4 +712,66 @@ fn dynamic_temps_follow_js_key_order() {
     text.contains("b: x => [_temp4,") || text.contains("b: (x) => [_temp4,"),
     "{text}"
   );
+}
+
+// fuzz3 (tests/repros/AF11). Babel replaces only the props() call of a JSX spread, so comments
+// inside the braces stay when the result is not plain attributes.
+#[test]
+fn comments_inside_a_folded_jsx_spread_stay() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport function C({x}) { return <div {/* c */ ...stylex.props(x ? styles.a : styles.b) /* after */} />; }\n";
+  let out = compile(
+    code,
+    json!({"filename": "/app/a.js", "jsxFoldMarker": true}),
+  );
+  let text = code_of(&out);
+  assert!(text.contains("{/* c */ ...__oxs_folded_props__("), "{text}");
+  assert!(text.contains("] /* after */}"), "{text}");
+}
+
+// tools/fuzz 1gf5b5j (tests/repros/AF14). In keyframes with legacy-expand-shorthands, Babel
+// expands a boolean shorthand value to booleans and drops them, as it does for null.
+#[test]
+fn keyframes_boolean_shorthand_is_dropped() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nexport const f = stylex.keyframes({ '50%': { insetInline: true, margin: false, color: 'red' } });\n";
+  let out = compile(
+    code,
+    json!({"filename": "/app/a.js", "styleResolution": "legacy-expand-shorthands"}),
+  );
+  let ltr = out["metadata"]["stylex"][0][1]["ltr"]
+    .as_str()
+    .unwrap()
+    .to_string();
+  assert_eq!(ltr, "@keyframes x1p638ym-B{50%{color:red;}}");
+}
+
+// The same for positionTry and viewTransitionClass (tests/repros/AF14).
+#[test]
+fn position_try_and_view_transition_drop_null_and_boolean_shorthands() {
+  let opts = json!({"filename": "/app/a.js", "styleResolution": "legacy-expand-shorthands"});
+  let out = compile(
+    "import * as stylex from '@stylexjs/stylex';\nexport const f = stylex.positionTry({ inset: null, insetInline: true, top: '0' });\n",
+    opts.clone(),
+  );
+  assert_eq!(
+    out["metadata"]["stylex"][0][1]["ltr"].as_str().unwrap(),
+    "@position-try --x17o73 {top:0;}"
+  );
+  let out = compile(
+    "import * as stylex from '@stylexjs/stylex';\nexport const f = stylex.viewTransitionClass({ group: { margin: true, color: 'red' } });\n",
+    opts,
+  );
+  assert_eq!(
+    out["metadata"]["stylex"][0][1]["ltr"].as_str().unwrap(),
+    "::view-transition-group(*.x1tp323t){color:red;}"
+  );
+}
+
+// tools/fuzz corpus mode 14eheu. `import x = require()` inside a TS namespace is a tsc error
+// (TS1147) that Babel's parser does not raise, so the file compiles.
+#[test]
+fn import_require_in_a_namespace_parses() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nnamespace N { import x = require('a'); }\nexport const s = stylex.create({a: {color: 'red'}});\n";
+  let out = stylex_oxc::transform_json(code, &json!({"filename": "/app/a.ts"}));
+  let out = out.expect("compiles");
+  assert_eq!(out["metadata"]["stylex"].as_array().unwrap().len(), 1);
 }

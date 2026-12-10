@@ -80,12 +80,28 @@ enum Prev {
   CloseParen,
 }
 
+/// ASCII letters, digits, `_` and `$`.
+static ASCII_WORD: [bool; 256] = {
+  let mut t = [false; 256];
+  let mut c = 0;
+  while c < 128 {
+    let b = c as u8;
+    t[c] = b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    c += 1;
+  }
+  t
+};
+
 /// The parser recurses on the word without a delimiter.
 const RECURSIVE: u8 = 1;
 /// An operand comes after the word.
 const OPERATOR: u8 = 2;
 /// The word continues the statement on the line before it.
 const CONTINUATION: u8 = 4;
+/// `else`.
+const ELSE: u8 = 8;
+/// `case` or `default`, which end the run before them.
+const CASE: u8 = 16;
 
 /// Whether `word` is `keyword`, compared inline (a slice comparison calls
 /// `memcmp`, which costs more than the whole test here).
@@ -106,11 +122,11 @@ fn word_kind(word: &[u8]) -> u8 {
   match first {
     b'a' if is(word, b"await") || is(word, b"asserts") || is(word, b"abstract") => R,
     b'a' if is(word, b"as") => O | C,
-    b'c' if is(word, b"case") => O,
+    b'c' if is(word, b"case") => O | CASE,
     b'c' if is(word, b"catch") => C,
     b'd' if is(word, b"do") || is(word, b"delete") => R,
-    b'd' if is(word, b"default") => O,
-    b'e' if is(word, b"else") => O | C,
+    b'd' if is(word, b"default") => O | CASE,
+    b'e' if is(word, b"else") => O | C | ELSE,
     b'e' if is(word, b"extends") => R | C,
     b'f' if is(word, b"for") => R,
     b'f' if is(word, b"finally") => C,
@@ -271,6 +287,14 @@ impl Scanner<'_> {
   }
 
   fn word_end(&self, mut at: usize) -> usize {
+    // ASCII word characters first, without the checks below.
+    while self
+      .src
+      .get(at)
+      .is_some_and(|&c| ASCII_WORD[usize::from(c)])
+    {
+      at += 1;
+    }
     while let Some(&c) = self.src.get(at) {
       if c >= 0x80 && self.unicode_space(at).is_some() {
         break;
@@ -592,11 +616,11 @@ impl Scanner<'_> {
         if kind & RECURSIVE != 0 {
           self.count();
         }
-        if !after_dot && is(word, b"else") {
+        if kind & ELSE != 0 {
           *self.chain_mut() += 1;
           self.units += 1;
         }
-        if !after_dot && (is(word, b"case") || is(word, b"default")) {
+        if kind & CASE != 0 {
           self.end_run(true);
         }
         self.prev = if kind & OPERATOR != 0 {
@@ -703,20 +727,16 @@ impl Scanner<'_> {
         Some(in_tag) => self.jsx_step(in_tag),
         None => {
           let c = self.src[self.pos];
-          if c == b' ' || c == b'\t' {
-            self.pos += 1;
-            while self.pos < len && matches!(self.src[self.pos], b' ' | b'\t') {
+          if c.is_ascii_whitespace() {
+            // A run of ASCII blanks and line breaks, as an indented file has between tokens.
+            while let Some(&c) = self.src.get(self.pos) {
+              match c {
+                b' ' | b'\t' | b'\x0c' => {},
+                b'\n' | b'\r' => self.line_break = true,
+                _ => break,
+              }
               self.pos += 1;
             }
-            continue;
-          }
-          if matches!(c, b'\n' | b'\r') {
-            self.line_break = true;
-            self.pos += 1;
-            continue;
-          }
-          if c.is_ascii_whitespace() {
-            self.pos += 1;
             continue;
           }
           if c >= 0x80

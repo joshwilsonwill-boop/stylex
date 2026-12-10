@@ -25,8 +25,8 @@ const out = oxs.transformSync(code, { filename: '/a/b.js', unstable_moduleResolu
 process.stdout.write(JSON.stringify([out.code, out.metadata.stylex]));
 `;
 
-function run(entry, env = {}) {
-  const r = spawnSync(process.execPath, ['-e', CHILD, entry], {
+function run(entry, env = {}, child = CHILD) {
+  const r = spawnSync(process.execPath, ['-e', child, entry], {
     encoding: 'utf8',
     env: { ...process.env, NODE_DISABLE_COMPILE_CACHE: '', TMPDIR: tmp, TMP: tmp, TEMP: tmp, ...env },
   });
@@ -52,6 +52,10 @@ try {
   fs.utimesSync(file, new Date(0), new Date(0));
   assert.strictEqual(run(path.join(JS, 'index.js')), plain);
   assert.strictEqual(fs.statSync(file).mtimeMs, 0, 'a usable cache is not rewritten');
+  // Another `-e` script uses the same cache.
+  assert.strictEqual(run(path.join(JS, 'index.js'), {}, `${CHILD}\n// another script`), plain);
+  assert.deepStrictEqual(files(), written, 'the code of -e is not part of the key');
+  assert.strictEqual(fs.statSync(file).mtimeMs, 0);
 
   // A damaged file is not used and gets rewritten.
   const damaged = Buffer.from(bytes);

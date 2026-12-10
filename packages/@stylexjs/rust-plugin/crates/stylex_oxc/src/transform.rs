@@ -276,6 +276,7 @@ impl<'c> Cx<'c> {
 
     clock.lap(crate::stages::PASS1);
     self.atoms_pass(program, &mut scope)?;
+    scope.imports.sx_ns = crate::api::props::new_sx_namespace(&scope, self.opts, program);
     // Pass 2: inline props/attrs/stylex() calls and record remaining style references.
     let mut v2 = Pass2 {
       cx: &mut self,

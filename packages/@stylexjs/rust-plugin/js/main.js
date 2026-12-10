@@ -360,15 +360,40 @@ const recent = [];
 function recentEntry(opts) {
   for (let i = 0; i < recent.length; i++) {
     const slot = recent[i];
-    if (matches(slot.snap, opts)) {
-      if (i > 0) {
-        recent.splice(i, 1);
-        recent.unshift(slot);
-      }
-      return slot.entry;
+    const m = matchesBesidesPrefix(slot.snap, opts);
+    if (m === false) continue;
+    // Only the prefix differs (a build that sets one per file): the entry for that prefix,
+    // without building the options' key.
+    const entry = m === true ? slot.entry : prefixEntry(slot.entry, m);
+    if (entry == null) continue;
+    if (i > 0) {
+      recent.splice(i, 1);
+      recent.unshift(slot);
     }
+    return entry;
   }
   return null;
+}
+
+// `matches`, except that a string `classNamePrefix` may differ from the snapshot's string
+// prefix. Returns true, false, or the new prefix when only it differs.
+function matchesBesidesPrefix(snap, opts) {
+  let i = 0;
+  let prefix = null;
+  for (const k in opts) {
+    if (SKIP_KEYS.has(k)) continue;
+    if (snap[i] !== k) return false;
+    const v = opts[k];
+    if (k === 'classNamePrefix' && typeof v === 'string' && typeof snap[i + 1] === 'string' && snap[i + 1] !== v) {
+      prefix = v;
+      i += 2;
+      continue;
+    }
+    i = matchValue(v, snap, i + 1, 1);
+    if (i < 0) return false;
+  }
+  if (i !== snap.length) return false;
+  return prefix ?? true;
 }
 function remember(snap, entry) {
   recent.unshift({ snap, entry });
@@ -413,20 +438,13 @@ function keyed(opts) {
     if (byKey.size >= MAX_COMPILERS) byKey.delete(byKey.keys().next().value);
     const base = shared ? byBase.get(baseKey) : undefined;
     if (base != null) {
-      const host = { thrown: NO_THROW };
-      entry = {
-        compiler: base.compiler,
-        prefix,
-        errors: base.errors,
-        host,
-        fns: base.fns,
-        callJs: base.fns.length > 0 || HOST_FOLDS ? makeCallJs(base.fns, host) : undefined,
-      };
+      entry = withPrefix(base, prefix);
     } else {
       entry = build(opts);
       if (shared) {
         if (byBase.size >= MAX_COMPILERS) byBase.delete(byBase.keys().next().value);
         byBase.set(baseKey, entry);
+        entry.baseKey = baseKey;
       }
     }
     byKey.set(key, entry);
@@ -434,10 +452,48 @@ function keyed(opts) {
   return entry;
 }
 
+// The entry for options that differ from `base`'s only in a string `prefix`.
+function withPrefix(base, prefix) {
+  const host = { thrown: NO_THROW };
+  return {
+    compiler: base.compiler,
+    prefix,
+    errors: base.errors,
+    host,
+    fns: base.fns,
+    callJs: base.fns.length > 0 || HOST_FOLDS ? makeCallJs(base.fns, host) : undefined,
+    baseKey: base.baseKey,
+  };
+}
+
+// `keyed` for options whose key is `entry`'s with another string prefix, from the key `entry`
+// was made with. Null when that entry has no shared key or its base is gone.
+function prefixEntry(entry, prefix) {
+  if (entry.baseKey === undefined || SURROGATE.test(prefix)) return null;
+  const key = entry.baseKey + JSON.stringify(prefix);
+  let found = byKey.get(key);
+  if (found == null) {
+    const base = byBase.get(entry.baseKey);
+    if (base == null) return null;
+    if (byKey.size >= MAX_COMPILERS) byKey.delete(byKey.keys().next().value);
+    found = withPrefix(base, prefix);
+    byKey.set(key, found);
+  }
+  return found;
+}
+
 // V8's limits surface as RangeError in Babel, so they do here too.
 const RANGE_ERRORS = /^(Maximum call stack size exceeded|Invalid string length)/;
 function toError(e) {
   const [message, loc] = String(e.message).split('\u0000');
+  if (loc && loc.startsWith('parse:')) {
+    // A syntax error in a file read for cross-file parsing, as Babel's parser throws it.
+    const [line, column, index] = loc.slice(6).split(':').map(Number);
+    const err = new SyntaxError(message);
+    err.loc = { line, column, index };
+    err.code = 'BABEL_PARSE_ERROR';
+    return err;
+  }
   const err = RANGE_ERRORS.test(message) ? new RangeError(message) : new Error(message);
   if (loc) {
     const [l1, c1, l2, c2] = loc.split(':').map(Number);

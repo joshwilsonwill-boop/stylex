@@ -15,12 +15,13 @@
 //   - option combinations, invalid ones included
 //
 // generate(seed, index) -> {
-//   syntax: 'flow' | 'js' | 'ts' | 'tsx',
+//   syntax: 'flow' | 'hermes' | 'js' | 'ts' | 'tsx',
 //   entry: 'src/App.js',              path of the file under test, relative to the app root
 //   files: [{ path, code, compile }], every file of the app (entry included). compile: true
 //                                      files go through both compilers too (their rules join
 //                                      the CSS)
 //   options: {...},                   plugin options; the string $ROOT stands for the app root
+//   pipeline?: { plugins, presets, stylexAt }  other Babel plugins in the build, both sides
 //   tags: [...],
 // }
 
@@ -125,7 +126,7 @@ const INVALID = {
 function makeOptions(R, ctx) {
   const o = {};
   const tags = ctx.tags;
-  ctx.resolution = R.choose([[5, 'commonJS'], [2, 'commonJS-noroot'], [2, 'haste'], [2, 'crossFile'], [1, 'none'], [1, 'custom']]);
+  ctx.resolution = R.choose([[5, 'commonJS'], [2, 'commonJS-noroot'], [2, 'haste'], [1, 'crossFile'], [1, 'none'], [1, 'custom']]);
   ctx.themeExt = R.p(0.1) ? '.theme' : '.stylex';
   const ext = ctx.themeExt === '.stylex' ? {} : { themeFileExtension: ctx.themeExt };
   if (ctx.resolution === 'commonJS') o.unstable_moduleResolution = { type: 'commonJS', rootDir: '$ROOT', ...ext };
@@ -214,7 +215,10 @@ function value(R, ctx, prop, kind, depth) {
   };
   let v = base();
   // casts and annotations
-  if (ctx.syntax === 'flow' && R.p(0.12)) {
+  if (ctx.hermes && R.p(0.08)) {
+    v = `(${v} as ${R.pick(['any', 'string', 'number', 'const'])})`;
+    ctx.tags.push('hermes:as');
+  } else if (ctx.syntax === 'flow' && R.p(0.12)) {
     v = `(${v}${G.inner()}: ${R.pick(['any', 'string', 'number', 'mixed', '$FlowFixMe'])})`;
     ctx.tags.push('flow:cast');
   } else if ((ctx.syntax === 'ts' || ctx.syntax === 'tsx') && R.p(0.12)) {
@@ -312,7 +316,13 @@ function fileExt(ctx, jsx) {
 function themeFiles(R, ctx) {
   const files = [];
   const G = ctx.gaps;
-  const dir = ctx.useAlias ? 'src/theme' : R.p(0.7) ? 'src' : 'src/theme';
+  // a theme package in node_modules, imported by its package name
+  ctx.themePackage = !ctx.useAlias && (ctx.resolution === 'commonJS' || ctx.resolution === 'crossFile') && R.p(0.15);
+  const dir = ctx.themePackage ? 'node_modules/@acme/theme' : ctx.useAlias ? 'src/theme' : R.p(0.7) ? 'src' : 'src/theme';
+  if (ctx.themePackage) {
+    files.push({ path: `${dir}/package.json`, code: `{"name": "@acme/theme", "version": "1.0.0"${R.p(0.5) ? ', "main": "index.js"' : ''}}\n`, compile: false });
+    ctx.tags.push('res:package');
+  }
   const tokExt = ctx.syntax === 'ts' || ctx.syntax === 'tsx' ? '.ts' : '.js';
   const header = (s) => {
     const parts = [];
@@ -331,6 +341,7 @@ function themeFiles(R, ctx) {
     const entryDir = ctx.entryDir;
     if (ctx.resolution === 'haste') return fileBase;
     if (ctx.useAlias) return `@tokens/${fileBase}`;
+    if (ctx.themePackage) return `@acme/theme/${fileBase}${tokExt}`;
     let rel = relative(entryDir, dir);
     rel = rel ? `${rel}/${fileBase}` : `./${fileBase}`;
     if (!rel.startsWith('.')) rel = `./${rel}`;
@@ -338,20 +349,31 @@ function themeFiles(R, ctx) {
   };
 
   if (ctx.wantTokens) {
-    const a = apiFile(['defineVars', 'defineMarker']);
+    const a = apiFile(['defineVars', 'defineMarker', 'types']);
     const base = `tokens${ctx.themeExt}`;
+    // typed vars (stylex.types.*) give @property rules
+    const typed = R.p(0.2);
+    if (typed) ctx.tags.push('theme:typed');
+    const color = R.p(0.3) ? `{ default: 'red', '@media (prefers-color-scheme: dark)': 'pink' }` : sq(R.pick(COLORS));
     const entries = [
-      `primary:${G.inner()}${R.p(0.3) ? `{ default: 'red', '@media (prefers-color-scheme: dark)': 'pink' }` : sq(R.pick(COLORS))}`,
-      `gap: ${sq(R.pick(['8px', '1rem', '4px']))}`,
+      `primary:${G.inner()}${typed ? `${a.api('types')}.color(${G.inner()}${color})` : color}`,
+      `gap: ${typed ? `${a.api('types')}.length(${sq(R.pick(['8px', '1rem', '4px']))})` : sq(R.pick(['8px', '1rem', '4px']))}`,
       `${R.p(0.2) ? str('--raw-name') : 'surface'}: ${sq('white')}`,
     ];
     let code = `${header(ctx.syntax)}${a.line}${G.between()}export const tokens${ctx.syntax === 'flow' && R.p(0.2) ? ': $FlowFixMe' : ''} = ${a.api('defineVars')}(${G.inner()}{${G.inner()}${entries.join(`,${G.inner()}`)}${G.inner()}}${G.inner()});${G.trailing()}\n`;
     if (ctx.wantMarker) code += `${G.between()}export const cardMarker = ${a.api('defineMarker')}();\n`;
     if (R.p(0.2)) code += `${G.between()}export const tokens2 = ${a.api('defineVars')}({ accent: ${sq('gold')} });\n`;
     files.push({ path: `${dir}/${base}${tokExt}`, code, compile: true });
-    ctx.imports.push(`import { tokens${ctx.wantMarker ? ', cardMarker' : ''} } from ${sq(importPathFor(base))};`);
+    // a namespace import reads the vars as `T.tokens`
+    if (!ctx.wantMarker && R.p(0.05)) {
+      ctx.imports.push(`import * as T from ${sq(importPathFor(base))};`);
+      ctx.tokensName = 'T.tokens';
+      ctx.tags.push('theme:namespaceImport');
+    } else {
+      ctx.imports.push(`import { tokens${ctx.wantMarker ? ', cardMarker' : ''} } from ${sq(importPathFor(base))};`);
+      ctx.tokensName = 'tokens';
+    }
     ctx.tokensUsed = true;
-    ctx.tokensName = 'tokens';
     if (ctx.wantMarker) {
       ctx.markerImported = true;
       ctx.markerName = 'cardMarker';
@@ -378,7 +400,7 @@ function themeFiles(R, ctx) {
       ctx.themeName = 'dark';
       ctx.tags.push('theme:file');
     } else {
-      ctx.localThemes.push(`const dark = ${ctx.api('createTheme')}(${G.inner()}tokens, { primary: ${sq('black')} });`);
+      ctx.localThemes.push(`const dark = ${ctx.api('createTheme')}(${G.inner()}${ctx.tokensName}, { primary: ${sq('black')} });`);
       ctx.themeName = 'dark';
       ctx.tags.push('theme:local');
     }
@@ -418,6 +440,7 @@ function styleArg(R, ctx, depth = 0) {
   ];
   if (depth < 1) opts.push([2, () => `[${styleArg(R, ctx, depth + 1)}, ${styleArg(R, ctx, depth + 1)}]`]);
   if (ctx.themeName && depth === 0) opts.push([2, () => (R.p(0.5) ? ctx.themeName : `isDark && ${ctx.themeName}`)]);
+  if (ctx.hermes && R.p(0.05)) return R.p(0.5) ? `(${ref()} as any)` : `${ref()} as any`;
   if (ctx.syntax === 'flow' && R.p(0.05)) return `(${ref()}: any)`;
   if ((ctx.syntax === 'ts' || ctx.syntax === 'tsx') && R.p(0.05)) return `${ref()} as any`;
   return R.choose(opts)();
@@ -468,11 +491,15 @@ function jsxElement(R, ctx, depth = 0) {
 
 function generate(seed, index) {
   const R = makeRandom(seed, index);
-  const syntax = R.choose([[4, 'flow'], [2, 'js'], [2, 'tsx'], [1, 'ts']]);
+  // hermes: Flow parsed by hermes-parser (babel-plugin-syntax-hermes-parser), with component and
+  // hook syntax and `as` casts. Generated like Flow otherwise.
+  const picked = R.choose([[3, 'flow'], [2, 'hermes'], [2, 'js'], [2, 'tsx'], [1, 'ts']]);
+  const syntax = picked === 'hermes' ? 'flow' : picked;
   const ctx = {
     R,
     syntax,
-    tags: [`syntax:${syntax}`],
+    hermes: picked === 'hermes',
+    tags: [`syntax:${picked}`],
     commentLevel: R.choose([[2, 0], [3, 0.15], [3, 0.4], [1, 0.8]]),
     localConsts: [],
     localThemes: [],
@@ -567,6 +594,14 @@ function generate(seed, index) {
       const els = Array.from({ length: R.between(1, 3) }, () => jsxElement(R, ctx));
       const props = `props${syntax === 'js' ? '' : ': any'}`;
       const ret = els.length > 1 ? `<>\n    ${els.join('\n    ')}\n  </>` : els[0];
+      if (ctx.hermes && R.p(0.6)) {
+        // component syntax: the props are parameters
+        const params = R.pick(['active?: boolean, isDark?: boolean, size?: number, label?: string, ...rest: Props', 'active: boolean = false, isDark?: boolean, size: number = 4, label?: string', '...props: Props']);
+        const pre = params.startsWith('...') ? '  const { active, isDark, size, label, ...rest } = props;\n' : params.includes('...rest') ? '' : '  const rest = {};\n';
+        body.push(`${R.p(0.7) ? 'export ' : ''}component Comp${k}(${params}) ${R.p(0.2) ? 'renders Foo ' : ''}{\n${pre}  return (\n    ${ret}\n  );\n}`);
+        ctx.tags.push('hermes:component');
+        continue;
+      }
       const head = R.choose([[4, `export function Comp${k}(${props})`], [2, `export const Comp${k} = (${props})${syntax !== 'js' && R.p(0.2) ? ': React.Node' : ''} =>`], [1, `function Comp${k}(${props})`]]);
       const pre = `  const { active, isDark, size, label, ...rest } = props;\n`;
       if (head.endsWith('=>')) body.push(`${head} {\n${pre}  return (\n    ${ret}\n  );\n};`);
@@ -574,6 +609,10 @@ function generate(seed, index) {
     }
   } else {
     body.push(`export function useStyles(${fnParams}) {\n  const props = { style: null, w: size };\n  return ${ctx.api('props')}(${styleArgs(R, ctx)});\n}`);
+  }
+  if (ctx.hermes && R.p(0.3)) {
+    body.push(`${R.p(0.5) ? 'export ' : ''}hook useStyles(active: boolean, isDark?: boolean, size?: number) {\n  const props = { style: null, w: size };\n  return ${ctx.api('props')}(${styleArgs(R, ctx)});\n}`);
+    ctx.tags.push('hermes:hook');
   }
   if (R.p(0.2)) body.push(`export const top = ${ctx.api(R.p(0.8) ? 'props' : 'attrs')}(${styleArg(R, ctx).replace(/active|isDark|props\.\w+|size/g, 'true')});`);
   if (R.p(0.15)) body.push(`export { ${ctx.creates[0].name} as ${R.pick(['named', 'S'])} };`);
@@ -592,7 +631,25 @@ function generate(seed, index) {
   code += R.p(0.8) ? '\n' : '';
 
   files.unshift({ path: entry, code, compile: true });
-  return { syntax, entry, files, options, tags: ctx.tags };
+  // Babel plugins and presets that run with StyleX in an app's build (Next.js, babel-loader)
+  let pipeline;
+  // FUZZ3_PIPELINE_SHARE (0 to 1) changes how often, for runs aimed at plugin interplay
+  const share = process.env.FUZZ3_PIPELINE_SHARE ? Number(process.env.FUZZ3_PIPELINE_SHARE) : 0.3;
+  if (R.p(share)) {
+    const plugins = [];
+    if (jsx && R.p(0.6)) plugins.push(['@babel/plugin-transform-react-jsx', { runtime: R.pick(['automatic', 'classic']) }]);
+    if ((syntax === 'ts' || syntax === 'tsx') && R.p(0.7)) plugins.push(['@babel/plugin-transform-typescript', { isTSX: syntax === 'tsx', onlyRemoveTypeImports: R.p(0.3) }]);
+    if (syntax === 'flow' && R.p(0.6)) plugins.push(['@babel/plugin-transform-flow-strip-types', {}]);
+    if (R.p(0.3)) plugins.push(['@babel/plugin-transform-object-rest-spread', {}]);
+    if (R.p(0.2)) plugins.push(['@babel/plugin-transform-modules-commonjs', {}]);
+    if (jsx && R.p(0.05)) plugins.push(['babel-plugin-react-compiler', {}]);
+    const presets = R.p(0.05) ? [['@babel/preset-env', { targets: 'defaults' }]] : [];
+    if (plugins.length || presets.length) {
+      pipeline = { plugins, presets, stylexAt: R.p(0.8) ? 0 : plugins.length };
+      ctx.tags.push('pipeline', ...plugins.map((x) => `pipeline:${x[0].replace(/^.*\//, '')}`));
+    }
+  }
+  return { syntax: picked, entry, files, options, tags: ctx.tags, ...(pipeline ? { pipeline } : {}) };
 }
 
 module.exports = { generate, relative };

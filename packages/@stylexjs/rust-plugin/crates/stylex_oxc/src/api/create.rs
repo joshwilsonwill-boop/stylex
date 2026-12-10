@@ -668,18 +668,15 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   }
 }
 
-/// What Babel's evaluator throws when it runs a compiled dynamic style arrow (`(v) => [...]`): the
-/// first element reads a hoisted `_temp` it has no binding for, or an inline value calls the unit
-/// wrapper `(val => ...)(v)`, a call it cannot make. `None` when the body evaluates.
+/// What Babel's evaluator throws when it runs a compiled dynamic style arrow (`(v) => [...]`)
+/// whose first element reads a hoisted `_temp` it has no binding for. Other arrows run, in
+/// order: an earlier element can fail before an inline value's unit wrapper `(val => ...)(v)`,
+/// a call the evaluator cannot make.
 fn dyn_call_error(text: &str) -> Option<&'static str> {
   let body = text.split_once("=> [")?.1.trim_start();
-  if body.starts_with("_temp") {
-    return Some("Referenced constant is not defined.");
-  }
-  if text.contains("(val =>") {
-    return Some("Unsupported expression: CallExpression");
-  }
-  None
+  body
+    .starts_with("_temp")
+    .then_some("Referenced constant is not defined.")
 }
 
 /// The `create` call under TypeScript wrappers Babel evaluates through (`as`, `satisfies`; not

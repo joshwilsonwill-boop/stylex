@@ -20,6 +20,7 @@ when oxs matches.
 | case | Babel | oxs |
 |---|---|---|
 | a style key named after an `Object.prototype` method, `{toString: 4}` or `{...{hasOwnProperty: 4}}` (fuzz2 34a8bf71) | its lookups find the prototype function and emit a broken rule such as `.x6zr4hv[{[:}` | compiles the key as written (`to-string:4px`). oxs does not copy the broken rule |
+| an integer-like style property, `{ boxShadow: 255, [s]: ' ' }` where `s` is `'1000255256'` (fuzz2 60ea58d1) | puts integer-like keys first and emits a broken rule such as `.x165mman{2000510512: }` in place of the real property (a string-literal key crashes it) | compiles the properties as written. fuzz2 counts these as `babel-bug` |
 
 oxs does copy one such quirk because it gives a clean error: a namespace or a condition object
 with an own `constructor` key fails Babel's `isPlainObject` (`obj.constructor === Object`), so
@@ -47,8 +48,8 @@ does not parse throws Babel's `unknown: <message> (<line>:<column>)` and the fra
 
 | case | Babel | oxs |
 |---|---|---|
-| `import { x } from './broken.stylex'` where the file is `export const x = ;` | the error has `loc` `{line: 1, column: 17}`, a position in the imported file | same message and frame, no `loc`. A `loc` would make the Babel adapter add a second frame from the importing file |
-| the imported file is `export const x = 1 2;` | `unknown: Missing semicolon. (1:18)` | `unknown: Expected a semicolon or an implicit semicolon after a statement, but found none (1:18)`. Same location and frame. Only unexpected token, a missing expected token and an unterminated string use Babel's wording. Other syntax errors keep oxc's text |
+| the imported file has a syntax error the importing file would also word differently (below), such as `export const x = 08n;` | `unknown: Legacy octal literals are not allowed in strict mode. (1:17)` | oxc's text and location, with that file's frame. Other syntax errors use Babel's wording |
+| the imported file has Flow, TypeScript or JSX syntax, `export const tokens: T = stylex.defineVars(...)` | `parseSync(code, {babelrc: true})` reads the Babel config on disk. With none, the syntax fails to parse and Babel throws `unknown: Missing initializer in const declaration. (2:19)` with that file's frame. With a config that parses it, Babel throws `There was error when attempting to parse the imported file.` | parses the file as it parses any file and throws the second message, as Babel does with a config that parses it. oxs cannot read Babel config files, and a project that imports typed theme files has such a config |
 
 ## Syntax errors
 
@@ -59,7 +60,7 @@ position, in every file and in cross-file imports (`crates/stylex_oxc/src/early.
 
 | case | Babel | oxs |
 |---|---|---|
-| `if (x) let y = 1;`, `a?.b = 1;`, `let = ;` | `Lexical declaration cannot appear in a single-statement context.`, `Support for the experimental syntax 'optionalChainingAssign' isn't currently enabled`, `Unexpected reserved word 'let'.` | throws oxc's parse error text. Generic parse errors use Babel's wording only for unexpected and missing tokens |
+| `a?.b = 1;`, `let = ;`, `x = 08n;` | `Support for the experimental syntax 'optionalChainingAssign' isn't currently enabled` (with Babel's config hint after the frame), `Unexpected reserved word 'let'.`, `Legacy octal literals are not allowed in strict mode.` | throws oxc's parse error text. Parse errors use Babel's wording for unexpected and missing tokens, a missing semicolon, unterminated strings and templates, `let` in a single-statement context and a class without a name |
 | a Flow file with runtime syntax (`match`, `component`, `hook`) that exports a name twice, repeats a regex flag, or uses `#x in o` | compiles (hermes-parser does not check these) | throws. Flow's or oxc's parser rejects the file before lowering |
 | a `.tsx` file with JSX and a generic arrow without a comma, `const f = <T>(a: T) => a;` next to `<div />` | compiles (Babel tries an arrow before JSX) | throws. oxc reads `<T>` as JSX, as TypeScript does, which rejects the file too. A `.tsx` file without JSX parses as TypeScript and compiles |
 | a file with no StyleX import, sx prop or atoms import that does not parse | throws | returns the file unchanged without parsing it. The bundler or Babel parses every module itself and reports the error |

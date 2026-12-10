@@ -319,9 +319,9 @@ fn ok(ret: &ParserReturn) -> bool {
   !ret.diagnostics.has_errors() && !ret.fatal_error
 }
 
-/// Parses with oxc and drops the recoverable errors Babel's parser does not raise: a comma
-/// expression in a JSX expression container (`<div c={0, f()} />`), which oxc refuses as
-/// TypeScript does.
+/// Parses with oxc and drops the recoverable errors Babel's parser does not raise, which oxc
+/// raises as TypeScript does: a comma expression in a JSX expression container
+/// (`<div c={0, f()} />`), and `import x = require()` inside a namespace (TS1147).
 pub(crate) fn oxc_parse<'a>(
   allocator: &'a Allocator,
   text: &'a str,
@@ -329,9 +329,10 @@ pub(crate) fn oxc_parse<'a>(
 ) -> ParserReturn<'a> {
   let mut ret = Parser::new(allocator, text, st).parse();
   if !ret.fatal_error && ret.diagnostics.has_errors() {
-    ret
-      .diagnostics
-      .retain(|d| d.message != "JSX expressions may not use the comma operator");
+    ret.diagnostics.retain(|d| {
+      d.message != "JSX expressions may not use the comma operator"
+        && d.message != "Import declarations in a namespace cannot reference a module."
+    });
   }
   ret
 }
@@ -729,6 +730,13 @@ fn parse_inner<'a>(
         .next()
         .and_then(|d| crate::early::from_parse_error(d, code))
         && e.msg != "Unexpected token"
+        // Without a Flow parse error position the Flow parser accepted the file (a lowering
+        // error): a syntax error oxc's parser finds is then only syntax oxc cannot read.
+        && !(flow_at == u32::MAX
+          && matches!(
+            e.msg.as_str(),
+            "Missing semicolon." | "Unterminated string constant." | "Unterminated template."
+          ))
         && e.at <= flow_at
       {
         return Err(babel_err(code, &e));

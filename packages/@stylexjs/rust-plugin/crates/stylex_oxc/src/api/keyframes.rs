@@ -21,9 +21,9 @@ pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> 
     };
     let mut pairs: IndexMap<String, String> = IndexMap::default();
     for (k, v) in frame.iter() {
-      // Babel expands a null value to nulls (splitValue(null) is [null]) and then drops them.
-      // The carved core expands an absent value to empty strings instead.
-      if matches!(v, Val::Null | Val::Undefined) {
+      // Babel expands a null or boolean value to nulls or booleans (splitValue(null) is
+      // [null]) and then drops them. The carved core expands them to empty strings instead.
+      if matches!(v, Val::Null | Val::Undefined | Val::Bool(_)) {
         // Babel still runs the expansion, so an unsupported shorthand warns or throws per
         // propertyValidationMode (fuzz 1q3lgjr, 1bnrzh3). The expanded nulls are dropped.
         expand(k, v, opts)?;

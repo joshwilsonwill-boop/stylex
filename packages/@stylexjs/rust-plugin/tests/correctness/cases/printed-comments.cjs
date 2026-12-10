@@ -48,6 +48,13 @@ const programs = {
   // A commented operand of throw, yield and await.
   'throw-commented': "const styles = stylex.create({a: {color: 'red'}});\nexport function f() { throw /* b */ stylex.props(styles.a); }",
   'await-commented-multiline': "const styles = stylex.create({a: {color: 'red'}});\nexport async function f() { await (/* b\n c */ stylex.props(styles.a)); }",
+  // Comments between the parentheses of a props() call with no arguments stay in the object.
+  'empty-props-two-blocks': 'export const C = () => <span {...stylex.props(/* a */ /* b */)} />;',
+  'empty-props-block': 'export const x = stylex.props(/* a */);',
+  'empty-props-line': 'export const C = () => <span {...stylex.props(// note\n)} />;',
+  'empty-attrs-block': 'export const x = stylex.attrs(/* a */);',
+  'empty-props-in-array': 'export const x = [stylex.props(/* a */\n  /* b */)];',
+  'props-argument-comments': "const styles = stylex.create({a: {color: 'red'}});\nexport const C = () => <span {...stylex.props(/* a */ styles.a /* b */)} />;",
   // A comment before a hoisted create call.
   'hoisted-create-comment': "export function f() { return g(/* arg */ stylex.create({a: {color: 'red'}})); }",
 };

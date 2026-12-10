@@ -149,8 +149,12 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       match self.resolve_args(c) {
         Err(e) => self.error = Some(e),
         Ok(Ok(args)) if self.cx.opts.jsx_fold_marker => {
-          let text = format!("{{...{JSX_FOLD_MARKER}{}}}", make_expression(&kind, &args));
-          self.cx.edits.replace(it.span, text);
+          // Only the call: comments inside the braces stay, as Babel replaces the argument.
+          let text = format!(
+            "{JSX_FOLD_MARKER}{}",
+            self.keep_inner_comments(c, make_expression(&kind, &args))
+          );
+          self.cx.edits.replace(c.span, text);
           return true;
         },
         Ok(Ok(args)) if args.iter().all(|a| matches!(a, Arg::Style(_))) => {
@@ -186,6 +190,28 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     false
   }
 
+  /// A call with no arguments keeps the comments between its parentheses (Babel's
+  /// `innerComments`) in the empty object it folds to: `props(/* a */)` is `{/* a */}`.
+  fn keep_inner_comments(&self, c: &CallExpression<'a>, text: String) -> String {
+    if !c.arguments.is_empty() || text.split_whitespace().collect::<String>() != "({})" {
+      return text;
+    }
+    let from = c
+      .type_arguments
+      .as_ref()
+      .map_or(c.callee.span().end, |t| t.span.end) as usize;
+    let end = c.span.end as usize - 1;
+    let Some(open) = self.cx.code[from..end].find('(') else {
+      return text;
+    };
+    let inner = &self.cx.code[from + open + 1..end];
+    if inner.contains("/*") || inner.contains("//") {
+      format!("({{{inner}}})")
+    } else {
+      text
+    }
+  }
+
   /// `props`, `attrs` and legacy `stylex()` calls. Returns true when handled (walked or replaced).
   pub(crate) fn props_call(&mut self, c: &CallExpression<'a>) -> bool {
     if let Some(kind @ ("props" | "attrs" | "default")) = self.scope.imports.api(&c.callee) {
@@ -202,7 +228,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       match resolved {
         Err(e) => self.error = Some(e),
         Ok(Ok(args)) => {
-          let text = make_expression(&kind, &args);
+          let text = self.keep_inner_comments(c, make_expression(&kind, &args));
           self.cx.edits.replace(c.span, text);
           return true;
         },
@@ -225,26 +251,14 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   /// At `pos`, a StyleX namespace import is used only where that import is the binding in
   /// scope (not shadowed); otherwise a new `import * as` is added once.
   pub(crate) fn runtime_binding(&mut self, pos: u32) -> String {
-    // Babel: `path.scope.getBinding(name) === programBinding`.
-    let len = self.cx.code.len();
-    let imported_here = |name: &str| {
-      self.scope.bindings.lookup(name, pos).is_some_and(|b| {
-        matches!(
-          b.kind,
-          BindKind::ImportNamespace | BindKind::ImportDefault | BindKind::ImportNamed
-        ) || (b.scope.0 == 0 && b.scope.1 as usize >= len)
-      })
-    };
-    let mut names: Vec<&String> = self.scope.imports.ns.iter().collect();
-    names.sort();
-    if let Some(n) = names.into_iter().find(|n| imported_here(n)) {
-      return n.clone();
+    if let Some(n) = existing_runtime_ns(self.scope, self.cx.code.len(), pos) {
+      return n;
     }
     if let Some(n) = &self.cx.runtime_ns {
       return n.clone();
     }
     let existing = self.scope.imports.any_source.clone();
-    let source = existing.clone().unwrap_or_else(|| {
+    let source = existing.unwrap_or_else(|| {
       self
         .cx
         .opts
@@ -259,12 +273,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     });
     let stmt = self.stmt_start;
     self.cx.atoms.sx_after_inject = self.cx.atoms.main_inject_starts.iter().any(|s| *s <= stmt);
-    let name = if existing.is_some() || self.scope.bindings.is_bound("stylex", pos) {
-      "_stylex"
-    } else {
-      "stylex"
-    }
-    .to_string();
+    let name = new_runtime_name(self.scope, pos);
     self.cx.header.push_str(&format!(
       "import * as {name} from {};\n",
       js_string(&source)
@@ -1010,4 +1019,81 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       }
     }
   }
+}
+
+/// The name of the namespace import the first `sx` prop in `program` adds, when it adds one.
+pub(crate) fn new_sx_namespace(
+  scope: &Scope<'_, '_>,
+  opts: &Opts,
+  program: &Program<'_>,
+) -> Option<String> {
+  let sx = opts.sx_prop_name.as_deref()?;
+  let pos = first_sx_prop(program, sx)?;
+  if existing_runtime_ns(scope, program.source_text.len(), pos).is_some() {
+    return None;
+  }
+  Some(new_runtime_name(scope, pos))
+}
+
+/// A StyleX namespace import that is the binding in scope at `pos`. `len`: the code's length.
+fn existing_runtime_ns(scope: &Scope<'_, '_>, len: usize, pos: u32) -> Option<String> {
+  // Babel: `path.scope.getBinding(name) === programBinding`.
+  let imported_here = |name: &str| {
+    scope.bindings.lookup(name, pos).is_some_and(|b| {
+      matches!(
+        b.kind,
+        BindKind::ImportNamespace | BindKind::ImportDefault | BindKind::ImportNamed
+      ) || (b.scope.0 == 0 && b.scope.1 as usize >= len)
+    })
+  };
+  let mut names: Vec<&String> = scope.imports.ns.iter().collect();
+  names.sort();
+  names.into_iter().find(|n| imported_here(n)).cloned()
+}
+
+/// The local name of a new namespace import at `pos`.
+fn new_runtime_name(scope: &Scope<'_, '_>, pos: u32) -> String {
+  if scope.imports.any_source.is_some() || scope.bindings.is_bound("stylex", pos) {
+    "_stylex"
+  } else {
+    "stylex"
+  }
+  .to_string()
+}
+
+/// The start of the first lowercase JSX element with an `sx` expression attribute, in Babel's
+/// visiting order.
+fn first_sx_prop(program: &Program<'_>, sx: &str) -> Option<u32> {
+  struct Find<'s> {
+    sx: &'s str,
+    at: Option<u32>,
+  }
+  impl<'a> Visit<'a> for Find<'_> {
+    fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
+      if self.at.is_some() {
+        return;
+      }
+      let tag = match &it.name {
+        JSXElementName::Identifier(n) => Some(n.name.as_str()),
+        JSXElementName::IdentifierReference(r) => Some(r.name.as_str()),
+        _ => None,
+      };
+      let has_sx = it.attributes.iter().any(|attr| {
+        matches!(attr, JSXAttributeItem::Attribute(a)
+          if matches!(&a.name, JSXAttributeName::Identifier(n) if n.name.as_str() == self.sx)
+            && matches!(&a.value, Some(JSXAttributeValue::ExpressionContainer(c)) if c.expression.as_expression().is_some()))
+      });
+      if has_sx && tag.is_some_and(|t| t.chars().next().is_some_and(|c| !c.is_uppercase())) {
+        self.at = Some(it.span.start);
+        return;
+      }
+      walk::walk_jsx_opening_element(self, it);
+    }
+  }
+  if !program.source_text.contains(sx) {
+    return None;
+  }
+  let mut f = Find { sx, at: None };
+  f.visit_program(program);
+  f.at
 }

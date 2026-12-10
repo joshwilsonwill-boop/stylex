@@ -98,6 +98,20 @@ Notes on the table:
 
 ## Recent speed work
 
+- **Apps cold.** A new `classNamePrefix` on an options set seen before now finds that set's
+  entry while checking the recent option sets, so it builds no options key and takes no new
+  slot. JS overhead of a cold call over a warm one, with the Next.js example's options on a
+  small file: 7.0 to 2.2 µs. `yarn bench --sets apps --modes warm,cold`, geomean cold / warm:
+  1.175 before, 1.00 and 1.04 after (3 rounds each). What is left is native: rules whose values
+  hold prefix-hashed var names are new per prefix (about 4% of a cold app call).
+- **lotsOfStyles: a faster pre-parse depth scan.** The scan (`limits.rs`) skips ASCII word
+  characters and runs of blanks and line breaks in tight loops, and reads `else`, `case` and
+  `default` from the keyword table it already consults. Same results: checked against the old
+  scanner on 7,300 inputs (corpus2008, the Babel suite, the benchmark fixtures, stress shapes)
+  at four limits, and on every prefix of the short ones. The scan of lotsOfStyles.js went from
+  26.1 to 21.3 ms (best of 15). The whole file, interleaved fresh processes: 2 to 8% faster in
+  three runs (A/A 1.000 and 1.009). The post-parse nesting walk is 7.4 ms of the file and stays:
+  the pre-scan cannot prove its budgets (it does not count member, call or `*` chains).
 - **First call: V8 code cache.** `js/index.js` is now a small loader. It compiles `main.js`
   (the API, the old `index.js`) and `options.js` with `vm.Script` and keeps V8's cached data
   in a per-user directory under the temp directory (`stylex-rust-plugin-<uid>`, mode 700),

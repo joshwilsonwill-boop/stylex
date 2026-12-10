@@ -310,6 +310,11 @@ function unlocateCommentedRoots(ast, code, ranges) {
         }
       }
     }
+    // `props(/* a */)` folds to `{/* a */}`: Babel's new object has no location either, which
+    // decides how its printer lays out inner comments.
+    if (node.innerComments != null && node.innerComments.length > 0 && node.start != null && inRange(node.start) >= 0) {
+      node.loc = null;
+    }
     const lead = node.leadingComments;
     if (lead == null || lead.length === 0 || node.start == null) return;
     const start = inRange(node.start);
@@ -335,6 +340,8 @@ function unlocateCommentedRoots(ast, code, ranges) {
 
 function toBabelError(error, file) {
   if (error == null || typeof error !== 'object') return error;
+  // An imported file's syntax error already has that file's frame and position.
+  if (error.code === 'BABEL_PARSE_ERROR') return error;
   const message = String(error.message ?? error);
   const loc = error.loc;
   let wrapped;

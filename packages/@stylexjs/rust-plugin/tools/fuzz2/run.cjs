@@ -138,6 +138,9 @@ async function main() {
 function harmless(differ, c, r) {
   const { PASS, NOT_COMPARED } = require('./differ.cjs');
   const d = r.detail || {};
+  // Babel bug: an integer-like style property (a computed key like '1000255256') becomes a
+  // broken rule such as `.x{2000510512: }` (DIFFERENCES.md)
+  if (d.metadata && /\{\d+:[^;}]*\}/.test(String(d.metadata.babel))) return 'babel-bug';
   if (r.kinds.every((k) => k === 'warning-diff' || k === 'format-diff') && d.warnings) {
     const set = (w) => [...new Set(w)].sort().join('\n');
     // detail keeps the first three of each side; rerun for the full lists

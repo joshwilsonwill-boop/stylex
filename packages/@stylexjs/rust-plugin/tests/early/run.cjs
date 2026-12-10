@@ -100,6 +100,10 @@ for (const [form, f] of Object.entries(forms)) {
     ['cross-let-redecl', 'let q = 1;\nlet q = 2;\nexport const a = "red";\n'],
     ['cross-break', 'break;\nexport const a = "red";\n'],
     ['cross-tokens', "const re = /[/]x/g, n = 0x1F + .5e3, s = `t ${n}`; // c\nconst q = 'Q'; /* b */\nconst q = 2;\n"],
+    ['cross-missing-semicolon', 'export const a = 1 2;\n'],
+    ['cross-unterminated-template', 'export const a = `abc\n'],
+    ['cross-let-single-statement', 'if (x) let y = 1;\nexport const a = "red";\n'],
+    ['cross-class-without-name', 'class { }\nexport const a = "red";\n'],
   ];
   // Plain, then colored: `<id> (colors)`.
   for (const [id, body, force] of [...bodies.map((b) => [...b, '0']), ...bodies.map(([i, b]) => [`${i} (colors)`, b, '1'])]) {

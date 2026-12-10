@@ -321,6 +321,33 @@ fn babel_message(d: &OxcDiagnostic, text: &str, program: Option<&Program<'_>>) -
       first_s,
     ),
     "Unexpected token" => lit("Unexpected token", first_s),
+    // oxc puts these at the end of the last token, where Babel puts "Missing semicolon.".
+    "Expected a semicolon or an implicit semicolon after a statement, but found none" => {
+      // `if (x) let y = 1;`: `let` in a single-statement context.
+      let end = skip_ws_back(text, first_s as usize);
+      let word_start = text[..end]
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+        .map_or(0, |i| i + 1);
+      let before = skip_ws_back(text, word_start);
+      let single = text[..before].ends_with(')')
+        || ["else", "do"].iter().any(|k| {
+          text[..before].ends_with(k)
+            && !text[..before - k.len()]
+              .ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+        });
+      if &text[word_start..end] == "let" && single {
+        lit(
+          "Lexical declaration cannot appear in a single-statement context.",
+          word_start as u32,
+        )
+      } else {
+        lit("Missing semicolon.", first_s)
+      }
+    },
+    "Unterminated string" if text.as_bytes().get(first_s as usize) == Some(&b'`') => {
+      lit("Unterminated template.", first_s + 1)
+    },
+    "Unterminated string" => lit("Unterminated string constant.", first_s),
     "Cannot assign to this expression" => {
       let target = &text[first_s as usize..first_e as usize];
       if target.contains("?.") {
@@ -1131,6 +1158,21 @@ impl<'a> Visit<'a> for Scan<'a> {
       },
       body => self.function_like(&it.params, None, body.as_expression(), it.span.start, true),
     }
+  }
+
+  fn visit_declaration(&mut self, it: &Declaration<'a>) {
+    // `class {}` as a statement: only `export default` may leave the name out.
+    if let Declaration::ClassDeclaration(c) = it
+      && c.id.is_none()
+      && !c.declare
+    {
+      let start = c.span.start as usize;
+      let at = self.text[start..]
+        .find("class")
+        .map_or(start, |k| skip_ws(self.text, start + k + "class".len()));
+      self.err("A class name is required.", at as u32);
+    }
+    walk::walk_declaration(self, it);
   }
 
   fn visit_class(&mut self, it: &Class<'a>) {

@@ -1,0 +1,18 @@
+{
+  "note": "comments inside a JSX spread whose props() folds to a conditional object: Babel keeps them, js/babel.js dropped them (fixed; a line break after the leading comment remains, A9 layout)",
+  "filename": "$ROOT/src/App.js",
+  "options": {
+    "unstable_moduleResolution": {
+      "type": "commonJS",
+      "rootDir": "$ROOT"
+    }
+  },
+  "files": [
+    {
+      "path": "package.json",
+      "code": "{\"name\":\"app\"}",
+      "noCompile": true
+    }
+  ],
+  "code": "import * as stylex from \"@stylexjs/stylex\";\nconst styles = stylex.create({ a: { color: \"red\" }, b: { color: \"blue\" } });\nexport function C({ x }) {\n  return <div {/* c */ ...stylex.props(x ? styles.a : styles.b) /* after */} />;\n}\n"
+}

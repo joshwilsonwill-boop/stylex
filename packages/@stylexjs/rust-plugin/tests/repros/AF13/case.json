@@ -1,0 +1,8 @@
+{
+  "note": "a hermes-parsed Flow file with component syntax: multi-line JSX text in other functions gets different indentation in the output (rendering is the same)",
+  "filename": "$ROOT/src/App.js",
+  "syntax": "hermes",
+  "options": {},
+  "files": [],
+  "code": "import * as stylex from \"@stylexjs/stylex\";\nconst styles = stylex.create({ a: { color: \"red\" } });\ncomponent C1() {\n  return <div sx={styles.a} />;\n}\nfunction C2() {\n  return (\n    <>\n    <div sx={styles.a}>\n</div>\n  </>\n  );\n}\n"
+}

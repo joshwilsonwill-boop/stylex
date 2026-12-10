@@ -76,6 +76,11 @@ pub struct Scope<'p, 'a> {
   /// Compiled dynamic namespaces, for a call in an evaluated position (a props() branch):
   /// style variable -> namespace -> what Babel's evaluator does with the compiled arrow.
   pub dyn_calls: HashMap<String, HashMap<String, DynCall>>,
+  /// Objects whose prototype is not `Object.prototype`, with that prototype (null, or an
+  /// object). Babel's evaluator builds object literals with `obj[key] = value`, so a
+  /// `__proto__` key sets the prototype while the setter is on the chain. Lookups of other
+  /// keys follow it. Holding the object keeps its address unique.
+  pub protos: RefCell<Vec<(std::rc::Rc<Obj>, Val)>>,
 }
 
 /// What Babel's evaluator does when it calls a compiled dynamic style arrow.
@@ -305,8 +310,13 @@ fn babel_parse_error(code: &str, e: &StxErr, path: &std::path::Path) -> String {
     let st = oxc_span::SourceType::from_path(path).unwrap_or_else(|_| oxc_span::SourceType::jsx());
     let ret = oxc_parser::Parser::new(&allocator, code, st).parse();
     if let Some(d) = ret.diagnostics.errors().next() {
-      offset = d.labels.first().map(|l| l.offset());
-      msg = d.message.to_string();
+      if let Some(e) = crate::early::from_parse_error(d, code) {
+        offset = Some(e.at);
+        msg = e.msg;
+      } else {
+        offset = d.labels.first().map(|l| l.offset());
+        msg = d.message.to_string();
+      }
     }
   }
   let msg = babel_parse_message(&msg);
@@ -314,8 +324,11 @@ fn babel_parse_error(code: &str, e: &StxErr, path: &std::path::Path) -> String {
     return format!("unknown: {msg}");
   };
   let (line, col) = crate::code_frame::line_col(code, off as usize);
+  let index = stylex_utils::lone::units(&code[..(off as usize).min(code.len())]).count();
+  // After NUL: the position in the imported file, which js/main.js makes the error's `loc`
+  // (Babel's parse error carries it, with code BABEL_PARSE_ERROR).
   format!(
-    "unknown: {msg} ({line}:{col})\n\n{}",
+    "unknown: {msg} ({line}:{col})\n\n{}\u{0}parse:{line}:{col}:{index}",
     crate::code_frame::code_frame(code, line, col)
   )
 }
@@ -607,6 +620,47 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   /// `object[key]` with JS semantics. Reading off `undefined` or `null` throws, as in Node.
+  /// The prototype of an object literal's value when it is not `Object.prototype`.
+  fn proto_of(&self, o: &std::rc::Rc<Obj>) -> Option<Val> {
+    let protos = self.scope.protos.borrow();
+    if protos.is_empty() {
+      return None;
+    }
+    protos
+      .iter()
+      .find(|(x, _)| std::rc::Rc::ptr_eq(x, o))
+      .map(|(_, p)| p.clone())
+  }
+
+  /// Whether `Object.prototype`'s `__proto__` setter is on a prototype chain (`None`:
+  /// `Object.prototype` itself).
+  fn proto_setter(&self, proto: &Option<Val>) -> bool {
+    let mut cur = proto.clone();
+    for _ in 0..10_000 {
+      match cur {
+        None => return true,
+        Some(Val::Null) => return false,
+        Some(Val::Obj(o)) => cur = self.proto_of(&o),
+        // Arrays, functions and host objects inherit from `Object.prototype`.
+        Some(_) => return true,
+      }
+    }
+    false
+  }
+
+  /// `obj[key] = value` on an object literal being built.
+  fn set_key(&self, out: &mut Obj, proto: &mut Option<Val>, key: String, value: Val) {
+    if key == "__proto__" && !out.contains_key("__proto__") && self.proto_setter(proto) {
+      // The setter takes an object or null and ignores anything else.
+      if matches!(value, Val::Null) || !value.is_primitive() {
+        *proto = Some(value);
+      }
+      return;
+    }
+    // A repeated key keeps its first position and takes the last value, as in JS.
+    out.insert(key, value);
+  }
+
   fn get_prop(&self, obj: &Val, key: &str) -> Res<Val> {
     Ok(match obj {
       Val::Undefined | Val::Null => {
@@ -643,7 +697,13 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           Val::Undefined
         }
       },
-      Val::Obj(o) => o.get(key).cloned().unwrap_or(Val::Undefined),
+      Val::Obj(o) => match o.get(key) {
+        Some(v) => v.clone(),
+        None => match self.proto_of(o) {
+          Some(p @ (Val::Obj(_) | Val::Arr(_))) => return self.get_prop(&p, key),
+          _ => Val::Undefined,
+        },
+      },
       Val::VarsProxy(f, e) => self.proxy_get(f, e, key),
       // Host values are read live, as Babel reads them.
       Val::JsObj(id, _) | Val::JsFn(id) => host_op(&[
@@ -804,6 +864,8 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       },
       Expression::ObjectExpression(o) => {
         let mut out = Obj::with_capacity_and_hasher(o.properties.len(), Default::default());
+        // The prototype when it is not `Object.prototype`.
+        let mut proto: Option<Val> = None;
         for p in &o.properties {
           match p {
             ObjectPropertyKind::ObjectProperty(p) => {
@@ -824,16 +886,13 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
               let Some(v) = self.eval(&p.value)? else {
                 return Ok(None);
               };
-              // `obj.__proto__ = v` sets the prototype: never an own key.
-              if k != "__proto__" {
-                // A repeated key keeps its first position and takes the last value, as in JS.
-                out.insert(k, v);
-              }
+              self.set_key(&mut out, &mut proto, k, v);
             },
             ObjectPropertyKind::SpreadProperty(s) => match self.eval(&s.argument)? {
               Some(Val::Obj(m)) => {
+                // `Object.assign`: each own key is set, `__proto__` included.
                 for (k, v) in std::rc::Rc::unwrap_or_clone(m) {
-                  out.insert(k, v);
+                  self.set_key(&mut out, &mut proto, k, v);
                 }
               },
               Some(Val::Arr(a)) => {
@@ -854,7 +913,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
             },
           }
         }
-        Val::Obj(js_order(out).into())
+        let obj: std::rc::Rc<Obj> = js_order(out).into();
+        if let Some(p) = proto {
+          self.scope.protos.borrow_mut().push((obj.clone(), p));
+        }
+        Val::Obj(obj)
       },
       Expression::LogicalExpression(l) => return self.logical(l),
       Expression::BinaryExpression(b) => return self.binary(b),
@@ -1014,7 +1077,15 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       },
       Some(Resolved::Value(n)) => Ok(self.scope.values.get(&n).cloned()),
       Some(Resolved::NoNode) => self.fail(PATH_WITHOUT_NODE, None),
-      Some(Resolved::Node(ty, span)) => self.fail(unsupported_expression(ty), Some(span)),
+      Some(Resolved::Node(ty, span)) => {
+        // Babel's `evaluateCached` leaves the node it could not evaluate marked unfinished in
+        // `seen`, so the next read of it in the same evaluation is `Currently evaluating`.
+        if self.failed.contains(&span) {
+          return self.fail("Currently evaluating", Some(span));
+        }
+        self.failed.push(span);
+        self.fail(unsupported_expression(ty), Some(span))
+      },
     }
   }
 
@@ -1831,12 +1902,17 @@ fn same_object(l: &Val, r: &Val) -> Option<bool> {
 /// arguments, as Babel's evaluator does when a props() branch calls it.
 fn run_compiled_arrow(text: &str, args: Vec<Val>, opts: &Opts) -> Res<Option<Val>> {
   let allocator = oxc_allocator::Allocator::default();
-  let src = format!("const __f = {text};");
-  let ret = oxc_parser::Parser::new(&allocator, &src, oxc_span::SourceType::mjs()).parse();
-  if ret.diagnostics.errors().next().is_some() {
-    return Ok(None);
-  }
-  let program = ret.program;
+  let src = allocator.alloc_str(&format!("const __f = {text};"));
+  let ret = oxc_parser::Parser::new(&allocator, src, oxc_span::SourceType::mjs()).parse();
+  let program = if ret.diagnostics.errors().next().is_none() {
+    ret.program
+  } else {
+    // Parameter types (`(v: number) => ...`): parse it as the file is parsed, types and all.
+    match crate::parse::parse(&allocator, src, opts) {
+      Ok(p) => p.ret.program,
+      Err(_) => return Ok(None),
+    }
+  };
   let Some(Statement::VariableDeclaration(d)) = program.body.first() else {
     return Ok(None);
   };

@@ -147,3 +147,16 @@ module.exports.push(
   ['let-reserved-binding', 'let static = 1;'],
   ['yield-ref', 'x = yield;'],
 );
+// Parse errors oxc words differently: Babel's text and position.
+module.exports.push(
+  ['let-single-statement-if', 'if (x) let y = 1;'],
+  ['let-single-statement-else', 'if (x) {} else let y = 1;'],
+  ['let-single-statement-while', 'while (x) let y = 1;'],
+  ['missing-semicolon', 'const q = 1 2;'],
+  ['missing-semicolon-call', 'f() g();'],
+  ['unterminated-string', "const q = 'abc"],
+  ['unterminated-template', 'const q = `abc'],
+  ['class-without-name', 'class { }'],
+  ['export-class-without-name', 'export class { }'],
+  ['ok-export-default-class', 'export default class { }'],
+);

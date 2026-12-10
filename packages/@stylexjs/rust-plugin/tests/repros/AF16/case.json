@@ -1,0 +1,8 @@
+{
+  "note": "import x = require() inside a TS namespace (tsc error TS1147): Babel parses it, oxs threw oxc parse error",
+  "filename": "$ROOT/src/review.ts",
+  "syntax": "typescript",
+  "options": {},
+  "files": [],
+  "code": "import * as stylex from \"@stylexjs/stylex\";\nnamespace N { import x = require(\"a\"); }\nexport const s = stylex.create({ a: { color: \"red\" } });\n"
+}

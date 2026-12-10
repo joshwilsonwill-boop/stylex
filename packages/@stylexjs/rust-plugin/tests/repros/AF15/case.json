@@ -1,0 +1,19 @@
+{
+  "note": "AF10 with a typed parameter: (v: number) => ({ height: v }) called with no arguments in a conditional array in props(). Babel throws Unsupported expression: CallExpression, oxs compiles",
+  "filename": "$ROOT/src/App.js",
+  "syntax": "flow",
+  "options": {
+    "unstable_moduleResolution": {
+      "type": "commonJS",
+      "rootDir": "$ROOT"
+    }
+  },
+  "files": [
+    {
+      "path": "package.json",
+      "code": "{\"name\":\"app\"}",
+      "noCompile": true
+    }
+  ],
+  "code": "import * as sx from \"@stylexjs/stylex\";\nconst styles = sx.create({ d: (v: number) => ({ height: v }) });\nexport function C() {\n  const p0 = sx.props(on ? [styles.d()] : null);\n}\n"
+}

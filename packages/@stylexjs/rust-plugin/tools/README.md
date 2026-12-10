@@ -23,9 +23,11 @@
 - `fuzz2/run.cjs` buckets the harmless differences in `DIFFERENCES.md` (`warning-repeat`,
   `icu-collation`) apart from the ones that count.
 - `fuzz3/run.cjs` is the third fuzzer, independent of the other two. Each program is a small app
-  on disk (theme files, cross-file imports, package.json files) with comments and line breaks
-  around every StyleX call, Flow and TypeScript syntax, JSX attribute positions and option
-  combinations, invalid ones included. It compares code (exact and reprinted), metadata, CSS,
+  on disk (theme files, cross-file imports, package.json files, theme packages) with comments and line breaks
+  around every StyleX call, Flow (also through hermes-parser, with component and hook syntax) and
+  TypeScript syntax, JSX attribute positions and option
+  combinations, invalid ones included, and sometimes other Babel plugins in the same pass (JSX,
+  TypeScript and Flow stripping, rest spread, CommonJS, preset-env, the React compiler). It compares code (exact and reprinted), metadata, CSS,
   warnings and errors through `js/babel.js` and `js/index.js`, minimizes each signature by
   text-range edits, and writes `case.json` files in the `tests/repros` format. Differences that
   go away under an open item's rewrite (`fuzz3/known.json`) count under that item.

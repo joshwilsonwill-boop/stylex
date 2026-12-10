@@ -186,7 +186,9 @@ pub struct Done {
 }
 
 /// Runs one transform with panics captured. `Err` is the message, with
-/// `"\u{0}line:column:endLine:endColumn"` appended when the error has a span.
+/// `"\u{0}line:column:endLine:endColumn"` appended when the error has a span. A syntax error
+/// in a file read for cross-file parsing ends in `"\u{0}parse:line:column:index"` instead, its
+/// position in that file.
 pub fn run(code: &str, opts: &Opts) -> std::result::Result<Done, String> {
   // A transform nested in a callback keeps the outer transform's warnings apart.
   let outer = crate::diagnostics::take_warnings();

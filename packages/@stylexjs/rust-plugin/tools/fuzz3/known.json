@@ -9,12 +9,49 @@
     ]
   },
   {
-    "id": "AF9",
-    "note": "a file without a StyleX import that uses sx: Babel adds the import and then also folds a bare stylex.props() with no arguments to {}",
+    "id": "AF18",
+    "note": "a type-stripping plugin in the same Babel pass removes Flow casts and TS wrappers (as, as const, satisfies) before StyleX visits, so Babel folds or rejects what oxs (which compiles the source text) treats as wrapped",
+    "pipelineOnly": true,
     "rewrite": [
-      "\\.\\.\\.\\s*([\\w$]+\\s*\\.\\s*(?:props|attrs))\\(\\s*\\)",
+      "\\((\\s*[\\w$.\\[\\]'\\\"-]+(?:\\([^()]*\\))?)\\s*(?::\\s*[\\w$]+|\\s+as\\s+[\\w$]+)\\s*\\)|([\\w$.]+(?:\\[[^\\]]+\\])?)\\s+as\\s+any\\b|\\s+as\\s+const\\b|\\s+satisfies\\s+[\\w$]+",
       "g",
-      "...$1(null)"
+      "$1$2"
     ]
+  },
+  {
+    "id": "AF19",
+    "note": "no StyleX import, sx, and a plugin that adds helpers in the same pass: the added import goes below the helpers",
+    "pipelineOnly": true,
+    "dropPlugin": "@babel/plugin-transform-object-rest-spread"
+  },
+  {
+    "id": "AF20",
+    "note": "babel-plugin-react-compiler in the same pass: Babel's sx and props handling sees the compiled components",
+    "pipelineOnly": true,
+    "dropPlugin": "babel-plugin-react-compiler"
+  },
+  {
+    "id": "AF18",
+    "note": "(same item) the difference goes away without the Flow type-stripping plugin",
+    "pipelineOnly": true,
+    "dropPlugin": "@babel/plugin-transform-flow-strip-types"
+  },
+  {
+    "id": "AF18",
+    "note": "(same item) the difference goes away without the TypeScript plugin",
+    "pipelineOnly": true,
+    "dropPlugin": "@babel/plugin-transform-typescript"
+  },
+  {
+    "id": "AF21",
+    "note": "the CommonJS modules transform in the same pass rewrites import references before StyleX folds props() at Program exit",
+    "pipelineOnly": true,
+    "dropPlugin": "@babel/plugin-transform-modules-commonjs"
+  },
+  {
+    "id": "AF19",
+    "note": "(same item) helpers from preset-env",
+    "pipelineOnly": true,
+    "dropPlugin": "@babel/preset-env"
   }
 ]

@@ -305,6 +305,7 @@ async function main() {
       ['js: options parity', 'js > options-parity', ['js/test/options-parity.cjs']],
       ['js: folds with Node', 'js > host-folds', ['js/test/host-folds.cjs']],
       ['js: code cache', 'js > code-cache', ['js/test/code-cache.cjs']],
+      ['js: prefix cache', 'js > prefix-cache', ['js/test/prefix-cache.cjs']],
       ['Flow StyleX fuzz', 'fuzz > flow-stylex 200 seed 1', ['tests/flow/fuzz-stylex.cjs', '200', '1']],
       ['Flow lowering fuzz', 'fuzz > flow-lower 300 seed 1', ['tests/flow/fuzz-lower.cjs', flowBlank, '300', '1']],
       ['Flow fast path fuzz', 'fuzz > flow-types 2000 seed 1', ['tests/flow/fuzz-types.cjs', flowBlank, '2000', '1']],

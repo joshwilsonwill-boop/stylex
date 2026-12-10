@@ -29,6 +29,10 @@ pub struct Imports {
   pub any_source: Option<String>,
   /// `.stylex` import local -> (import declaration start, source literal span).
   pub var_sources: HashMap<String, (u32, (u32, u32))>,
+  /// The namespace an `sx` prop adds when the file has none (`import * as stylex`). Babel adds
+  /// its name to the StyleX imports, so every `stylex.props()` and `stylex.attrs()` call in the
+  /// file counts, as Babel compiles those after the `sx` props.
+  pub sx_ns: Option<String>,
 }
 
 impl Imports {
@@ -47,6 +51,12 @@ impl Imports {
       },
       Expression::StaticMemberExpression(m) => match &m.object {
         Expression::Identifier(o) if self.ns.contains(o.name.as_str()) => {
+          Some(m.property.name.as_str())
+        },
+        Expression::Identifier(o)
+          if self.sx_ns.as_deref() == Some(o.name.as_str())
+            && matches!(m.property.name.as_str(), "props" | "attrs") =>
+        {
           Some(m.property.name.as_str())
         },
         _ => None,
@@ -274,6 +284,7 @@ pub(crate) fn build_scope<'p, 'a>(program: &'p Program<'a>, opts: &Opts) -> Scop
     used_imports: Default::default(),
     exported,
     const_cache: Default::default(),
+    protos: Default::default(),
     dyn_calls: Default::default(),
   }
 }
