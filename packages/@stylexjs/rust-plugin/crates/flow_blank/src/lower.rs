@@ -116,11 +116,17 @@ impl<'a> Emitter<'a> {
     }
 
     pub fn range(&mut self, s: u32, e: u32, strip: bool) {
+        self.range_in(s, e, strip, false);
+    }
+
+    /// `inside_at_start`: the range is a piece of a plan that starts at `s`. The insertions at `s`
+    /// (empty plans, sorted before it) were emitted before that plan, so they are skipped here.
+    fn range_in(&mut self, s: u32, e: u32, strip: bool, inside_at_start: bool) {
         let mut cursor = s;
         let mut i = self.first_at(s);
         while i < self.plans.len() {
             let p = &self.plans[i];
-            if p.start < cursor {
+            if p.start < cursor || (inside_at_start && p.start == s && p.end == s) {
                 i += 1;
                 continue;
             }
@@ -179,7 +185,7 @@ impl<'a> Emitter<'a> {
                     if *s >= cursor {
                         self.skipped_lines(cursor, *s, &copies);
                     }
-                    self.range(*s, *e, strip || matches!(piece, Piece::Stripped(..)));
+                    self.range_in(*s, *e, strip || matches!(piece, Piece::Stripped(..)), *s == p.start);
                     cursor = cursor.max(*e);
                 }
                 Piece::ParseOnly(t) => {
@@ -986,10 +992,10 @@ impl<'s> Blanker<'s> {
         let mut pieces = vec![];
         if with_ref {
             let fr = format!("const {name} = React.forwardRef({name}_withRef); ");
-            match self.forward_ref_site(&name, plan_start) {
-                Some(site) => self.plans.push(Plan { start: site, end: site, pieces: vec![Piece::Gen(fr, start)] }),
-                None => pieces.push(Piece::Gen(fr, start)),
-            }
+            // An empty plan, so a later component's forwardRef that hermes puts before this
+            // statement lands after this one (plans at one position keep their push order).
+            let site = self.forward_ref_site(&name, plan_start).unwrap_or(plan_start);
+            self.plans.push(Plan { start: site, end: site, pieces: vec![Piece::Gen(fr, start)] });
         }
         pieces.push(Piece::Copy(start, kw));
         pieces.push(Piece::Gen("function".into(), kw));

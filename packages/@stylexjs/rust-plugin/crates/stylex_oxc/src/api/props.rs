@@ -137,7 +137,12 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
 
   /// `{...stylex.props(...)}` in JSX, turned into plain attributes. Returns true when handled.
   pub(crate) fn props_spread(&mut self, it: &JSXSpreadAttribute<'a>) -> bool {
-    if let Expression::CallExpression(c) = &it.argument
+    // Babel keeps no parenthesized nodes: `{...(stylex.props(x))}` is the same spread.
+    let mut argument = &it.argument;
+    while let Expression::ParenthesizedExpression(p) = argument {
+      argument = &p.expression;
+    }
+    if let Expression::CallExpression(c) = argument
       && let Some(kind @ ("props" | "attrs")) = self.scope.imports.api(&c.callee)
     {
       let kind = kind.to_string();
@@ -445,6 +450,18 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     self.resolve_flat(flat)
   }
 
+  /// Whether `e` is a Flow cast `(x: T)` under any parentheses (blanked types leave a
+  /// parenthesized `x`).
+  fn is_flow_cast(&self, mut e: &Expression<'a>) -> bool {
+    while let Expression::ParenthesizedExpression(p) = e {
+      if self.flow_cast_after(p.expression.span().end) {
+        return true;
+      }
+      e = &p.expression;
+    }
+    false
+  }
+
   /// Whether a Flow cast (`: T`) follows `end` in the original source.
   fn flow_cast_after(&self, end: u32) -> bool {
     let (text, at) = match self.cx.lowered {
@@ -567,6 +584,11 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     e: &Expression<'a>,
     conditional: &mut usize,
   ) -> Res<Option<Arg>> {
+    // An argument that is a Flow cast (an array element, the sx value) is a TypeCastExpression
+    // for Babel, which it does not resolve.
+    if self.is_flow_cast(e) {
+      return Ok(None);
+    }
     let inner = e.without_parentheses();
     Ok(Some(match inner {
       Expression::ConditionalExpression(ce) => {

@@ -300,6 +300,31 @@ fn style_of(kind: Kind, value: &str, chars: &[char], at: usize) -> Option<Style>
 // Its one regex, as alternatives tried in order at each position. JS regex semantics: `.` is
 // anything but a line terminator, `\s` is JS white space, `\d` and `\w` are ASCII.
 
+/// 1-based line and 0-based column (UTF-16 units) of byte `offset`, with JavaScript line
+/// terminators (LF, CRLF, CR, U+2028, U+2029), as Babel's locations count them.
+pub fn line_col(code: &str, offset: usize) -> (usize, usize) {
+  let before = &code[..offset.min(code.len())];
+  let b = before.as_bytes();
+  let (mut line, mut start, mut i) = (1, 0, 0);
+  while i < b.len() {
+    let len = match b[i] {
+      b'\n' => 1,
+      b'\r' if b.get(i + 1) == Some(&b'\n') => 2,
+      b'\r' => 1,
+      0xe2 if b.get(i + 1) == Some(&0x80) && matches!(b.get(i + 2), Some(0xa8 | 0xa9)) => 3,
+      _ => 0,
+    };
+    if len == 0 {
+      i += 1;
+      continue;
+    }
+    i += len;
+    line += 1;
+    start = i.min(b.len());
+  }
+  (line, stylex_utils::lone::units(&before[start..]).count())
+}
+
 fn line_terminator(c: char) -> bool {
   matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }

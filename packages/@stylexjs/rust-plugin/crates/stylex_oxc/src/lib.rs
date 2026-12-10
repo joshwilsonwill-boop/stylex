@@ -6,6 +6,7 @@
 
 pub mod api;
 pub mod builtins;
+pub mod code_cache;
 pub mod code_frame;
 pub mod compiler_thread;
 pub mod css;

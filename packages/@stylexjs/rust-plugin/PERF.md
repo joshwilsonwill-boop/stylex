@@ -98,6 +98,18 @@ Notes on the table:
 
 ## Recent speed work
 
+- **First call: V8 code cache.** `js/index.js` is now a small loader. It compiles `main.js`
+  (the API, the old `index.js`) and `options.js` with `vm.Script` and keeps V8's cached data
+  in a per-user directory under the temp directory (`stylex-rust-plugin-<uid>`, mode 700),
+  keyed by the Node build, its flags and the sources. A process without a usable cache writes
+  one when it exits, so the cache also holds the functions the first call compiled. Load plus
+  first call of create-complex.js went from 7.44 to 5.68 ms (80 fresh processes per build,
+  interleaved, A/A within 1.6%; oj 2.86). The first call after the load went from 3.47 to
+  1.53 ms. The first process after an install or upgrade pays about 1.4 ms more, once.
+  `NODE_DISABLE_COMPILE_CACHE=1` and vm contexts (Jest) use plain `require`, which costs
+  about 0.6 ms more than before (one more module). Node's own compile cache
+  (`module.enableCompileCache()`) was slower here (8.15 against 7.21 ms) and turns on for the
+  whole process.
 - **Cold calls.** A new `classNamePrefix` per call used to cost about as much as a first
   call. Three causes: option validation built several `Error`s per options object (stack
   traces, about 130 µs, 200 µs before the fix), the compiled-rule cache was cleared on
@@ -133,8 +145,11 @@ Notes on the table:
   the post-parse nesting walk (about 2%). Ordinary files are under the scan's threshold.
 - **First call** is about 6.3 ms here against oj's 3.0 ms: 1.0 ms to load the addon, 2.2 ms
   to compile and run the package's 43 KB of JS, 0.8 ms for the first options validation (V8
-  compiles each function on first call), and the first transform. With Node's compile cache
-  (`NODE_COMPILE_CACHE`), which a host can turn on, load plus first call drops by about 1.1 ms.
+  compiles each function on first call), and the first transform. The code cache (above) takes
+  out most of the JS compile time. What is left, measured in one process: about 1.3 ms to load
+  the addon, 0.75 ms the first use of `node:vm`, 0.6 ms reading the sources and the cache, 1 ms
+  deserializing and running the JS, and the first transform (about 1 ms of native work, 0.3 ms
+  of JS). One young-generation GC (about 0.7 ms) usually lands in that window, for oj too.
 
 ## Build profile
 

@@ -1,0 +1,20 @@
+[
+  {
+    "id": "AF6",
+    "note": "a theme file with Flow annotations read by cross-file parsing",
+    "rewrite": [
+      "(export const tokens): \\$FlowFixMe",
+      "g",
+      "$1"
+    ]
+  },
+  {
+    "id": "AF9",
+    "note": "a file without a StyleX import that uses sx: Babel adds the import and then also folds a bare stylex.props() with no arguments to {}",
+    "rewrite": [
+      "\\.\\.\\.\\s*([\\w$]+\\s*\\.\\s*(?:props|attrs))\\(\\s*\\)",
+      "g",
+      "...$1(null)"
+    ]
+  }
+]

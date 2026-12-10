@@ -301,7 +301,11 @@ function hostRef(value, fns) {
   return { __oxsRef: id, t: typeof value === 'symbol' ? 'symbol' : 'object' };
 }
 
-function encodeValue(value, fns, self = undefined, seen = new Set()) {
+// JSON nesting the compiler reads back (serde_json stops at 128 levels, and a reply wraps the
+// value in two more). Deeper objects and arrays cross as references and are read live.
+const MAX_JSON_DEPTH = 100;
+
+function encodeValue(value, fns, self = undefined, seen = new Set(), depth = 0) {
   switch (typeof value) {
     case 'string':
       return encodeString(value);
@@ -326,16 +330,16 @@ function encodeValue(value, fns, self = undefined, seen = new Set()) {
       return value;
   }
   if (value === null) return null;
-  if (seen.has(value) || !isPlainData(value)) return hostRef(value, fns);
+  if (seen.has(value) || depth >= MAX_JSON_DEPTH || !isPlainData(value)) return hostRef(value, fns);
   seen.add(value);
   let out;
   if (Array.isArray(value)) {
     // A hole reads as undefined.
     out = [];
-    for (let i = 0; i < value.length; i++) out.push(i in value ? encodeValue(value[i], fns, value, seen) : { __oxs: 'undefined' });
+    for (let i = 0; i < value.length; i++) out.push(i in value ? encodeValue(value[i], fns, value, seen, depth + 1) : { __oxs: 'undefined' });
   } else {
     out = {};
-    for (const k of Object.keys(value)) out[encodeString(k)] = encodeValue(value[k], fns, value, seen);
+    for (const k of Object.keys(value)) out[encodeString(k)] = encodeValue(value[k], fns, value, seen, depth + 1);
   }
   seen.delete(value);
   return out;

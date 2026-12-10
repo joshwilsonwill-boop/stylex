@@ -1,0 +1,7 @@
+{
+  "note": "sort and toSorted with a comparator put undefined last and never pass it to the comparator",
+  "filename": "$ROOT/src/App.js",
+  "options": { "unstable_moduleResolution": { "type": "commonJS", "rootDir": "$ROOT" } },
+  "files": [{ "path": "package.json", "code": "{\"name\":\"app\"}", "noCompile": true }],
+  "code": "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({ a: { width: [undefined, 0.5].sort((x, y) => y - x)[0] } });\n"
+}

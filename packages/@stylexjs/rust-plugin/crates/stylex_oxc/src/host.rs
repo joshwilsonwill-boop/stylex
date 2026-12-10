@@ -172,10 +172,7 @@ pub(crate) fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
 }
 
 fn line_col(code: &str, offset: u32) -> (usize, usize) {
-  let before = &code[..(offset as usize).min(code.len())];
-  let line = before.matches('\n').count() + 1;
-  let col = before.rsplit('\n').next().unwrap_or("");
-  (line, stylex_utils::lone::units(col).count())
+  crate::code_frame::line_col(code, offset as usize)
 }
 
 /// A transform needs at least this much stack left, or it moves to a fresh `RUN_STACK`.
@@ -662,6 +659,37 @@ pub fn stage_times(on: bool) -> Value {
       .map(|(k, v)| (k.to_string(), serde_json::json!(v)))
       .collect(),
   )
+}
+
+/// V8 code cache bytes of the package's JS for `key` (`code_cache`), or undefined.
+/// The buffers are V8-owned copies: an external buffer here costs a garbage collection at
+/// startup.
+#[napi(js_name = "codeCacheRead")]
+pub fn code_cache_read<'env>(
+  env: &'env Env,
+  dir: String,
+  uid: Option<u32>,
+  key: String,
+) -> Result<Option<Vec<napi::bindgen_prelude::BufferSlice<'env>>>> {
+  crate::code_cache::read(&dir, uid, &key)
+    .map(|v| {
+      v.iter()
+        .map(|b| napi::bindgen_prelude::BufferSlice::copy_from(env, b))
+        .collect()
+    })
+    .transpose()
+}
+
+/// Stores V8 code cache bytes for `key` (`code_cache`). Failures are ignored.
+#[napi(js_name = "codeCacheWrite")]
+pub fn code_cache_write(
+  dir: String,
+  uid: Option<u32>,
+  key: String,
+  blobs: Vec<napi::bindgen_prelude::Buffer>,
+) {
+  let blobs: Vec<&[u8]> = blobs.iter().map(|b| &b[..]).collect();
+  crate::code_cache::write(&dir, uid, &key, &blobs);
 }
 
 #[napi(js_name = "processStylexRules")]

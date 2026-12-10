@@ -63,6 +63,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
     original: code,
     lowered: parsed.lowered.as_deref(),
     has_create_text: memchr::memmem::find(parsed.code.as_bytes(), b"create").is_some(),
+    comments: &program.comments,
   };
   let scope = build_scope(program, opts);
   clock.lap(crate::stages::SCOPE);
@@ -120,6 +121,8 @@ pub(crate) struct Cx<'c> {
   /// lowered text). Emit maps positions through it.
   pub(crate) original: &'c str,
   pub(crate) lowered: Option<&'c [parse::Seg]>,
+  /// The program's comments, in source order (spans index `code`).
+  pub(crate) comments: &'c [oxc_ast::Comment],
 }
 
 impl<'c> Cx<'c> {
@@ -474,5 +477,43 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
 
   fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
     self.track_ident(it);
+  }
+
+  // Babel's `isReferencedIdentifier` is false for a name that is assigned to (`styles = x`,
+  // `[styles] = x`, `({styles} = x)`), so such a write does not keep the styles object.
+  // `styles++` and `for (styles in x)` still count.
+  fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+    if !matches!(it.left, AssignmentTarget::AssignmentTargetIdentifier(_)) {
+      self.visit_assignment_target(&it.left);
+    }
+    self.visit_expression(&it.right);
+  }
+
+  fn visit_assignment_target_maybe_default(&mut self, it: &AssignmentTargetMaybeDefault<'a>) {
+    match it {
+      AssignmentTargetMaybeDefault::AssignmentTargetIdentifier(_) => {},
+      AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => {
+        if !matches!(d.binding, AssignmentTarget::AssignmentTargetIdentifier(_)) {
+          self.visit_assignment_target(&d.binding);
+        }
+        self.visit_expression(&d.init);
+      },
+      _ => walk::walk_assignment_target_maybe_default(self, it),
+    }
+  }
+
+  fn visit_assignment_target_rest(&mut self, it: &AssignmentTargetRest<'a>) {
+    if !matches!(it.target, AssignmentTarget::AssignmentTargetIdentifier(_)) {
+      self.visit_assignment_target(&it.target);
+    }
+  }
+
+  fn visit_assignment_target_property_identifier(
+    &mut self,
+    it: &AssignmentTargetPropertyIdentifier<'a>,
+  ) {
+    if let Some(init) = &it.init {
+      self.visit_expression(init);
+    }
   }
 }

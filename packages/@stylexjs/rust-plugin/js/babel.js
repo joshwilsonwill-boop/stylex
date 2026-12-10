@@ -13,8 +13,7 @@
 // case, StyleX first or alone, costs no extra parse or print.
 const { createRequire } = require('node:module');
 const nodePath = require('node:path');
-const { processStylexRules, transformInBabel, HostThrow } = require('./index.js');
-const { PREFIX } = require('./options.js');
+const { processStylexRules, transformInBabel, HostThrow, PREFIX, optionErrors } = require('./index.js');
 
 let deps;
 // Where the running @babel/core lives. Babel calls this plugin, so its core is already loaded:
@@ -291,12 +290,45 @@ function unlocateCommentedRoots(ast, code, ranges) {
     return lo < idx.length / 2 && idx[2 * lo] <= pos ? idx[2 * lo] : -1;
   };
   const { types } = babelDeps();
+  const moved = new Map();
   types.traverseFast(ast.program, (node) => {
+    // Babel's replacement nodes carry no `extra`, so no parentheses of their own either. The
+    // printer adds those it needs. Kept, they would wrap a commented node (`throw /* c */ ({})`).
+    if (node.extra != null && node.extra.parenthesized && node.start != null && inRange(node.start) >= 0) {
+      node.extra = { ...node.extra, parenthesized: undefined, parenStart: undefined };
+    }
+    // A statement Babel inserts in place of a removed one has no comments of its own: a
+    // comment between it and the next statement belongs to the next one only.
+    const list = Array.isArray(node.body) ? node.body : node.type === 'SwitchCase' ? node.consequent : null;
+    if (list != null) {
+      for (let i = 0; i + 1 < list.length; i++) {
+        const st = list[i];
+        const next = list[i + 1].leadingComments;
+        if (st.trailingComments != null && next != null && st.start != null && inRange(st.start) >= 0) {
+          const rest = st.trailingComments.filter((c) => !next.includes(c));
+          st.trailingComments = rest.length > 0 ? rest : null;
+        }
+      }
+    }
     const lead = node.leadingComments;
     if (lead == null || lead.length === 0 || node.start == null) return;
     const start = inRange(node.start);
-    if (start >= 0 && lead.every((c) => c.end <= start)) node.loc = null;
+    if (start >= 0 && lead.every((c) => c.end <= start)) {
+      node.loc = null;
+      if (node.type === 'Identifier' && node.name.startsWith('_')) moved.set(node.name, node);
+    }
   });
+  if (moved.size === 0) return;
+  // Babel replaces a hoisted call with the very identifier it declares (`const _styles = ...`,
+  // a generated `_` name), so the comment it inherited prints once, in the declaration, which
+  // comes first.
+  for (const stmt of ast.program.body) {
+    if (stmt.type !== 'VariableDeclaration' || stmt.kind !== 'const') continue;
+    for (const d of stmt.declarations) {
+      const ref = d.id.type === 'Identifier' ? moved.get(d.id.name) : undefined;
+      if (ref != null && ref !== d.id) d.id = ref;
+    }
+  }
 }
 
 // ---------------------------------------------------------------- the plugin
@@ -424,6 +456,13 @@ function stylexOxsPlugin(api, rawOptions) {
             const input = wantMap && file.inputMap != null ? file.inputMap.toObject() : undefined;
             result = transformInBabel(compilerOptions, code, file.opts.filename, (file.opts.parserOpts || {}).plugins, input);
           } catch (error) {
+            // Babel logs its option diagnostics before it visits the file, so they show even
+            // when the file then throws.
+            let lines = [];
+            try {
+              lines = optionErrors(compilerOptions);
+            } catch {}
+            for (const line of lines) logError(line);
             // A callback's throw goes out as thrown. Babel adds the file name.
             if (error instanceof HostThrow) throw error.value;
             throw code === file.code ? toBabelError(error, file) : errorOnReprint(error, file, path.node, code);

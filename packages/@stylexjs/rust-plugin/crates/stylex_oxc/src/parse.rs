@@ -301,8 +301,39 @@ pub fn cannot_use_stylex(code: &str, opts: &Opts) -> bool {
   })
 }
 
+/// Whether the program has a `<T>x` type assertion.
+fn has_type_assertion(program: &oxc_ast::ast::Program) -> bool {
+  use oxc_ast_visit::Visit;
+  struct Find(bool);
+  impl<'a> Visit<'a> for Find {
+    fn visit_ts_type_assertion(&mut self, _: &oxc_ast::ast::TSTypeAssertion<'a>) {
+      self.0 = true;
+    }
+  }
+  let mut f = Find(false);
+  f.visit_program(program);
+  f.0
+}
+
 fn ok(ret: &ParserReturn) -> bool {
   !ret.diagnostics.has_errors() && !ret.fatal_error
+}
+
+/// Parses with oxc and drops the recoverable errors Babel's parser does not raise: a comma
+/// expression in a JSX expression container (`<div c={0, f()} />`), which oxc refuses as
+/// TypeScript does.
+pub(crate) fn oxc_parse<'a>(
+  allocator: &'a Allocator,
+  text: &'a str,
+  st: SourceType,
+) -> ParserReturn<'a> {
+  let mut ret = Parser::new(allocator, text, st).parse();
+  if !ret.fatal_error && ret.diagnostics.has_errors() {
+    ret
+      .diagnostics
+      .retain(|d| d.message != "JSX expressions may not use the comma operator");
+  }
+  ret
 }
 
 /// The offset of a raw `>` or `}` in JSX text that oxc refused. Babel 7 reads them as text.
@@ -327,7 +358,7 @@ pub(crate) fn parse_lenient<'a>(
   st: SourceType,
   pragma: bool,
 ) -> ParserReturn<'a> {
-  let ret = Parser::new(allocator, text, st).parse();
+  let ret = oxc_parse(allocator, text, st);
   if ok(&ret) || !st.is_jsx() || !text.as_bytes().iter().any(|&b| b == b'>' || b == b'}') {
     return ret;
   }
@@ -349,7 +380,7 @@ pub(crate) fn parse_lenient<'a>(
   let mut at = if ret.is_flow_language {
     // SAFETY: ASCII bytes replaced by ASCII bytes.
     let p = unsafe { std::str::from_utf8_unchecked(&probe) };
-    first(&Parser::new(&scratch, p, st).parse(), p)
+    first(&oxc_parse(&scratch, p, st), p)
   } else {
     first(&ret, text)
   };
@@ -370,7 +401,7 @@ pub(crate) fn parse_lenient<'a>(
     scratch.reset();
     // SAFETY: ASCII bytes replaced by ASCII bytes.
     let p = unsafe { std::str::from_utf8_unchecked(&probe) };
-    let attempt = Parser::new(&scratch, p, st).parse();
+    let attempt = oxc_parse(&scratch, p, st);
     if ok(&attempt) {
       break;
     }
@@ -383,7 +414,7 @@ pub(crate) fn parse_lenient<'a>(
   }
   // SAFETY: only ASCII bytes were replaced by an ASCII byte.
   let masked = unsafe { String::from_utf8_unchecked(masked) };
-  let mut ret = Parser::new(allocator, allocator.alloc_str(&masked), st).parse();
+  let mut ret = oxc_parse(allocator, allocator.alloc_str(&masked), st);
   use oxc_ast_visit::VisitMut;
   struct Restore<'a>(&'a str);
   impl<'a> VisitMut<'a> for Restore<'a> {
@@ -459,7 +490,7 @@ fn parse_flow<'a>(
     let defused = parse
       .replace("@flow", "@fl0w")
       .replace("@noflow", "@nofl0w");
-    let again = Parser::new(allocator, allocator.alloc_str(&defused), st).parse();
+    let again = oxc_parse(allocator, allocator.alloc_str(&defused), st);
     let first = |r: &ParserReturn| r.diagnostics.errors().next().map(|e| e.to_string());
     let early = again
       .diagnostics
@@ -499,10 +530,7 @@ fn early_parse_error(ret: &ParserReturn, code: &str) -> Option<crate::early::Ear
 /// A Babel-style syntax error: `<message> (<line>:<column>)`, pointing at `at`.
 fn babel_err(code: &str, e: &crate::early::Early) -> StxErr {
   let at = (e.at as usize).min(code.len());
-  let before = &code[..at];
-  let line = before.matches('\n').count() + 1;
-  let col = before.rsplit('\n').next().unwrap_or("");
-  let col = stylex_utils::lone::units(col).count();
+  let (line, col) = crate::code_frame::line_col(code, at);
   StxErr {
     msg: format!("{} ({line}:{col})", e.msg),
     span: Some((at as u32, at as u32 + 1)),
@@ -634,6 +662,21 @@ fn parse_inner<'a>(
       type_refs: vec![],
     });
   }
+  // Babel's TSX parser reads `<T>(x) => y` as a generic arrow where oxc, like TypeScript, reads
+  // JSX. A .tsx file that parses as TypeScript without a `<T>x` assertion has no JSX, so it
+  // means the same thing to Babel.
+  let st = source_type_for(opts);
+  if st.is_typescript() && st.is_jsx() {
+    let ts = parse_lenient(allocator, code, SourceType::ts(), false);
+    if ok(&ts) && !has_type_assertion(&ts.program) {
+      return Ok(Parsed {
+        ret: ts,
+        code,
+        lowered: None,
+        type_refs: vec![],
+      });
+    }
+  }
   if let Some(h) = hook
     && !flow_first
   {
@@ -679,7 +722,7 @@ fn parse_inner<'a>(
         return Err(babel_err(code, &e));
       }
       let defused = code.replace("@flow", "@fl0w").replace("@noflow", "@nofl0w");
-      let alt = Parser::new(allocator, allocator.alloc_str(&defused), SourceType::tsx()).parse();
+      let alt = oxc_parse(allocator, allocator.alloc_str(&defused), SourceType::tsx());
       if let Some(e) = alt
         .diagnostics
         .errors()
@@ -763,7 +806,7 @@ mod tests {
   #[test]
   fn type_args_shape_goes_to_flow() {
     let a = Allocator::default();
-    let p = |c: &'static str| Parser::new(&a, c, SourceType::jsx().with_module(true)).parse();
+    let p = |c: &'static str| oxc_parse(&a, c, SourceType::jsx().with_module(true));
     assert!(may_have_type_args("f<T>(x);", &p("f<T>(x);")));
     assert!(may_have_type_args("a < b > (c);", &p("a < b > (c);")));
     assert!(!may_have_type_args("a < b > c;", &p("a < b > c;")));

@@ -633,3 +633,83 @@ fn integer_like_class_names_are_injected_first() {
     .position(|n| n.bytes().all(|b| b.is_ascii_digit()));
   assert!(first_int.is_none_or(|i| i == 0), "{names:?}");
 }
+
+// fuzz2 87413c29. sort and toSorted with a comparator move undefined to the end without
+// calling the comparator on it, as the spec's SortIndexedProperties does.
+#[test]
+fn sort_with_a_comparator_puts_undefined_last() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({root: {width: [undefined, 0.5].sort((x, y) => y - x)[0], height: [3, undefined, 1].toSorted((x, y) => x - y).join('-')}});\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let ltr: Vec<&str> = out["metadata"]["stylex"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|r| r[1]["ltr"].as_str().unwrap())
+    .collect();
+  assert_eq!(ltr, [".x197jcof{width:.5px}", ".x15lzjd2{height:1-3-}"]);
+}
+
+// fuzz3 (tests/repros/AF8). Babel has no parenthesized nodes, so `{...(stylex.props(x))}` folds
+// to attributes like `{...stylex.props(x)}`.
+#[test]
+fn parenthesized_props_spread_folds() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {padding: 4}});\nexport function C() { return <div {...((stylex.props(styles.a)))} />; }\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  assert!(
+    code_of(&out).contains("<div className=\"xfawy5m\" />"),
+    "{}",
+    code_of(&out)
+  );
+  let out = compile(
+    code,
+    json!({"filename": "/app/a.js", "jsxFoldMarker": true}),
+  );
+  assert!(
+    code_of(&out).contains("{...__oxs_folded_props__({"),
+    "{}",
+    code_of(&out)
+  );
+}
+
+// fuzz3 (tests/repros/AF4). A Flow cast that is itself an argument after Babel's one-level
+// array flattening (an array element, or the sx value) is a TypeCastExpression Babel cannot
+// resolve, so props() stays. A cast inside a conditional branch is evaluated.
+#[test]
+fn flow_cast_array_element_and_sx_value_bail() {
+  let code = "// @flow\nimport * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport function A() { return <div {...stylex.props([(styles.a: any)])} />; }\nexport function B() { return <div sx={(styles.a: any)} />; }\nexport function C({x}) { return <div {...stylex.props(x ? (styles.a: any) : styles.b)} />; }\nexport function D() { return <div {...stylex.props([(styles.a)])} />; }\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let text = code_of(&out);
+  assert!(
+    text.contains("<div {...stylex.props([(styles.a: any)])} />"),
+    "{text}"
+  );
+  assert!(
+    text.contains("<div {...stylex.props((styles.a: any))} />"),
+    "{text}"
+  );
+  assert!(text.contains("className: \"xju2f9n\""), "{text}");
+  assert!(text.contains("<div className=\"x1e2nbdu\" />"), "{text}");
+}
+
+// fuzz3 (tests/repros/AF5). Babel hoists dynamic styles' `_temp` objects in the namespace
+// object's key order: integer-like keys first, ascending, then the rest as written.
+#[test]
+fn dynamic_temps_follow_js_key_order() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nexport const styles = stylex.create({\n  dyn: () => ({ color: 'blue' }),\n  b: (x) => ({ color: 'green' }),\n  '10': () => ({ color: 'red' }),\n  '2': () => ({ color: 'pink' }),\n});\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let text = code_of(&out);
+  let at = |s: &str| {
+    text
+      .find(s)
+      .unwrap_or_else(|| panic!("{s} missing: {text}"))
+  };
+  // _temp .. _temp4 hold pink, red, blue, green
+  assert!(at("x1prwzq3") > at("xju2f9n"), "{text}");
+  assert!(at("xju2f9n") > at("x1e2nbdu"), "{text}");
+  assert!(at("x1e2nbdu") > at("x15j3gkr"), "{text}");
+  assert!(text.contains("\"2\": () => [_temp,"), "{text}");
+  assert!(
+    text.contains("b: x => [_temp4,") || text.contains("b: (x) => [_temp4,"),
+    "{text}"
+  );
+}

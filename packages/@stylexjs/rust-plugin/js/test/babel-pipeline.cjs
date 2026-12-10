@@ -44,4 +44,30 @@ const cases = [
 for (const [name, code, filename, plugins] of cases) {
   assert.strictEqual(run(adapter, code, filename, plugins), run(real, code, filename, plugins), name);
 }
-console.log(`ok ${cases.length} cases`);
+
+// Option diagnostics are logged for every file, also when the file then throws (fuzz3: an
+// invalid option and a create() Babel rejects printed nothing).
+function logged(plugin, code) {
+  const lines = [];
+  const saved = [console.error, console.warn];
+  console.error = console.warn = (...a) => lines.push(a.map(String).join(' '));
+  let error = null;
+  try {
+    babel.transformSync(code, { babelrc: false, configFile: false, filename: '/app/w.js', plugins: [[plugin, { dev: 1, styleResolution: 'x' }]] });
+  } catch (e) {
+    error = String(e.message).split('\n')[0];
+  } finally {
+    [console.error, console.warn] = saved;
+  }
+  return { lines, error };
+}
+const warnCases = [
+  ['file that throws', "import * as stylex from '@stylexjs/stylex';\nstylex.create();\n"],
+  ['file that compiles', "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({ a: { color: 'red' } });\n"],
+];
+for (const [name, code] of warnCases) {
+  const a = logged(real, code);
+  assert.ok(a.lines.length > 0, `Babel logs option errors (${name})`);
+  assert.deepStrictEqual(logged(adapter, code), a, `option errors: ${name}`);
+}
+console.log(`ok ${cases.length + warnCases.length} cases`);

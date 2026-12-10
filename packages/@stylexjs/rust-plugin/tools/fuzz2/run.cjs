@@ -34,6 +34,7 @@ const out = path.resolve(arg('--out', path.join(pkg, '.build/fuzz2', seed)));
 const oxsPkg = arg('--oxs-pkg', null);
 const oneCase = arg('--case', null);
 const { NOT_COMPARED, PASS } = require('./differ.cjs');
+const HARMLESS = new Set(['warning-repeat', 'icu-collation']);
 
 function signature(r) {
   const d = r.detail || {};
@@ -90,7 +91,7 @@ async function main() {
     if (!PASS.has(r.primary) && !NOT_COMPARED.has(r.primary) && (r.tags || []).includes('eval:protoKey')) r.primary = 'babel-bug';
     tally[r.primary] = (tally[r.primary] || 0) + 1;
     for (const t of r.tags || []) tagCounts[t] = (tagCounts[t] || 0) + 1;
-    if (NOT_COMPARED.has(r.primary) || r.primary === 'babel-bug') continue;
+    if (NOT_COMPARED.has(r.primary) || HARMLESS.has(r.primary) || r.primary === 'babel-bug') continue;
     compared++;
     if (PASS.has(r.primary)) continue;
     against++;
@@ -109,7 +110,7 @@ async function main() {
   const md = [
     `# fuzz2 vs Babel`,
     ``,
-    `seed ${seed}, ${count} programs, ${summary.seconds.toFixed(0)} s. Compared ${compared} (not compared: invalid input, Babel crashes and bugs, hermes-only leniency).`,
+    `seed ${seed}, ${count} programs, ${summary.seconds.toFixed(0)} s. Compared ${compared} (not compared: invalid input, Babel crashes and bugs, hermes-only leniency, and the harmless differences warning-repeat and icu-collation in DIFFERENCES.md).`,
     ``,
     `Agreement **${summary.agreement}%**, ${against} against oxs, ${fails.length} signatures.`,
     ``,
@@ -130,6 +131,26 @@ async function main() {
   process.exitCode = against ? 1 : 0;
 }
 
+// Differences DIFFERENCES.md lists as harmless. They are counted apart, not against oxs.
+//   warning-repeat  the same option warnings, printed a different number of times
+//   icu-collation   localeCompare on non-ASCII text, which needs ICU (the program agrees once its
+//                   non-ASCII characters are made ASCII, and it has no normalize call)
+function harmless(differ, c, r) {
+  const { PASS, NOT_COMPARED } = require('./differ.cjs');
+  const d = r.detail || {};
+  if (r.kinds.every((k) => k === 'warning-diff' || k === 'format-diff') && d.warnings) {
+    const set = (w) => [...new Set(w)].sort().join('\n');
+    // detail keeps the first three of each side; rerun for the full lists
+    const full = differ.evaluate(c, { full: true });
+    if (full.babel && full.oxs && set(full.babel.warnings) === set(full.oxs.warnings)) return 'warning-repeat';
+  }
+  if (/localeCompare/.test(c.code) && !/normalize/.test(c.code) && /[^\x00-\x7f]/.test(c.code)) {
+    const ascii = differ.evaluate({ ...c, code: c.code.replace(/[^\x00-\x7f]/g, 'a') });
+    if (PASS.has(ascii.primary) || NOT_COMPARED.has(ascii.primary)) return 'icu-collation';
+  }
+  return null;
+}
+
 function worker() {
   const { createDiffer, PASS, NOT_COMPARED } = require('./differ.cjs');
   const { gen } = require('./gen.cjs');
@@ -144,6 +165,7 @@ function worker() {
     } catch (e) {
       r = { primary: 'oxs-crash', kinds: ['harness-error'], detail: { error: String(e && e.stack).slice(0, 400) } };
     }
+    if (c && !PASS.has(r.primary) && !NOT_COMPARED.has(r.primary)) r.primary = harmless(differ, c, r) || r.primary;
     r.tags = c ? c.tags : [];
     // Failing programs carry their full text: a later generator makes other programs for a seed.
     if (m.full || (c && !PASS.has(r.primary) && !NOT_COMPARED.has(r.primary))) r.case = c;

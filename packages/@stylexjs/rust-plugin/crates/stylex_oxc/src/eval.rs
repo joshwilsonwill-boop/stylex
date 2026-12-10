@@ -313,10 +313,7 @@ fn babel_parse_error(code: &str, e: &StxErr, path: &std::path::Path) -> String {
   let Some(off) = offset else {
     return format!("unknown: {msg}");
   };
-  let before = &code[..(off as usize).min(code.len())];
-  let line = before.matches('\n').count() + 1;
-  let col = before.rsplit('\n').next().unwrap_or("");
-  let col = stylex_utils::lone::units(col).count();
+  let (line, col) = crate::code_frame::line_col(code, off as usize);
   format!(
     "unknown: {msg} ({line}:{col})\n\n{}",
     crate::code_frame::code_frame(code, line, col)
@@ -943,6 +940,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     };
     let b = b.clone();
     let top_level = b.scope == (0, u32::MAX);
+    // Babel checks the binding (reassigned, mutated) before it reads a value, so a compiled
+    // `create` object that the file mutates (`styles.push()`) does not evaluate either.
+    if top_level && (b.violated || b.mutated) && self.scope.values.contains_key(name) {
+      return self.fail(NON_CONSTANT, Some(b.decl));
+    }
     // Values the transform computed for top-level names (compiled `create` objects...).
     if top_level && let Some(v) = self.scope.values.get(name) {
       return Ok(Some(v.clone()));
@@ -1138,7 +1140,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       return None;
     }
     let b = self.scope.bindings.lookup(name, o.span.start)?;
-    if b.scope != (0, u32::MAX) {
+    if b.scope != (0, u32::MAX) || b.violated || b.mutated {
       return None;
     }
     self.scope.values.get(name)

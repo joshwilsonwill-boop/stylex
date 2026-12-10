@@ -17,3 +17,15 @@
   performance change keeps every output the same.
 - `gate/gate.sh` builds the addon, runs cargo test and every package test in parallel, and
   writes one stable id per passing test.
+- `apps/run.cjs` replays the example apps' real calls (recorded from their production builds
+  with `--record`) through the Babel plugin and `js/babel.js`, with each app's options and once
+  more in dev mode, and compares code, metadata, CSS, warnings and errors.
+- `fuzz2/run.cjs` buckets the harmless differences in `DIFFERENCES.md` (`warning-repeat`,
+  `icu-collation`) apart from the ones that count.
+- `fuzz3/run.cjs` is the third fuzzer, independent of the other two. Each program is a small app
+  on disk (theme files, cross-file imports, package.json files) with comments and line breaks
+  around every StyleX call, Flow and TypeScript syntax, JSX attribute positions and option
+  combinations, invalid ones included. It compares code (exact and reprinted), metadata, CSS,
+  warnings and errors through `js/babel.js` and `js/index.js`, minimizes each signature by
+  text-range edits, and writes `case.json` files in the `tests/repros` format. Differences that
+  go away under an open item's rewrite (`fuzz3/known.json`) count under that item.

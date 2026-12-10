@@ -31,7 +31,7 @@ differ as `babel-bug`, not against oxs.
 
 | case | Babel | oxs |
 |---|---|---|
-| an `env` object's `Object.prototype` methods, `stylex.env.inst.__defineGetter__('x', f)` (corpus2008 cf965c230463) | calls them on the caller's live object, which plants a getter on the options | plain `env` objects cross as data, so the call is `Unsupported expression: CallExpression` |
+| an `env` object's `Object.prototype` methods, `stylex.env.inst.__defineGetter__('x', f)` (corpus2008 cf965c230463) | calls them on the caller's live object, which plants a getter on the options | plain `env` objects cross as data, so the call is `Unsupported expression: CallExpression`. Kept on purpose: reading every `env` object live would cost a host round trip per property read, and a getter planted this way also leaks into later files that share the options |
 | an arrow function from the file that an `env` function keeps and calls after the transform returns | still evaluates its body | throws `A function from a StyleX file can only be called while the file compiles.` The syntax tree is gone by then |
 
 ## Formatting that the fuzzer and apps treat as the same
@@ -61,7 +61,22 @@ position, in every file and in cross-file imports (`crates/stylex_oxc/src/early.
 |---|---|---|
 | `if (x) let y = 1;`, `a?.b = 1;`, `let = ;` | `Lexical declaration cannot appear in a single-statement context.`, `Support for the experimental syntax 'optionalChainingAssign' isn't currently enabled`, `Unexpected reserved word 'let'.` | throws oxc's parse error text. Generic parse errors use Babel's wording only for unexpected and missing tokens |
 | a Flow file with runtime syntax (`match`, `component`, `hook`) that exports a name twice, repeats a regex flag, or uses `#x in o` | compiles (hermes-parser does not check these) | throws. Flow's or oxc's parser rejects the file before lowering |
+| a `.tsx` file with JSX and a generic arrow without a comma, `const f = <T>(a: T) => a;` next to `<div />` | compiles (Babel tries an arrow before JSX) | throws. oxc reads `<T>` as JSX, as TypeScript does, which rejects the file too. A `.tsx` file without JSX parses as TypeScript and compiles |
 | a file with no StyleX import, sx prop or atoms import that does not parse | throws | returns the file unchanged without parsing it. The bundler or Babel parses every module itself and reports the error |
+
+## Harmless differences the fuzzers count apart
+
+These do not change what a build produces in practice. `tools/fuzz2` and `tools/fuzz3` give
+them their own buckets and do not count them against the compiler.
+
+| case | Babel | this compiler | why it is harmless |
+|---|---|---|---|
+| an invalid option, `{test: 1}` or `{styleResolution: 'x'}` (bucket `warning-repeat`) | prints the option warning once per place that reads the option, often twice per file | prints each warning once per file | the same warnings, a different count. Nothing else changes |
+| `'ü'.localeCompare('u')`, or any `localeCompare` on non-ASCII text (bucket `icu-collation`) | folds with ICU's collation for the host's locale | throws `localeCompare() of non-ASCII text or with locales is not supported` | the result depends on the ICU build and locale of the machine, so Babel's own output is not portable. ASCII text folds as ICU's root collation does |
+| `Math.asin`, `Math.acos` and `Math.cosh` on rare inputs | the host Node's libm result | V8's fdlibm result (`ieee754.rs`) | the last digit can differ on a Node built with FMA contraction. It is machine-dependent in Babel too |
+
+`normalize()` of non-ASCII text is not in this list. Unicode normalization does not depend on the
+machine, so a throw there still counts.
 
 ## Not differences
 

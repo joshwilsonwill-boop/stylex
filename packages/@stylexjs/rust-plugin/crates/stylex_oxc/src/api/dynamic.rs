@@ -448,14 +448,31 @@ pub fn build_fn(
   ns_name: &str,
   injected: &IndexMap<String, Injectable>,
   code: &str,
+  comments: &[oxc_ast::Comment],
   legacy: bool,
   hoist: &mut dyn FnMut(String) -> String,
 ) -> String {
+  // A copy Babel makes with `t.cloneNode` (the guard), with its own comments, the leading ones
+  // included.
   let text = |e: &Expression| {
-    format!(
-      "({})",
-      &code[e.span().start as usize..e.span().end as usize]
-    )
+    let start = leading_comments_start(code, comments, e.span().start);
+    format!("({})", &code[start as usize..e.span().end as usize])
+  };
+  // Every other use is the original node, so its comments print only at the first use in the
+  // output. These are marked here and filled in, in output order, at the end.
+  let originals: std::cell::RefCell<Vec<(u32, u32)>> = Default::default();
+  // A file that holds the mark character itself keeps every comment.
+  let marks = !code.contains(ORIG_MARK);
+  let original = |e: &Expression| {
+    if !marks {
+      return text(e);
+    }
+    let mut o = originals.borrow_mut();
+    o.push((
+      leading_comments_start(code, comments, e.span().start),
+      e.span().end,
+    ));
+    format!("{ORIG_MARK}{}{ORIG_MARK}", o.len() - 1)
   };
   let empty = IndexMap::default();
   let paths = class_paths.get(ns_name).unwrap_or(&empty);
@@ -505,7 +522,7 @@ pub fn build_fn(
           controlling = Some(e);
           pieces.push(format!(
             "({} != null ? {} : \"\")",
-            text(e),
+            original(e),
             js_string(&with_space)
           ));
         },
@@ -549,14 +566,15 @@ pub fn build_fn(
         } else {
           ""
         };
-        let e = text(s.expr);
         let v = if !unit.is_empty() {
+          let e = original(s.expr);
           format!(
             "(val => typeof val === \"number\" ? val + {} : val != null ? val : undefined)({e})",
             js_string(unit)
           )
         } else {
-          format!("{e} != null ? {e} : undefined")
+          let (a, b) = (original(s.expr), original(s.expr));
+          format!("{a} != null ? {b} : undefined")
         };
         format!("{}: {v}", js_string(&s.var_name))
       })
@@ -573,10 +591,89 @@ pub fn build_fn(
     conditional_props.push(format!("$$css: {tag}"));
     items.push(format!("{{\n{}\n}}", conditional_props.join(",\n")));
   }
-  if items.is_empty() {
+  let out = if items.is_empty() {
     format!("({}) => ({inline_obj})", f.params_text)
   } else {
     items.push(inline_obj);
     format!("({}) => [{}]", f.params_text, items.join(", "))
+  };
+  fill_originals(&out, &originals.borrow(), code)
+}
+
+/// Marks an original-node use in `build_fn`'s text. Used only when `code` does not hold it.
+const ORIG_MARK: char = '\u{1}';
+
+/// Replaces the marks in `out`, in order: the first use of each expression keeps its comments,
+/// later uses lose them, as Babel prints a comment once.
+fn fill_originals(out: &str, spans: &[(u32, u32)], code: &str) -> String {
+  if spans.is_empty() {
+    return out.to_string();
   }
+  let mut seen = crate::fx::HashSet::default();
+  let mut res = String::with_capacity(out.len());
+  let mut parts = out.split(ORIG_MARK);
+  res.push_str(parts.next().unwrap_or(""));
+  while let (Some(idx), Some(rest)) = (parts.next(), parts.next()) {
+    let (s, e) = spans[idx.parse::<usize>().unwrap_or(0)];
+    let src = &code[s as usize..e as usize];
+    res.push('(');
+    if seen.insert((s, e)) {
+      res.push_str(src);
+    } else {
+      res.push_str(&without_comments(src));
+    }
+    res.push(')');
+    res.push_str(rest);
+  }
+  res
+}
+
+/// Where the comments Babel attaches to a property value as leading comments start: the
+/// comments between the property's `:` and the value at `start`. `start` when there are none.
+fn leading_comments_start(code: &str, comments: &[oxc_ast::Comment], start: u32) -> u32 {
+  let b = code.as_bytes();
+  let mut i = comments.partition_point(|c| c.span.end <= start);
+  let (mut at, mut first) = (start, start);
+  loop {
+    while at > 0 && b[at as usize - 1].is_ascii_whitespace() {
+      at -= 1;
+    }
+    if i > 0 && comments[i - 1].span.end == at {
+      i -= 1;
+      at = comments[i].span.start;
+      first = at;
+      continue;
+    }
+    break;
+  }
+  if first < start && at > 0 && b[at as usize - 1] == b':' {
+    first
+  } else {
+    start
+  }
+}
+
+/// `src` (an expression) with its comments removed.
+fn without_comments(src: &str) -> std::borrow::Cow<'_, str> {
+  if !src.contains("//") && !src.contains("/*") {
+    return src.into();
+  }
+  let allocator = oxc_allocator::Allocator::default();
+  let wrapped = format!("({src}\n)");
+  let ret = oxc_parser::Parser::new(&allocator, &wrapped, oxc_span::SourceType::tsx()).parse();
+  if ret.diagnostics.has_errors() || ret.program.comments.is_empty() {
+    return src.into();
+  }
+  let mut out = String::with_capacity(src.len());
+  let mut pos = 1usize;
+  for c in ret.program.comments.iter() {
+    let (a, b) = (c.span.start as usize, c.span.end as usize);
+    if a < pos || b > wrapped.len() - 2 {
+      continue;
+    }
+    out.push_str(&wrapped[pos..a]);
+    pos = b;
+  }
+  out.push_str(&wrapped[pos..wrapped.len() - 2]);
+  out.into()
 }

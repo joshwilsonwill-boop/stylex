@@ -1,0 +1,15 @@
+{
+  "note": "an invalid option and a file that throws: Babel logs the option error first",
+  "filename": "$ROOT/src/App.js",
+  "options": {
+    "dev": 1
+  },
+  "files": [
+    {
+      "path": "package.json",
+      "code": "{\"name\":\"app\"}",
+      "noCompile": true
+    }
+  ],
+  "code": "import * as stylex from \"@stylexjs/stylex\";\nstylex.create();\n"
+}

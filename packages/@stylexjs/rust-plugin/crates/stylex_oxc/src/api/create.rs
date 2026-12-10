@@ -349,7 +349,7 @@ impl<'c> Cx<'c> {
         if let ObjectPropertyKind::ObjectProperty(p) = p
           && let Some(k) = p.key.static_name()
         {
-          let line = self.code[..p.span.start as usize].matches('\n').count() + 1;
+          let line = crate::code_frame::line_col(self.code, p.span.start as usize).0;
           if !short.is_empty() {
             tags.insert(
               crate::eval::str_of(k.as_js_str()),
@@ -391,7 +391,17 @@ impl<'c> Cx<'c> {
       }
     }
     let mut dyn_text = HashMap::default();
-    for (ns, f) in &fns {
+    // Babel walks the namespaces in the object's key order: integer-like keys first,
+    // ascending, then the rest as written. Hoisted `_temp` names follow it.
+    let mut ordered: Vec<_> = fns.iter().collect();
+    ordered.sort_by_key(|(ns, _)| {
+      if crate::value::is_index_key(ns) {
+        (0, ns.parse::<u64>().unwrap_or(u64::MAX))
+      } else {
+        (1, 0)
+      }
+    });
+    for (ns, f) in ordered {
       let Some(comp) = compiled.get(ns) else {
         continue;
       };
@@ -415,6 +425,7 @@ impl<'c> Cx<'c> {
           ns,
           &all_injected,
           code,
+          self.comments,
           legacy,
           &mut hoist,
         )

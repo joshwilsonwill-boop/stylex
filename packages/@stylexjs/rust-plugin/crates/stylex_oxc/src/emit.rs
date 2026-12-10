@@ -214,9 +214,12 @@ impl<'a> Scan<'a, '_> {
       return false;
     }
     match st {
-      Statement::ExpressionStatement(_)
-      | Statement::VariableDeclaration(_)
-      | Statement::ReturnStatement(_)
+      // `yield` and `return` with no argument end at a line break (restricted productions).
+      Statement::ExpressionStatement(e) => {
+        !matches!(&e.expression, Expression::YieldExpression(y) if y.argument.is_none())
+      },
+      Statement::ReturnStatement(r) => r.argument.is_some(),
+      Statement::VariableDeclaration(_)
       | Statement::ThrowStatement(_)
       | Statement::ExportDefaultDeclaration(_) => true,
       Statement::ExportDeclaration(e) => {
@@ -1181,7 +1184,13 @@ fn relative_import_path(from_file: &str, to: &Path) -> String {
 /// (those attach to the directive), but before comments at the very top of the file (those
 /// attach to the first statement only).
 fn header_offset(program: &Program<'_>, code: &str) -> u32 {
-  if !program.directives.is_empty() {
+  // Blanked Flow syntax (`type T = number;`) before a string statement ends the prologue for
+  // Babel, so that string is not a directive there.
+  let real_directives = program
+    .directives
+    .first()
+    .is_some_and(|d| only_trivia(&code[..d.span.start as usize]));
+  if real_directives {
     if let Some(first) = program.body.first() {
       return first.span().start;
     }
@@ -1193,6 +1202,31 @@ fn header_offset(program: &Program<'_>, code: &str) -> u32 {
     return code[end..].find('\n').map_or(code.len(), |i| end + i + 1) as u32;
   }
   0
+}
+
+/// Whether `text` holds only white space, comments and a hashbang.
+fn only_trivia(text: &str) -> bool {
+  let mut t = text.strip_prefix('\u{feff}').unwrap_or(text);
+  if t.starts_with("#!") {
+    t = t
+      .find(['\n', '\r', '\u{2028}', '\u{2029}'])
+      .map_or("", |i| &t[i..]);
+  }
+  loop {
+    t = t.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if let Some(r) = t.strip_prefix("//") {
+      t = r
+        .find(['\n', '\r', '\u{2028}', '\u{2029}'])
+        .map_or("", |i| &r[i..]);
+    } else if let Some(r) = t.strip_prefix("/*") {
+      match r.find("*/") {
+        Some(i) => t = &r[i + 2..],
+        None => return false,
+      }
+    } else {
+      return t.is_empty();
+    }
+  }
 }
 
 /// A file with no StyleX imports still gets `rewriteAliases`, as Babel visits every file.

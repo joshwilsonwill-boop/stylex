@@ -1,0 +1,59 @@
+// Comments in Babel-printed output. Only Babel prints comments, so the transformSync form runs
+// through the package's Babel plugin here too.
+
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '../../..');
+const SM = process.env.STYLEX_MAIN || path.resolve(ROOT, '../../..');
+const babel = require(require.resolve('@babel/core', { paths: [SM] }));
+const oxsBabel = require(path.join(path.dirname(require.resolve(process.env.OXS || path.join(ROOT, 'js/index.js'))), 'babel.js'));
+
+const H = "import * as stylex from '@stylexjs/stylex';\n";
+
+function printed(compile, which, code, opts = {}) {
+  try {
+    if (which !== 'oxs') return compile(H + code, opts).code;
+    return babel.transformSync(H + code, {
+      filename: '/app/src/a.js',
+      babelrc: false,
+      configFile: false,
+      parserOpts: { plugins: ['jsx', 'flow'] },
+      plugins: [[oxsBabel, opts]],
+    }).code;
+  } catch (e) {
+    return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
+  }
+}
+
+const programs = {
+  // Comments around a dynamic style value. Babel's guard is a clone with its own comments, the
+  // other uses share the original's, which print once.
+  'dynamic-leading-block': 'export const s = stylex.create({a: (x) => ({color: /*c*/ x})});',
+  'dynamic-leading-two': 'export const s = stylex.create({a: (x) => ({color: /*a*/ /*b*/ x})});',
+  'dynamic-leading-line': 'export const s = stylex.create({a: (x) => ({color: // line\n  x})});',
+  'dynamic-leading-multiline': 'export const s = stylex.create({a: (x) => ({width: /* multi\n  line */ x})});',
+  'dynamic-leading-shorthand': 'export const s = stylex.create({a: (x) => ({padding: /*c*/ x})});',
+  'dynamic-leading-condition': "export const s = stylex.create({a: (x) => ({color: {default: /*c*/ x, ':hover': 'red'}})});",
+  'dynamic-leading-nullish': "export const s = stylex.create({a: (x) => ({color: /*c*/ x ?? 'red'})});",
+  'dynamic-inner': 'export const s = stylex.create({a: (x) => ({padding: g(/*c*/ x)})});',
+  'dynamic-inner-unit': 'export const s = stylex.create({a: (x) => ({margin: f(x /*c*/), color: "red"})});',
+  'dynamic-key-comment': 'export const s = stylex.create({a: (x) => ({color /*k*/: x})});',
+  // A statement that replaces a removed create, and the comments after it.
+  'removed-create-comment-after': "const styles = stylex.create({root: {color: 'red'}});\n// a comment\nexport const x = stylex.props(styles.root);",
+  'removed-create-blank-then-comment': "const styles = stylex.create({root: {color: 'red'}});\n\n// a comment\nexport const x = stylex.props(styles.root);",
+  'removed-create-comment-above': "// above\nconst styles = stylex.create({root: {color: 'red'}});\n// a comment\nexport const x = stylex.props(styles.root);",
+  // A bare yield or return before a replaced call on the next line.
+  'bare-yield-then-call': "const styles = stylex.create({a: {color: 'red'}});\nexport function* f() { yield // c\n/* b */ stylex.props(styles.a); }",
+  'bare-return-then-call': "const styles = stylex.create({a: {color: 'red'}});\nexport function f() { return // c\n/* b */ stylex.props(styles.a); }",
+  // A commented operand of throw, yield and await.
+  'throw-commented': "const styles = stylex.create({a: {color: 'red'}});\nexport function f() { throw /* b */ stylex.props(styles.a); }",
+  'await-commented-multiline': "const styles = stylex.create({a: {color: 'red'}});\nexport async function f() { await (/* b\n c */ stylex.props(styles.a)); }",
+  // A comment before a hoisted create call.
+  'hoisted-create-comment': "export function f() { return g(/* arg */ stylex.create({a: {color: 'red'}})); }",
+};
+
+const cases = {};
+for (const [name, code] of Object.entries(programs)) {
+  cases[name] = (compile, { which }) => printed(compile, which, code, { runtimeInjection: true });
+}
+module.exports = cases;

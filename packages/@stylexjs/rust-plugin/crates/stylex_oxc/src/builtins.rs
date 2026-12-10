@@ -1522,6 +1522,9 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
             }
           ));
         }
+        // undefined goes to the end and never reaches the comparator (SortIndexedProperties).
+        let undef = out.iter().filter(|v| matches!(v, Val::Undefined)).count();
+        out.retain(|v| !matches!(v, Val::Undefined));
         // Insertion sort keeps it stable and calls the comparator like V8 does for short arrays.
         for i in 1..out.len() {
           let mut j = i;
@@ -1535,6 +1538,7 @@ fn array_method(a: &[Val], name: &str, args: &[Val], call: CallFn, ps: ProxyStr)
             }
           }
         }
+        out.extend(std::iter::repeat_n(Val::Undefined, undef));
         Val::Arr(out.into())
       }
     },

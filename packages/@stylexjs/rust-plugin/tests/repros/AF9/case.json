@@ -1,0 +1,18 @@
+{
+  "note": "no StyleX import, an sx prop and a bare stylex.props() with no arguments: Babel adds the import and folds the bare call to {}, oxs leaves it",
+  "filename": "$ROOT/src/App.js",
+  "options": {
+    "unstable_moduleResolution": {
+      "type": "commonJS",
+      "rootDir": "$ROOT"
+    }
+  },
+  "files": [
+    {
+      "path": "package.json",
+      "code": "{\"name\":\"app\"}",
+      "noCompile": true
+    }
+  ],
+  "code": "export function C() {\n  return <><div sx={styles.root} /><b {...stylex.props()} /></>;\n}\n"
+}

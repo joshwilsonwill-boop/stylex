@@ -69,14 +69,14 @@ jobs:
       - run: corepack prepare yarn@1.22.22 --activate
       - run: yarn install --frozen-lockfile --ignore-scripts
       # The package test compares against the Babel plugin, which bundles these packages. npm runs
-      # rollup directly: on Windows, cross-env through yarn resolves rollup.cmd from the wrong
-      # directory.
+      # rollup directly by path: on Windows, cross-env through yarn and `npm exec --workspace`
+      # (npm in Node 24.23) resolve rollup from the wrong directory.
       - name: Build the JavaScript packages the tests import
         run: |
           npm run build --workspace=style-value-parser --workspace=@stylexjs/shared
           npm run prebuild --workspace=@stylexjs/stylex
-          BABEL_ENV=cjs npm exec --workspace=@stylexjs/stylex -- rollup -c ./rollup.config.mjs
-          BABEL_ENV=esm npm exec --workspace=@stylexjs/stylex -- rollup -c ./rollup.config.mjs
+          (cd packages/@stylexjs/stylex && BABEL_ENV=cjs node ../../../node_modules/rollup/dist/bin/rollup -c ./rollup.config.mjs)
+          (cd packages/@stylexjs/stylex && BABEL_ENV=esm node ../../../node_modules/rollup/dist/bin/rollup -c ./rollup.config.mjs)
           npm run build --workspace=@stylexjs/babel-plugin
       - name: Build the addon
         run: yarn workspace @stylexjs/rust-plugin build

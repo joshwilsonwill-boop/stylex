@@ -304,6 +304,7 @@ async function main() {
       ['js: Babel pipeline', 'js > babel-pipeline', ['js/test/babel-pipeline.cjs']],
       ['js: options parity', 'js > options-parity', ['js/test/options-parity.cjs']],
       ['js: folds with Node', 'js > host-folds', ['js/test/host-folds.cjs']],
+      ['js: code cache', 'js > code-cache', ['js/test/code-cache.cjs']],
       ['Flow StyleX fuzz', 'fuzz > flow-stylex 200 seed 1', ['tests/flow/fuzz-stylex.cjs', '200', '1']],
       ['Flow lowering fuzz', 'fuzz > flow-lower 300 seed 1', ['tests/flow/fuzz-lower.cjs', flowBlank, '300', '1']],
       ['Flow fast path fuzz', 'fuzz > flow-types 2000 seed 1', ['tests/flow/fuzz-types.cjs', flowBlank, '2000', '1']],
@@ -357,7 +358,28 @@ async function main() {
         };
       },
     },
-  ];
+    {
+      // The third fuzzer (file trees, comments, Flow and TS, JSX positions, options). Differences
+      // under open items (tools/fuzz3/known.json, A9) do not fail it.
+      name: 'fuzz3 smoke vs the Babel plugin',
+      skip: !fs.existsSync(path.join(pkg, 'tools/fuzz3/run.cjs')),
+      run: () =>
+        node('fuzz3', ['tools/fuzz3/run.cjs', '--count', '1000', '--seed', 'gate-1', '--jobs', String(jobs), '--minimize', '5', '--out', path.join(scratch, 'fuzz3')], {
+          env: { OXS_VERIFY_OUTPUT: '1' },
+        }),
+      ids: (r) => {
+        const s = readJson(path.join(scratch, 'fuzz3/summary.json'));
+        const ok = r.code === 0 && s && s.against === 0;
+        status.fuzz3 = s ? { against: s.against, known: s.known } : null;
+        return {
+          ids: ok ? ['fuzz > fuzz3 gate-1 x1000'] : [],
+          passed: ok ? 1 : 0,
+          total: 1,
+          note: s ? `${s.against} new against, ${s.known} under open items` : 'no summary',
+        };
+      },
+    },
+  ].filter((s) => !s.skip);
 
   // Opt-in (OXS_PRIVATE_CORPUS=<dir>): a local corpus that cannot be shared
   // (tests/private/run.cjs). It adds no ids, so passing.txt is the same with it on or off, and

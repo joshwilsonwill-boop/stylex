@@ -1,0 +1,18 @@
+{
+  "note": "two dynamic styles, one with an integer-like key: Babel hoists _temp objects in the object key order (\"0\" first), oxs in source order",
+  "filename": "$ROOT/src/App.js",
+  "options": {
+    "unstable_moduleResolution": {
+      "type": "commonJS",
+      "rootDir": "$ROOT"
+    }
+  },
+  "files": [
+    {
+      "path": "package.json",
+      "code": "{\"name\":\"app\"}",
+      "noCompile": true
+    }
+  ],
+  "code": "import * as stylex from \"@stylexjs/stylex\";\nexport const styles = stylex.create({\n  dyn: () => ({ color: \"blue\" }),\n  \"0\": () => ({ color: \"red\" }),\n});\n"
+}

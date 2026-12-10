@@ -1,0 +1,7 @@
+{
+  "note": "a function declaration used as a style value after it sat in the skipped side of || or &&",
+  "filename": "$ROOT/src/App.js",
+  "options": { "unstable_moduleResolution": { "type": "commonJS", "rootDir": "$ROOT" } },
+  "files": [{ "path": "package.json", "code": "{\"name\":\"app\"}", "noCompile": true }],
+  "code": "import * as stylex from '@stylexjs/stylex';\nfunction f() {}\nexport const s = stylex.create({ a: { width: 1 || f, color: f } });\n"
+}
