@@ -1,81 +1,90 @@
 # @stylexjs/rust-plugin
 
-A native Rust implementation of the StyleX compiler. It takes the same options as
-`@stylexjs/babel-plugin` and produces the same output; the Babel plugin's
-unchanged test suite runs against it. The compiler core is based on
-[stylex-swc-plugin](https://github.com/Dwlad90/stylex-swc-plugin) by Vladislav
-Buinovski (MIT); see `THIRD_PARTY_NOTICES.md`. It is vendored in `crates/` at
-0.19.2 with the changes listed in `crates/PROVENANCE.md`.
+A StyleX compiler written in Rust on [oxc](https://oxc.rs). It ships as a Node addon
+with a `transformSync` API and a drop-in replacement for `@stylexjs/babel-plugin`. It is
+private and not published.
 
-The package is private: the native addon is built from source
-(`npm run build:native`); no prebuilt binaries are published.
+## Status
 
-## Usage
+- Passes 1045 of 1045 tests that the Babel plugin passes in its own Jest suite, with the plugin
+  swapped for this one. Golden fixtures pass 8 of 8.
+- Agrees with the Babel plugin on 100% of 30,000 fuzzed programs over two seeds.
+- Eight example apps (Vite, Vite React, Vite RSC, webpack, Next.js, esbuild, Rspack, React
+  Router) build byte-identical CSS and JS bundles.
+- Per file, 45x to 70x faster than the Babel plugin on the benchmark fixtures and example apps,
+  warm or with a new `classNamePrefix` per call, and faster than the earlier SWC-based implementation and the fastest other
+  native StyleX compiler we compared with on every one of those files. [PERF.md](PERF.md) has
+  the numbers. `yarn workspace @stylexjs/rust-plugin bench` reproduces them.
+- `yarn workspace @stylexjs/rust-plugin build:pgo` makes an opt-in profile-guided build, 10 to
+  20% faster with byte-identical output.
+- Loading the addon plus the first call takes about 6.4 ms, against about 3 ms for that
+  compiler and 13 ms for the earlier SWC-based implementation.
+
+## Build and test
+
+You need Node and a Rust toolchain (1.97 or later, which oxc requires). From the repo root,
+after `yarn install`:
+
+```sh
+yarn workspace @stylexjs/babel-plugin build   # the reference the tests compare against
+yarn workspace @stylexjs/rust-plugin build     # cargo build --release, copies js/stylex_oxc.node
+yarn workspace @stylexjs/rust-plugin test
+```
+
+`test` runs cargo test, the golden fixtures, the Flow fixtures and fuzzers, the js tests, a
+fuzz run against the built Babel plugin, and the Babel plugin's Jest suite run twice. One run
+uses the real plugin and one uses `js/babel.js`, and every test must end the same way. The root
+`build` and `test:packages` scripts skip this package, because it needs Rust.
+
+`.github/workflows/rust-compiler.yml` runs cargo fmt, clippy `-D warnings`, the build and `test` on
+Linux, macOS and Windows. The addon embeds no build-machine paths, and two builds of one commit
+are byte-identical (`scripts/check-binary-paths.cjs`). After a `Cargo.lock` change, run
+`node scripts/licenses.cjs` to regenerate `THIRD_PARTY_NOTICES.md` and `LICENSE_PROVENANCE.json`.
+`test` fails until you do.
+
+Use it from Node or from a Babel config:
 
 ```js
 const { transformSync, processStylexRules } = require('@stylexjs/rust-plugin');
-
-const { code, map, metadata } = transformSync(source, {
-  filename: '/src/Button.js',
-  sourceMaps: true,
-  unstable_moduleResolution: { type: 'commonJS', rootDir: process.cwd() },
-});
-const css = processStylexRules(metadata.stylex, { useLayers: true });
+const { code, metadata } = transformSync(source, { filename, ...stylexOptions });
+// or in babel.config.js, in place of '@stylexjs/babel-plugin', with the same options
+plugins: [['@stylexjs/rust-plugin/babel', stylexOptions]];
 ```
 
-Function-valued options (`env` functions, custom module resolution,
-`debugFilePath`) are called on the calling JavaScript thread.
+`yarn workspace @stylexjs/rust-plugin fuzz --count 5000` runs the fuzzer. `bench` compares speed
+with the Babel plugin and other native compilers (see [PERF.md](PERF.md)). `build:pgo` needs `rustup component add llvm-tools` and a built Babel
+plugin. It trains on the Babel plugin's test inputs and the Flow fixtures, not on the files the
+speed numbers come from.
 
-When other Babel plugins must run first, use the Babel adapter in place of
-`@stylexjs/babel-plugin`:
+## Flow
 
-```js
-plugins: [myPlugin, [require('@stylexjs/rust-plugin/babel'), stylexOptions]];
-```
+Flow files are detected like Babel's Flow plugin does it. Their types are blanked with Flow's
+own Rust parser, and `component`, `hook`, `match` and records are lowered the way
+hermes-parser does. See [FLOW.md](FLOW.md). The parser comes from facebook/flow as a git
+dependency, because it is not on crates.io yet. It builds on stable Rust.
 
-## Parsers
+## Layout
 
-The compiler parses with [oxc](https://oxc.rs). It rewrites oxc's tree in
-place and splices only the code it changed into your source, so the rest of
-the file keeps its exact text.
+- `crates/core` is the parser-independent StyleX core.
+- `crates/stylex_oxc` is the oxc front end and the napi addon.
+- `crates/flow_blank` is Flow type blanking and lowering.
+- `js` holds the Node API and the Babel plugin.
+- `tests` and `tools` hold the golden runner, the Flow corpora, the fuzzer and the perf script.
 
-- `parser`: only `'oxc'` is accepted, and it is the default. The SWC parser
-  was removed; `parser: 'swc'` (or `STYLEX_PARSER=swc`) fails with an error
-  that says so. Any other name is an error too.
-- `parsers()` returns `['oxc']`.
-- Flow: a `.js` file with Flow syntax is read with Flow's parser, its types
-  blanked for oxc and kept in the output.
-- A raw `>` or `}` in JSX text compiles, as in Babel 7.
-- Input nested past the compiler's budgets fails with a nesting error instead
-  of crashing.
+The code and the notes call the compiler oxs.
 
-Design and measurements: `docs/oxc-front-end.md`.
+## Provenance
 
-## Differences from the Babel plugin
+`crates/core` is carved from the earlier SWC-based implementation, with the SWC parts removed. Those crates
+come from [Dwlad90/stylex-swc-plugin](https://github.com/Dwlad90/stylex-swc-plugin) under the
+MIT license. `crates/core/LICENSE`, `NOTICE.md` and `PROVENANCE.md` keep the license, the
+third-party notices and the upstream tree ids. `THIRD_PARTY_NOTICES.md` has the license texts
+of every crate the addon is built from. The rest was written for this package, with
+the Babel plugin as the behavioral spec. It does not use code from any other oxc-based StyleX
+compiler.
 
-- A shadowed `stylex` import or namespace parameter is left as authored.
-- Styles that read function parameters, local types or `this` stay in their scope.
-- Spread in array literals and in arguments to pure builtins evaluates.
-- Optional member reads (`obj?.color`) evaluate.
-- `==` and `!=` use JavaScript semantics.
-- Functions defined in the file and called later evaluate; a read before its declaration is refused in every order.
-- Property reads on arrow functions are refused.
-- `stylex.when.ancestor(1)` reports an error instead of crashing.
-- Theme variable groups joined or converted to text through array helpers (`[colors].map(g => g).join('')`) are refused; token reads through them work.
-- `stylex.props`/`attrs` calls with nested conditional dynamic styles stay runtime calls.
-- An inline object passed as `sx` compiles to its styles (the Babel plugin emits `style="[object Object]"`).
-- `experimental_crossFileParsing` imports compile as `commonJS` ones do; the Babel plugin rejects every imported file in this mode.
-- StyleX code another plugin adds during the traversal is compiled; the Babel plugin can leave it uncompiled.
-- A `defineConsts` value of `NaN` or `±Infinity` is the string `"NaN"` or `"Infinity"` in the metadata, where Babel has the number; the generated code and CSS are the same.
-- In the Babel adapter, a later plugin that rewrites a definition another depends on fails the build (copied, rather than moved, compiled nodes are not detected).
+## Known differences
 
-## Development
-
-```bash
-npm run build:native --workspace @stylexjs/rust-plugin   # release build, copies native/*.node
-npm run test:native --workspace @stylexjs/rust-plugin    # Rust tests, native API, Babel suite
-npm run test:parity --workspace @stylexjs/rust-plugin -- babel  # reference run of the Babel suite
-npm run bench --workspace @stylexjs/rust-plugin          # whole-file timings against Babel
-```
-
-- `THIRD_PARTY_NOTICES.md`: licenses of the native addon's dependencies.
+Output matches the Babel plugin except where [DIFFERENCES.md](DIFFERENCES.md) says otherwise.
+Through `transformSync` the output is spliced into the source, so formatting can differ.
+Through `js/babel.js` Babel prints it.

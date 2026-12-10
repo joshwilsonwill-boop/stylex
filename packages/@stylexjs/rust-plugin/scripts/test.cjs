@@ -7,73 +7,99 @@
 
 'use strict';
 
+// The package's test run. Build first (`yarn build`) and build the Babel plugin, which the
+// comparisons use as the reference.
+//   node scripts/test.cjs [--skip-cargo] [--skip-parity]
+// Runs every step so one failure does not hide the others.
+
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { cargo, root, skippedByWorkspaceFanOut } = require('./cargo.cjs');
 
-const root = path.resolve(__dirname, '..');
-// `--js-only` skips the Rust tests, for runs on other Node versions.
-const jsOnly = process.argv.includes('--js-only');
-const nodeSuites = [
-  'babel_facade_current',
-  'native_api_current',
-  'host_boundary_current',
-  'babel_validation_current',
-  'creation_data_boundary_current',
-  'compiled_consumer_current',
-  'named_env_callee_site_current',
-  'host_memo_current',
-  'creation_callback_effects_current',
-  'theme_projection_current',
-  'count_refusal_current',
-  'memo_parameter_identity_current',
-  'hole_spread_diagnostics_current',
-  'benchmark_current',
-  'flow_syntax_current',
-  'worker_threads_current',
-];
-const cargoTest = [
-  'cargo',
+if (skippedByWorkspaceFanOut('test')) process.exit(0);
+
+const argv = process.argv.slice(2);
+const addon = path.join(root, 'js', 'stylex_oxc.node');
+if (!fs.existsSync(addon)) {
+  console.error('js/stylex_oxc.node is missing. Run `yarn build` first.');
+  process.exit(1);
+}
+const target = process.env.CARGO_TARGET_DIR
+  ? path.resolve(process.env.CARGO_TARGET_DIR)
+  : path.join(root, 'target');
+const flowBlank = path.join(target, 'release', process.platform === 'win32' ? 'flow_blank.exe' : 'flow_blank');
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-plugin-test-'));
+
+function node(args) {
+  const result = spawnSync(process.execPath, args, { cwd: root, stdio: 'inherit' });
+  return result.status == null ? 1 : result.status;
+}
+
+const steps = [];
+if (!argv.includes('--skip-cargo')) {
+  steps.push(['cargo test', () => cargo(['test', '--release', '--workspace', '--no-fail-fast'])]);
+}
+steps.push(
+  // Fails when Cargo.lock changed and THIRD_PARTY_NOTICES.md was not regenerated.
+  ['license inventory is current', () => node(['scripts/licenses.cjs', '--check'])],
+  ['addon embeds no build-machine paths', () => node(['scripts/check-binary-paths.cjs'])],
   [
-    'test',
-    '--locked',
-    '--no-fail-fast',
-    '--workspace',
-    '--manifest-path',
-    path.join(root, 'Cargo.toml'),
-  ],
-];
-const steps = [
-  ...(jsOnly ? [] : [cargoTest]),
-  ...nodeSuites.map((name) => [
-    process.execPath,
-    ['--test', path.join(root, 'tests', `${name}.cjs`)],
-  ]),
-  // `compare` (used on Windows) tolerates the suite's own platform failures.
-  [
-    process.execPath,
-    [
-      path.join(__dirname, 'parity.cjs'),
-      process.env.STYLEX_PARITY_MODE || 'rust',
-    ],
-  ],
-];
-// Run every suite so one failure does not hide the others.
-let failed = 0;
-for (const [command, args] of steps) {
-  const result = spawnSync(command, args, {
-    cwd: root,
-    // Vendored deep-nesting tests need more than cargo test's 2 MiB thread stacks.
-    // Every emitted file is reparsed and checked against the compiled module.
-    env: {
-      RUST_MIN_STACK: String(16 * 1024 * 1024),
-      ...process.env,
-      STYLEX_VERIFY_OUTPUT: '1',
+    'golden fixtures',
+    () => {
+      const json = path.join(scratch, 'golden.json');
+      const status = node(['tests/golden.cjs', '--json', json]);
+      if (status !== 0) return status;
+      const { passed, total } = JSON.parse(fs.readFileSync(json, 'utf8'));
+      return passed === total && total > 0 ? 0 : 1;
     },
-    stdio: 'inherit',
-  });
-  if (result.status !== 0) {
-    failed++;
-    console.error(`\nFAILED: ${[command, ...args].join(' ')}\n`);
+  ],
+  ['Flow fixtures and StyleX Flow sources', () => node(['tests/flow/run.cjs', 'fixtures', 'stylex'])],
+  ['Flow StyleX fuzz', () => node(['tests/flow/fuzz-stylex.cjs', '200', '1'])],
+  ['Flow lowering fuzz', () => node(['tests/flow/fuzz-lower.cjs', flowBlank, '300', '1'])],
+  ['Flow fast path fuzz', () => node(['tests/flow/fuzz-types.cjs', flowBlank, '2000', '1'])],
+  ['early errors vs Babel', () => node(['tests/early/run.cjs'])],
+  ['correctness vs Babel', () => node(['tests/correctness/run.cjs'])],
+  ['js: flow option', () => node(['js/test/flow-option.cjs'])],
+  ['js: Babel pipeline', () => node(['js/test/babel-pipeline.cjs'])],
+  ['js: options parity', () => node(['js/test/options-parity.cjs'])],
+  ['js: folds with Node', () => node(['js/test/host-folds.cjs'])],
+  [
+    'fuzzer vs the Babel plugin',
+    () => {
+      const out = path.join(scratch, 'fuzz');
+      const status = node([
+        'tools/fuzz/run.cjs',
+        '--candidate',
+        'js/index.js',
+        '--count',
+        '1000',
+        '--seed',
+        'package-test-1',
+        '--jobs',
+        String(Math.max(1, Math.min(8, os.cpus().length))),
+        '--out',
+        out,
+      ]);
+      if (status !== 0) return status;
+      const summary = JSON.parse(fs.readFileSync(path.join(out, 'summary.json'), 'utf8'));
+      return summary.against === 0 ? 0 : 1;
+    },
+  ],
+);
+if (!argv.includes('--skip-parity')) {
+  steps.push(['Babel plugin suite, real plugin vs js/babel.js', () => node(['scripts/parity.cjs'])]);
+}
+
+const failed = [];
+for (const [name, step] of steps) {
+  console.log(`\n== ${name}`);
+  if (step() !== 0) {
+    failed.push(name);
+    console.error(`FAILED: ${name}`);
   }
 }
-process.exitCode = failed === 0 ? 0 : 1;
+fs.rmSync(scratch, { recursive: true, force: true });
+console.log(failed.length ? `\n${failed.length} step(s) failed: ${failed.join(', ')}` : '\nall steps passed');
+process.exitCode = failed.length ? 1 : 0;

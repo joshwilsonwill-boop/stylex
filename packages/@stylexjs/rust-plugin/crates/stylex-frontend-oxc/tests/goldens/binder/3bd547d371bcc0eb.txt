@@ -1,3 +1,0 @@
-// case.ts
-6 ident A top
-25 ident A top

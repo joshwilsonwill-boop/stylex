@@ -1,5 +1,0 @@
-// case.ts
-12 ident x top
-35 ident y top
-39 ident Q top
-66 ident Lib top

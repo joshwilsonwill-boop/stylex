@@ -1,4 +1,0 @@
-// case.mjs
-26 ident Named top
-35 function  s0
-47 ident Named top
