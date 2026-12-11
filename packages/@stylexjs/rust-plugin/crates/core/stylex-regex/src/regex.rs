@@ -1,9 +1,6 @@
 use fancy_regex::Regex;
 use once_cell::sync::Lazy;
 
-pub static SANITIZE_CLASS_NAME_REGEX: Lazy<Regex> =
-  Lazy::new(|| Regex::new(r"[^.a-zA-Z0-9_-]").expect("Sanitize class name regex is valid"));
-
 // A `var(--name)` reference anywhere in a style key. A key that holds one is
 // named by what the brackets wrap, so a variable set in a `create` call is
 // filed under the custom property it declares.
@@ -18,18 +15,6 @@ pub static CSS_VAR_REFERENCE: Lazy<Regex> =
 pub static LENGTH_UNIT_TESTER_REGEX: Lazy<Regex> = Lazy::new(|| {
   Regex::new(r"^-?\d+(?:px|%|em|rem|ex|ch|vh|vw|vmin|vmax|dvh|dvw|lvh|lvw|svh|svw|cqw|cqh|cqi|cqb|cqmin|cqmax)?$")
     .expect("Length unit tester regex is valid")
-});
-
-// The character class is spelled out rather than written as `[\w-]`: `\w` is
-// Unicode-aware here but ASCII-only in the `/^var\(--[a-zA-Z0-9-_]+\)$/` this
-// mirrors, so `[\w-]` also accepted names like `var(--épaisseur)`.
-pub static IS_CSS_VAR: Lazy<Regex> =
-  Lazy::new(|| Regex::new(r#"^var\(--[a-zA-Z0-9-_]+\)$"#).expect("Is CSS var regex is valid"));
-
-pub static URL_REGEX: Lazy<Regex> = Lazy::new(|| {
-  Regex::new(
-        r"https?://(?:www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b(?:[-a-zA-Z0-9()@:%_\+.~#?&//=]*)"
-    ).expect("URL regex is valid")
 });
 
 pub static NPM_NAME_REGEX: Lazy<Regex> = Lazy::new(|| {

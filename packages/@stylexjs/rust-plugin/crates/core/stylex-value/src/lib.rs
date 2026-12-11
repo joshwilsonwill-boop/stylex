@@ -55,29 +55,11 @@ impl Value {
     }
   }
 
-  pub fn as_number(&self) -> Option<f64> {
-    match self {
-      Value::Number(n) => Some(*n),
-      _ => None,
-    }
-  }
-
   pub fn as_object(&self) -> Option<&Object> {
     match self {
       Value::Object(o) => Some(o),
       _ => None,
     }
-  }
-
-  pub fn as_array(&self) -> Option<&[Value]> {
-    match self {
-      Value::Array(a) => Some(a),
-      _ => None,
-    }
-  }
-
-  pub fn is_nullish(&self) -> bool {
-    matches!(self, Value::Null | Value::Undefined)
   }
 
   /// `typeof`-style kind name, for error messages.

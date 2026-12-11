@@ -46,17 +46,6 @@
     ],
     "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
   },
-  "oxc_codegen@0.158.0": {
-    "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
-    "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
-    "licenses": [
-      "MIT"
-    ],
-    "copyright": [
-      "Copyright (c) 2024-present VoidZero Inc. & Contributors\nCopyright (c) 2023 Boshen"
-    ],
-    "checked": "same bytes as the LICENSE in the npm package @oxc-project/types 0.160.0, published from the oxc repository"
-  },
   "oxc_data_structures@0.158.0": {
     "source": "https://github.com/oxc-project/oxc/blob/main/LICENSE",
     "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
@@ -212,28 +201,6 @@
     "copyright": [
       "Copyright (c) 2020-present LongYinan",
       "Copyright (c) 2018 GitHub"
-    ],
-    "checked": "as recorded in the supplement of the previous version of this package; not refetched"
-  },
-  "base64-simd@0.8.0": {
-    "source": "https://github.com/Nugine/simd/blob/main/LICENSE",
-    "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
-    "licenses": [
-      "MIT"
-    ],
-    "copyright": [
-      "Copyright (c) 2021 Nugine"
-    ],
-    "checked": "as recorded in the supplement of the previous version of this package; not refetched"
-  },
-  "vsimd@0.8.0": {
-    "source": "https://github.com/Nugine/simd/blob/main/LICENSE",
-    "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
-    "licenses": [
-      "MIT"
-    ],
-    "copyright": [
-      "Copyright (c) 2021 Nugine"
     ],
     "checked": "as recorded in the supplement of the previous version of this package; not refetched"
   },

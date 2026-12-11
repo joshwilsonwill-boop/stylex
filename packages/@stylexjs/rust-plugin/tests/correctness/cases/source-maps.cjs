@@ -12,9 +12,9 @@ const babel = require(require.resolve('@babel/core', { paths: [SM] }));
 const real = require(path.join(SM, 'packages/@stylexjs/babel-plugin/lib/index.js'));
 const oxsBabel = require(path.join(path.dirname(require.resolve(process.env.OXS || path.join(ROOT, 'js/index.js'))), 'babel.js'));
 
-function mappings(which, code, options = {}) {
+function mappings(which, code, options = {}, presets = []) {
   const plugin = which === 'babel' ? real.default ?? real : oxsBabel;
-  const r = babel.transformSync(code, { filename: '/app/src/a.js', babelrc: false, configFile: false, sourceMaps: true, parserOpts: { plugins: ['jsx', /^\s*type /m.test(code) ? 'typescript' : 'flow'] }, plugins: [[plugin, options]] });
+  const r = babel.transformSync(code, { filename: '/app/src/a.js', babelrc: false, configFile: false, sourceMaps: true, parserOpts: { plugins: ['jsx', /^\s*type /m.test(code) ? 'typescript' : 'flow'] }, presets, plugins: [[plugin, options]] });
   return { code: r.code, mappings: r.map.mappings };
 }
 
@@ -33,4 +33,8 @@ const programs = {
 
 const cases = {};
 for (const [name, code] of Object.entries(programs)) cases[name] = (_c, { which }) => mappings(which, code, { sxPropName: 'sx' });
+// With other plugins in the pass: the JSX transform builds properties from the attributes'
+// locations.
+const need = (n) => require.resolve(n, { paths: [SM] });
+cases['jsx-transform-pipeline'] = (_c, { which }) => mappings(which, H + "const styles = stylex.create({a: {color: 'red'}});\nexport function C({svgRef, go}) {\n  return (\n    <svg\n      ref={svgRef}\n      {...stylex.props(styles.a)}\n      onMouseDown={go}\n    />\n  );\n}\n", {}, [[need('@babel/preset-react'), { runtime: 'automatic' }]]);
 module.exports = cases;

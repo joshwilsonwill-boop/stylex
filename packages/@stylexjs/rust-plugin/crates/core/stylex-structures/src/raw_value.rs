@@ -17,44 +17,6 @@ impl TRawValue {
       TRawValue::Number(value) => Cow::Owned(to_js_string(*value)),
     }
   }
-
-  /// The authored number, or `None` for any string, even a numeric one.
-  pub fn as_number(&self) -> Option<f64> {
-    match self {
-      TRawValue::String(_) => None,
-      TRawValue::Number(value) => Some(*value),
-    }
-  }
-
-  /// JS falsiness (`0`, `-0`, `NaN`, `""`); the string `"0"` is truthy.
-  pub fn is_falsy(&self) -> bool {
-    match self {
-      TRawValue::String(value) => value.is_empty(),
-      TRawValue::Number(value) => *value == 0.0 || value.is_nan(),
-    }
-  }
-
-  /// A key distinguishing values by type and text, as JS does (`0` ≠ `"0"`).
-  pub fn identity_key(&self) -> String {
-    let mut key = String::new();
-    self.write_identity_key(&mut key);
-    key
-  }
-
-  /// [`Self::identity_key`], appended to `out` (hot path: one allocation per compound key).
-  pub fn write_identity_key(&self, out: &mut String) {
-    match self {
-      TRawValue::String(value) => {
-        out.reserve(value.len() + 1);
-        out.push('s');
-        out.push_str(value);
-      },
-      TRawValue::Number(value) => {
-        out.push('n');
-        out.push_str(&to_js_string(*value));
-      },
-    }
-  }
 }
 
 /// An absent value splits as the empty string, matching the CSS text a missing

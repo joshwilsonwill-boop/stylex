@@ -66,16 +66,6 @@ pub fn last_media_query_wins_transform<P: MediaQueryProp>(styles: &[P]) -> Vec<P
   dfs_process_queries(styles, 0)
 }
 
-/// [`last_media_query_wins_transform`] over one style object of the core's value tree.
-pub fn last_media_query_wins_transform_value(
-  styles: &stylex_value::Object,
-) -> stylex_value::Object {
-  let entries: Vec<(String, Value)> = styles.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-  last_media_query_wins_transform(&entries)
-    .into_iter()
-    .collect()
-}
-
 /// DFS traversal with depth tracking (upstream `dfsProcessQueries`).
 fn dfs_process_queries<P: MediaQueryProp>(obj: &[P], depth: u32) -> Vec<P> {
   let mut result = Vec::with_capacity(obj.len());

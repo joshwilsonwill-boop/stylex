@@ -24,7 +24,7 @@ const path = require('node:path');
 // The order a program's kinds are ranked in to pick its primary kind.
 const RANK = [
   'oxs-crash', 'oxs-only-error', 'babel-only-error', 'error-text', 'error-position', 'metadata', 'css', 'cssproc',
-  'code', 'index-code', 'index-metadata', 'index-error', 'import-order', 'comments', 'layout', 'jsx-text', 'dep-code', 'dep-error', 'metadata-order', 'warnings',
+  'code', 'index-code', 'index-metadata', 'index-error', 'comment-count', 'import-order', 'comments', 'layout', 'jsx-text', 'dep-code', 'dep-error', 'metadata-order', 'warnings',
   'warning-repeat',
 ];
 // Kinds that do not count against the compiler. Harmless ones are in DIFFERENCES.md.
@@ -232,8 +232,20 @@ function createComparer({ pkg, scratch }) {
     return null;
   }
 
+  // The comments of a text, each once per occurrence, whitespace and block-comment alignment
+  // normalized. A comment dropped or copied is not a placement difference.
+  function commentBag(t) {
+    return (String(t).match(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g) || []).map((c) => c.replace(/\n\s*\*/g, '\n*').replace(/\s+/g, ' ').trim()).sort().join('\n');
+  }
+
   function codeKind(a, b, syntax, file) {
     if (a === b) return null;
+    const kind = placementKind(a, b, syntax, file);
+    if ((kind === 'layout' || kind === 'comments') && commentBag(a) !== commentBag(b)) return 'comment-count';
+    return kind;
+  }
+
+  function placementKind(a, b, syntax, file) {
     const ra = reprint(a, syntax, file, true);
     const rb = reprint(b, syntax, file, true);
     if (ra != null && ra === rb) {

@@ -20,10 +20,14 @@
 //   storybook             preset-env, preset-react and preset-typescript
 //   hermes                babel-plugin-syntax-hermes-parser with Flow stripping and react-jsx
 //   rn                    @react-native/babel-preset (from --modules DIR, an npm install)
+//   plain, plain-dev      StyleX alone with the parser plugins the file's extension needs, as
+//                         the unplugin and the bundler plugins run it (prod and dev options)
 //
 //   node tests/realworld/transforms.cjs [--repo DIR] [--setups a,b] [--npm DIR] [--modules DIR]
 //                                       [--json out] [--report]
 // --modules: a directory whose node_modules has presets the repo lacks (@react-native/babel-preset).
+// --oss DIR: each directory in DIR is an app's source tree (not committed); its StyleX files join
+//   the sources, with the app's directory as the root for module resolution.
 //
 // Each implementation runs in its own process and every setup names the StyleX plugin itself
 // (the Babel plugin, or this package's js/babel.js), so nothing on disk changes. Exit code 1 when
@@ -40,12 +44,13 @@ const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
 const REPO = path.resolve(opt('--repo', path.resolve(PKG, '../../..')));
 const NPM = opt('--npm', null) ? path.resolve(opt('--npm', null)) : null;
 const MODULES = opt('--modules', null) ? path.resolve(opt('--modules', null)) : null;
+const OSS = opt('--oss', null) ? path.resolve(opt('--oss', null)) : null;
 
 const SOURCE = /\.(m?js|jsx|ts|tsx)$/;
 function files(dir, out = []) {
   if (!fs.existsSync(dir)) return out;
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (['node_modules', 'dist', '.next', 'build', '.svelte-kit', 'storybook-static', '.build', 'lib'].includes(e.name)) continue;
+    if (['node_modules', 'dist', '.next', 'build', '.svelte-kit', 'storybook-static', '.build', 'lib', '.git', 'out', 'coverage'].includes(e.name)) continue;
     const p = path.join(dir, e.name);
     if (e.isDirectory()) files(p, out);
     else if (SOURCE.test(e.name) && !e.name.endsWith('.d.ts') && /@stylexjs\/stylex|stylex\.|from 'stylex'|from "stylex"/.test(fs.readFileSync(p, 'utf8'))) out.push(p);
@@ -59,6 +64,13 @@ function sources() {
   for (const e of fs.readdirSync(path.join(REPO, 'examples'))) out.push([e, path.join(REPO, 'examples', e), files(path.join(REPO, 'examples', e))]);
   out.push(['docs', path.join(REPO, 'packages/docs'), files(path.join(REPO, 'packages/docs'))]);
   out.push(['shared-ui', path.join(REPO, 'packages/shared-ui'), files(path.join(REPO, 'packages/shared-ui'))]);
+  if (OSS) {
+    for (const e of fs.readdirSync(OSS, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      const root = path.join(OSS, e.name);
+      out.push([`oss:${e.name}`, root, files(root)]);
+    }
+  }
   if (NPM) {
     for (const e of fs.readdirSync(NPM, { withFileTypes: true })) {
       if (!e.isDirectory()) continue;
@@ -77,7 +89,7 @@ function sources() {
   return out;
 }
 
-const SETUPS = ['next-prod', 'next-dev', 'jest', 'jest-coverage', 'vite-dev', 'storybook', 'hermes', ...(MODULES ? ['rn'] : [])];
+const SETUPS = ['next-prod', 'next-dev', 'jest', 'jest-coverage', 'vite-dev', 'storybook', 'hermes', 'plain', 'plain-dev', ...(MODULES ? ['rn'] : [])];
 
 // ---- child: one implementation, writes every output under --out ----
 if (args.includes('--child')) {
@@ -121,6 +133,9 @@ if (args.includes('--child')) {
           config.presets.push([need('@babel/preset-env'), { targets: 'defaults' }], [need('@babel/preset-react'), { runtime: 'automatic' }]);
           if (ts(file)) config.presets.push([need('@babel/preset-typescript'), { isTSX: true, allExtensions: true }]);
           config.plugins.push([stylex, options]);
+        } else if (setup === 'plain' || setup === 'plain-dev') {
+          config.parserOpts = { plugins: /\.tsx$/.test(file) ? ['typescript', 'jsx'] : /\.[mc]?ts$/.test(file) ? ['typescript'] : ['jsx', 'flow'] };
+          config.plugins.push([stylex, { ...options, dev: setup === 'plain-dev' }]);
         } else if (setup === 'rn') {
           config.presets.push([need('@react-native/babel-preset'), {}]);
           config.plugins.push([stylex, options]);
@@ -152,7 +167,7 @@ const runs = {};
   for (const impl of ['babel', 'rust']) {
     const out = path.join(keep, impl);
     fs.rmSync(out, { recursive: true, force: true });
-    const r = spawnSync(process.execPath, [__filename, '--child', '--out', out, '--setups', setups.join(','), '--repo', REPO, ...(NPM ? ['--npm', NPM] : []), ...(MODULES ? ['--modules', MODULES] : [])], {
+    const r = spawnSync(process.execPath, [__filename, '--child', '--out', out, '--setups', setups.join(','), '--repo', REPO, ...(NPM ? ['--npm', NPM] : []), ...(MODULES ? ['--modules', MODULES] : []), ...(OSS ? ['--oss', OSS] : [])], {
       encoding: 'utf8',
       env: { ...process.env, STYLEX_REALWORLD_IMPL: impl, NODE_ENV: 'production', BROWSERSLIST_IGNORE_OLD_DATA: '1' },
       maxBuffer: 1 << 28,

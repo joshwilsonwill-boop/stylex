@@ -1,0 +1,8 @@
+{
+  "note": "under hermes-parser (js/babel.js compiles a reprint), a comment inside a dynamic style value (width: /* c */ w) is copied into the compiled arrow, once per use of the parameter ([/* c */w !== undefined && {...}], \"width-...\": /* c */w != null ...); Babel`s compiled arrow has none. Hidden in fuzz3`s comment-placement bucket",
+  "filename": "$ROOT/src/a.js",
+  "syntax": "hermes",
+  "options": {},
+  "files": [],
+  "code": "import * as stylex from \"@stylexjs/stylex\";\nexport const s = stylex.create({ b: (w) => ({ width: /* c */ w }) });\n"
+}

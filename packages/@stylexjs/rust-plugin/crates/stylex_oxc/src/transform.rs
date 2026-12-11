@@ -56,6 +56,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
     rules: vec![],
     injects: HashMap::default(),
     pre_hoists: HashMap::default(),
+    unpositioned: Vec::new(),
     uids: HashSet::default(),
     handled: HashSet::default(),
     header: String::new(),
@@ -106,6 +107,10 @@ pub(crate) struct Cx<'c> {
   pub(crate) injects: HashMap<u32, String>,
   /// Hoisted constants that go before the injects at the same statement.
   pub(crate) pre_hoists: HashMap<u32, String>,
+  /// Spans whose nodes another plugin in Babel's pass clones before Babel's plugin evaluates
+  /// them (`Opts::destructuring_clones`): the clones have no position, so Babel's check for a
+  /// value read before its declaration does not apply inside.
+  pub(crate) unpositioned: Vec<(u32, u32)>,
   pub(crate) uids: HashSet<String>,
   /// Starts of the StyleX calls pass 1 compiled.
   pub(crate) handled: HashSet<u32>,
@@ -393,6 +398,16 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
   fn visit_variable_declarator(&mut self, d: &VariableDeclarator<'a>) {
     if self.hoist_nested_create(d) || self.nested_named_api(d) {
       return;
+    }
+    // `const {a} = f(x)`: the destructuring transform declares `_f = <clone of f(x)>`.
+    if self.cx.opts.destructuring_clones
+      && matches!(
+        d.id,
+        BindingPattern::ObjectPattern(_) | BindingPattern::ArrayPattern(_)
+      )
+      && let Some(Expression::CallExpression(c)) = d.init.as_ref().map(|e| e.without_parentheses())
+    {
+      self.cx.unpositioned.push((c.span.start, c.span.end));
     }
     walk::walk_variable_declarator(self, d);
   }

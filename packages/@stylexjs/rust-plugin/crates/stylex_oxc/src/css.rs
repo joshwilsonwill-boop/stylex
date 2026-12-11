@@ -760,20 +760,6 @@ pub(crate) fn variable_fallbacks(values: &[String], first_var: usize) -> Res<Vec
   Ok(result)
 }
 
-pub fn convert_style_to_class_name(
-  key: &str,
-  raw: &Val,
-  pseudos: &mut [String],
-  at_rules: &mut [String],
-  const_rules: &mut [String],
-  opts: &Opts,
-) -> Res<Option<(String, Injectable)>> {
-  Ok(
-    prepare_rule(key, raw, pseudos, at_rules, const_rules, opts)?
-      .map(|p| p.finish(&opts.prefix, pseudos, at_rules, const_rules)),
-  )
-}
-
 /// A rule before the class name prefix: the hash and the declarations. Everything here depends
 /// only on the style and the CSS flags in `RuleOpts`, so it is cached across option sets that
 /// differ in `classNamePrefix` (or anything else the rule does not read).

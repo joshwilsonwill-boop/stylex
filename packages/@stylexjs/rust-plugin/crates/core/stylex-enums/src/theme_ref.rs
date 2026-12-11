@@ -9,13 +9,6 @@ pub enum ThemeRefResult {
 }
 
 impl ThemeRefResult {
-  pub fn as_css_var(&self) -> Option<&str> {
-    match self {
-      ThemeRefResult::CssVar(s) => Some(s),
-      _ => None,
-    }
-  }
-
   pub fn as_is_proxy(&self) -> Option<()> {
     match self {
       ThemeRefResult::Proxy => Some(()),

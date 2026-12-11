@@ -1,0 +1,19 @@
+{
+  "note": "injection-header-blank-line-commonjs with the create() after a default-exported function that uses it: with runtime injection and the CommonJS transform (Jest), Babel prints the function right after the file header, oxs keeps a blank line. 52 of the 127 repo files in the jest setup of tests/realworld/transforms.cjs",
+  "filename": "$ROOT/src/a.js",
+  "options": {
+    "runtimeInjection": true
+  },
+  "files": [],
+  "pipeline": {
+    "plugins": [
+      [
+        "@babel/plugin-transform-modules-commonjs",
+        {}
+      ]
+    ],
+    "presets": [],
+    "stylexAt": 0
+  },
+  "code": "/**\n * header\n */\n\nimport * as stylex from \"@stylexjs/stylex\";\n\nexport default function C() {\n  return stylex.props(styles.a);\n}\n\nconst styles = stylex.create({ a: { color: \"red\" } });\n"
+}

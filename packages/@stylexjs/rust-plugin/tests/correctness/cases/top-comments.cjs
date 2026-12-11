@@ -62,6 +62,11 @@ const removed = {
   'removed-create-one-line-then-comment': "import {create} from '@stylexjs/stylex';\nconst styles = create({}); // note\n",
   'removed-create-after-blank-then-comment': "import {create} from '@stylexjs/stylex';\n\nconst styles = create({}); // note\n",
   'removed-create-then-block-comment': "import {create} from '@stylexjs/stylex';\nconst styles =\n  create({}); /* note */\n",
+  // A folded-away create() between the imports and a doc comment: the comment was the removed
+  // statement's, so no blank line opens after the imports.
+  'folded-create-right-before-doc-comment': "import * as stylex from '@stylexjs/stylex';\n\nconst styles = stylex.create({\n  a: { color: 'red' },\n});\n/** doc */\nexport function X() {\n  return <canvas {...stylex.props(styles.a)} />;\n}\n",
+  'folded-create-with-inner-comment-before-doc-comment': "import * as stylex from '@stylexjs/stylex';\n\nconst styles = stylex.create({\n  /** inner */\n  a: { color: 'red' },\n  // line\n  b: { color: 'blue' },\n});\n/** doc */\nexport function X() {\n  return <canvas {...stylex.props(styles.a, styles.b)} />;\n}\n",
+  'folded-create-before-doc-comment': "import * as stylex from '@stylexjs/stylex';\n\nconst styles = stylex.create({\n  a: { color: 'red' },\n});\n\n/** doc */\nexport function X() {\n  return <canvas {...stylex.props(styles.a)} />;\n}\n",
 };
 for (const [name, code] of Object.entries(removed)) cases[name] = (compile, { which }) => printed(compile, which, code, {});
 module.exports = cases;

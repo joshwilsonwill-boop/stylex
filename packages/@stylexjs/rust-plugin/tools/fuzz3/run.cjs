@@ -79,14 +79,15 @@ function knownBy(cmp, program, r) {
       (k.rewrite ? program.files.some((f) => new RegExp(k.rewrite[0], k.rewrite[1].replace('g', '')).test(f.code)) : true) &&
       (k.dropPlugin ? Boolean(program.pipeline && [...program.pipeline.plugins, ...program.pipeline.presets].some(([n]) => n === k.dropPlugin)) : true) &&
       (k.stylexAfter ? Boolean(program.pipeline) : true) &&
-      (k.assume ? Boolean(program.pipeline && [...program.pipeline.plugins, ...program.pipeline.presets].some(([n]) => n === k.dropPlugin)) : true),
+      (k.assume && k.dropPlugin ? Boolean(program.pipeline && [...program.pipeline.plugins, ...program.pipeline.presets].some(([n]) => n === k.dropPlugin)) : true),
   );
   // a whole class of pipeline: StyleX listed after this plugin (low priority, not verified)
   for (const k of hits) {
     if (k.stylexAfter && program.pipeline.plugins.findIndex(([n]) => n === k.stylexAfter) >= 0 && program.pipeline.plugins.findIndex(([n]) => n === k.stylexAfter) < program.pipeline.stylexAt) return k.id;
   }
-  // `assume`: the item's plugin is in the pipeline and the kind fits, no change checked (Babel
-  // errors that stop the compile before other items could show)
+  // `assume`: the filters fit (and the item's plugin, if any, is in the pipeline), no change
+  // checked: Babel errors that stop the compile before other items could show, or a kind of
+  // difference one syntax's path makes
   for (const k of hits) if (k.assume) return k.id;
   // a whole kind of difference (`kind`): its own item
   for (const k of hits) if (k.kind && r && r.kind === k.kind) return k.id;

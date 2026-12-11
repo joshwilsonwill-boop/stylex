@@ -18,11 +18,10 @@ implementation follow Meta's structure to match it exactly.
 
 - **Upstream:** <https://github.com/necolas/styleq>
 - **Copyright (c) Nicolas Gallagher**
-- **Licence:** MIT, text at
-  [crates/stylex-styleq/LICENSE](./crates/stylex-styleq/LICENSE)
+- **Licence:** MIT, text at [LICENSE-styleq](./LICENSE-styleq)
 
-[`crates/stylex-styleq`](./crates/stylex-styleq) is a Rust port of the class-name
-merger the StyleX runtime uses.
+`styleq` in `crates/stylex_oxc/src/api/props.rs` follows the class-name merger the
+StyleX runtime uses.
 
 ## postcss-value-parser
 

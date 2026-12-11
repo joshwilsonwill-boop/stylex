@@ -2,17 +2,6 @@ use std::hash::Hash;
 
 use rustc_hash::FxHashMap;
 
-/// Swap-removes and returns the first element matching `predicate`; order is not preserved.
-pub fn find_and_swap_remove<T, F>(vec: &mut Vec<T>, predicate: F) -> Option<T>
-where
-  F: Fn(&T) -> bool,
-{
-  vec
-    .iter()
-    .position(predicate)
-    .map(|index| vec.swap_remove(index))
-}
-
 /// Returns the entries that exist in only one map or whose values differ.
 pub fn get_hash_map_difference<K, V>(
   orig_map: &FxHashMap<K, V>,

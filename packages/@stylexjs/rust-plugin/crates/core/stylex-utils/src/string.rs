@@ -68,15 +68,6 @@ pub fn is_blank_css_text(s: &str) -> bool {
   s.bytes().all(|byte| byte <= 32)
 }
 
-/// Returns the string's length as JavaScript reports it, in UTF-16 code units.
-pub fn utf16_length(s: &str) -> usize {
-  if s.is_ascii() {
-    return s.len();
-  }
-
-  crate::lone::units(s).count()
-}
-
 /// Quotes a string exactly as JS `JSON.stringify` does, for diagnostics that match upstream.
 pub fn json_stringify(s: &str) -> String {
   serde_json::Value::String(s.to_owned()).to_string()

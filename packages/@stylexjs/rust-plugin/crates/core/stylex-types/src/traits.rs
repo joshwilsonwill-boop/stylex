@@ -1,15 +1,4 @@
-use std::rc::Rc;
-
-use indexmap::IndexMap;
-
 use stylex_structures::stylex_state_options::StyleXStateOptions;
-
-use crate::{
-  enums::data_structures::injectable_style::InjectableStyleKind, structures::style_key::RuleKey,
-};
-
-/// Injectable styles keyed by rule.
-pub type InjectableStylesMap = IndexMap<RuleKey, Rc<InjectableStyleKind>>;
 
 /// The value in the second slot of `stylex.when.*`: a custom marker or the StyleX options.
 /// Each accessor is one JS type test, returning `None` when it doesn't apply. Object-safe for

@@ -40,6 +40,11 @@ const APPS = {
   nextjs: { cmd: ['npx', 'next', 'dev', '-p', 'PORT'], pages: ['/', '/ds-demo', '/nested-demo', '/theming-demos'], out: ['.next'] },
 };
 const CACHES = ['node_modules/.cache', 'node_modules/.vite', '.next', '.vite', 'dist'];
+// --apps-config FILE: more apps, JSON {name: {dir, cmd, pages}} with dir absolute (app trees outside
+// the repo). Their Babel servers load this checkout's Babel plugin too, as run.cjs --pin does.
+const appsConfig = args.includes('--apps-config') ? args[args.indexOf('--apps-config') + 1] : null;
+if (appsConfig) Object.assign(APPS, JSON.parse(fs.readFileSync(path.resolve(appsConfig), 'utf8')));
+const pin = Boolean(appsConfig);
 
 const shimFile = path.join(keep, 'stylex-rust-shim.cjs');
 fs.writeFileSync(
@@ -57,6 +62,8 @@ plugin.default = plugin;
 module.exports = plugin;
 `,
 );
+const babelShim = path.join(keep, 'stylex-babel-shim.cjs');
+fs.writeFileSync(babelShim, `'use strict';\nmodule.exports = require(${JSON.stringify(path.join(REPO, 'packages/@stylexjs/babel-plugin/lib/index.js'))});\n`);
 const preload = `--require ${path.join(__dirname, 'hook.cjs')} --import ${path.join(__dirname, 'hook.mjs')}`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -76,7 +83,7 @@ async function get(url) {
 // (`?v=1a2b3c4d`, it hashes in the start time) and the timestamps in hot-reload comments.
 function denoise(body) {
   const text = body.toString('latin1');
-  const out = text.replace(/([?&]v=)[0-9a-f]{8}\b/g, '$1HASH').replace(/\/\/ \d{13}\b/g, '// TIMESTAMP');
+  const out = text.replace(/([?&]v=)[0-9a-f]{8}\b/g, '$1HASH').replace(/\/\/ \d{13}\b/g, '// TIMESTAMP').replace(/([?&]t=)\d{13}\b/g, '$1TIME');
   return out === text ? body : Buffer.from(out, 'latin1');
 }
 
@@ -105,7 +112,7 @@ async function crawl(origin, pages) {
     const p = queue.shift();
     const m = /[?&]v=([0-9a-f]{8})\b/.exec(p);
     if (m) vHash = m[1];
-    if (seen.has(p.replace(/([?&]v=)[0-9a-f]{8}\b/g, '$1HASH'))) continue;
+    if (seen.has(p.replace(/([?&]v=)[0-9a-f]{8}\b/g, '$1HASH').replace(/([?&]t=)\d{13}\b/g, '$1TIME'))) continue;
     let r;
     try {
       r = await get(origin + p);
@@ -114,7 +121,7 @@ async function crawl(origin, pages) {
     }
     const raw = r.body;
     r.body = denoise(r.body);
-    seen.set(p.replace(/([?&]v=)[0-9a-f]{8}\b/g, '$1HASH'), r);
+    seen.set(p.replace(/([?&]v=)[0-9a-f]{8}\b/g, '$1HASH').replace(/([?&]t=)\d{13}\b/g, '$1TIME'), r);
     if (/html|javascript|css|typescript/.test(r.type) || /\.(m?[jt]sx?|css)(\?|$)/.test(p)) for (const u of links(raw.toString('utf8'), origin + p)) queue.push(u);
   }
   // Stylesheets a dev server assembles from the modules it has compiled (the unplugin's
@@ -134,7 +141,7 @@ async function crawl(origin, pages) {
 
 async function serve(app, impl, port) {
   const spec = APPS[app];
-  const dir = path.join(REPO, 'examples', `example-${app}`);
+  const dir = path.resolve(REPO, spec.dir || path.join('examples', `example-${app}`));
   for (const c of CACHES) fs.rmSync(path.join(dir, c), { recursive: true, force: true });
   const tracked = ['tsconfig.json', 'next-env.d.ts'].map((f) => path.join(dir, f)).filter((f) => fs.existsSync(f)).map((f) => [f, fs.readFileSync(f)]);
   fs.rmSync(path.join(keep, 'shim-loads.txt'), { force: true });
@@ -143,7 +150,7 @@ async function serve(app, impl, port) {
     cwd: dir,
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ...(impl === 'rust' ? { STYLEX_REALWORLD_SHIM: shimFile, NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} ${preload}`.trim() } : {}), NEXT_TELEMETRY_DISABLED: '1', BROWSER: 'none', NODE_ENV: 'development' },
+    env: { ...process.env, ...(impl === 'rust' || pin ? { STYLEX_REALWORLD_SHIM: impl === 'rust' ? shimFile : babelShim, NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} ${preload}`.trim() } : {}), NEXT_TELEMETRY_DISABLED: '1', BROWSER: 'none', NODE_ENV: 'development' },
   });
   let log = '';
   let head = '';
@@ -162,6 +169,9 @@ async function serve(app, impl, port) {
   }
   let result = null;
   try {
+    // A first crawl lets Vite finish optimizing dependencies it discovers on the way (it
+    // answers 504 for the old ones meanwhile); the second is compared.
+    if (up) await crawl(origin, spec.pages);
     if (up) result = await crawl(origin, spec.pages);
   } finally {
     try {

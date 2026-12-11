@@ -19,6 +19,26 @@ use stylex_utils::number::to_js_string;
 /// See `Opts::jsx_fold_marker`. `make_expression` output is parenthesized, so this is a call.
 const JSX_FOLD_MARKER: &str = "__oxs_folded_props__";
 
+/// The marker call, `__oxs_folded_props__.stylex.props(value)`: js/babel.js drops the marker
+/// from the callee, so other plugins meet the call Babel's plugin leaves until Program exit
+/// (preset-env names temporaries after it). A callee that is not a plain name chain keeps the
+/// bare marker.
+fn fold_marker(callee: &str, value: &str) -> String {
+  let callee = callee.trim();
+  let plain = !callee.is_empty()
+    && callee.split('.').all(|p| {
+      !p.is_empty()
+        && p
+          .bytes()
+          .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+    });
+  if plain {
+    format!("{JSX_FOLD_MARKER}.{callee}({value})")
+  } else {
+    format!("{JSX_FOLD_MARKER}({value})")
+  }
+}
+
 pub(crate) enum Arg {
   Style(Option<Val>),
   Cond(String, Option<Val>, Option<Val>),
@@ -64,8 +84,8 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           },
           Ok(Ok(args)) if self.cx.opts.jsx_fold_marker => {
             format!(
-              "{{...{JSX_FOLD_MARKER}({})}}",
-              make_expression("props", &args)
+              "{{...{}}}",
+              fold_marker(&format!("{ns}.props"), &make_expression("props", &args))
             )
           },
           Ok(Ok(args)) => {
@@ -167,9 +187,9 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         Ok(Ok(args)) if self.cx.opts.jsx_fold_marker => {
           // Only the call: comments inside the braces stay, as Babel replaces the argument.
           // The marker wraps the whole folded expression (a conditional is an indexed object).
-          let text = format!(
-            "{JSX_FOLD_MARKER}({})",
-            self.keep_inner_comments(c, make_expression(&kind, &args))
+          let text = fold_marker(
+            self.text(c.callee.span()),
+            &self.keep_inner_comments(c, make_expression(&kind, &args)),
           );
           self.cx.edits.replace(c.span, text);
           return true;
@@ -205,6 +225,15 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       }
     }
     false
+  }
+
+  /// Whether `pos` lies in a node Babel's plugin sees as a position-less clone.
+  fn unpositioned(&self, pos: u32) -> bool {
+    self
+      .cx
+      .unpositioned
+      .iter()
+      .any(|&(s, e)| s <= pos && pos < e)
   }
 
   /// A call with no arguments keeps the comments between its parentheses (Babel's
@@ -249,7 +278,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           // React Compiler in Babel's pass memoizes the call Babel folds only at Program exit,
           // so the adapter folds it then too (`js/babel.js`, Opts::fold_marker_all).
           let text = if self.cx.opts.fold_marker_all {
-            format!("{JSX_FOLD_MARKER}({text})")
+            fold_marker(self.text(c.callee.span()), &text)
           } else {
             text
           };
@@ -453,7 +482,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     }
     // Anything else goes through `evaluate`, which deopts on a binding used before its
     // declaration.
-    if used_before_declaration(self.scope, e) {
+    if used_before_declaration(self.scope, e) && !self.unpositioned(e.span().start) {
       return Ok(None);
     }
     let mut ev = Eval::new(self.scope, self.cx.opts);
@@ -558,6 +587,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         keep: &mut self.keep,
         non_null: &mut non_null,
         past_bail: bail_index.is_some_and(|b| index > b),
+        unpositioned: &self.cx.unpositioned,
       };
       // Babel handles a member argument directly and traverses any other argument.
       match e.without_parentheses().as_member_expression() {
@@ -910,6 +940,7 @@ pub(crate) struct BailCollector<'k, 's, 'p, 'a> {
   keep: &'k mut HashMap<String, Keep>,
   non_null: &'k mut Option<Vec<String>>,
   past_bail: bool,
+  unpositioned: &'k [(u32, u32)],
 }
 
 impl<'k, 's, 'p, 'a> Visit<'a> for BailCollector<'k, 's, 'p, 'a> {
@@ -1016,11 +1047,19 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       },
       _ => None,
     };
+    // A position-less clone in Babel skips the used-before-declaration checks.
+    let positionless = self
+      .unpositioned
+      .iter()
+      .any(|&(s, e)| s <= it.span().start && it.span().start < e);
     // Babel cannot evaluate a dynamic namespace (`styles.fn`) here, nor a styles object read
     // before its declaration (`USED_BEFORE_DECLARATION`).
     if let Some(o) = &obj
       && let Some(sv) = self.style_vars.get(o.as_str())
-      && (it.span().start < sv.call.end
+      && ((it.span().start < sv.call.end && !positionless)
+        // The arrow functions transform turned the dynamic styles into function expressions,
+        // which Babel's evaluate cannot read, by the time its props() runs.
+        || (self.opts.arrows_transformed && !sv.created.dyn_text.is_empty())
         || prop
           .as_ref()
           .or(evaluated_key.as_ref())
@@ -1029,6 +1068,7 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       *self.non_null = None;
     }
     if let Expression::Identifier(o) = it.object()
+      && !positionless
       && self
         .scope
         .consts
@@ -1042,6 +1082,7 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       Some(nn) => {
         let mut ev = Eval::new(self.scope, self.opts);
         ev.disable_imports = true;
+        ev.positionless = positionless;
         match ev.eval_member(it) {
           Ok(Some(Val::Obj(o))) => {
             let before = nn.clone();

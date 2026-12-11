@@ -1,0 +1,8 @@
+{
+  "note": "a blank line, then a create() removed because props() folds every use, then a doc comment right after it: Babel prints the comment right after the import, oxs keeps the blank line that was before the create. Real apps: vjeux/video-editor (3 files), azu/irodr",
+  "filename": "$ROOT/src/X.tsx",
+  "syntax": "tsx",
+  "options": {},
+  "files": [],
+  "code": "import * as stylex from \"@stylexjs/stylex\";\n\nconst styles = stylex.create({\n  a: { color: \"red\" },\n});\n/** doc */\nexport function X() {\n  return <canvas {...stylex.props(styles.a)} />;\n}\n"
+}

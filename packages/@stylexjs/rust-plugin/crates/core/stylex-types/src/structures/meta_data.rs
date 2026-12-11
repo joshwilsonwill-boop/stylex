@@ -2,9 +2,8 @@ use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::{
-  enums::data_structures::injectable_style::{InjectableStyleBaseKind, InjectableStyleKind},
-  traits::InjectableStylesMap,
+use crate::enums::data_structures::injectable_style::{
+  InjectableStyleBaseKind, InjectableStyleKind,
 };
 use stylex_utils::hash::hash_f64;
 
@@ -47,56 +46,8 @@ impl MetaData {
       style: InjectableStyleBaseKind::from(injectable_style),
     }
   }
-  pub fn get_style(&self) -> &InjectableStyleBaseKind {
-    &self.style
-  }
-
-  pub fn get_css(&self) -> &str {
-    match &self.style {
-      InjectableStyleBaseKind::Regular(style) => style.ltr.as_str(),
-      InjectableStyleBaseKind::Const(style) => style.ltr.as_str(),
-    }
-  }
-
-  pub fn get_const_key(&self) -> Option<&str> {
-    match &self.style {
-      InjectableStyleBaseKind::Const(style) => Some(style.const_key.as_str()),
-      _ => None,
-    }
-  }
-  pub fn get_const_value(&self) -> Option<&str> {
-    match &self.style {
-      InjectableStyleBaseKind::Const(style) => Some(style.const_value.as_str()),
-      _ => None,
-    }
-  }
-
-  pub fn get_css_rtl(&self) -> Option<&str> {
-    match &self.style {
-      InjectableStyleBaseKind::Regular(style) => style.rtl.as_deref(),
-      InjectableStyleBaseKind::Const(style) => style.rtl.as_deref(),
-    }
-  }
-
-  pub fn get_class_name(&self) -> &str {
-    self.class_name.as_str()
-  }
 
   pub fn get_priority(&self) -> &f64 {
     &self.priority
-  }
-
-  pub fn convert_from_injected_styles_map(
-    injected_styles_map: &InjectableStylesMap,
-  ) -> Vec<MetaData> {
-    injected_styles_map
-      .iter()
-      .map(|(class_name, injectable_style)| {
-        MetaData::new(
-          class_name.clone().into_string(),
-          injectable_style.as_ref().clone(),
-        )
-      })
-      .collect()
   }
 }

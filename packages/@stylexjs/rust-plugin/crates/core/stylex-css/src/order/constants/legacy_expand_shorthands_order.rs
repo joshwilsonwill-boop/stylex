@@ -540,7 +540,6 @@ impl Shorthands {
 #[derive(Debug, PartialEq, Eq, Clone, Hash)]
 pub struct Aliases;
 
-#[allow(dead_code)]
 impl Aliases {
   fn inset_block_start(val: Option<TRawValue>) -> Result<Vec<OrderPair>, String> {
     Ok(vec![OrderPair("top".into(), val)])

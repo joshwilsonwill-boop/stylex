@@ -150,6 +150,19 @@ console.log('ok @flow call type arguments with an added import');
 }
 console.log('ok error position in a hermes reprint');
 
+// hermes-parser leaves a comment inside a style value unattached, so Babel prints none in the
+// compiled arrow. The compiler copies the value's text, comment included, once per use: those
+// copies go too, directly and in a reprint (component syntax).
+{
+  const hermes = req('babel-plugin-syntax-hermes-parser');
+  const base = 'import * as stylex from "@stylexjs/stylex";\nexport const s = stylex.create({ b: (w) => ({ width: /* c */ w }), d: (h) => ({ height: h /* e */ }) });\n';
+  const run8 = (plugin, code) => babel.transformSync(code, { babelrc: false, configFile: false, filename: '/app/s.js', plugins: [hermes, [plugin, {}]] }).code;
+  for (const code of [base, `${base}export component C() {\n  return <div {...stylex.props(s.b(1))} />;\n}\n`]) {
+    assert.strictEqual(run8(adapter, code), run8(real, code), 'hermes comment inside a dynamic style value');
+  }
+}
+console.log('ok hermes comment inside a dynamic style value');
+
 // TypeScript elides an import used only in types (`interface P extends B`). The stand-in that
 // keeps imports the source referenced must not count type references.
 {

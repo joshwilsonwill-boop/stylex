@@ -383,7 +383,13 @@ async function main() {
       // package name (tests/realworld/run.cjs), every emitted file compared by bytes. Report-only.
       name: 'real-world builds (report-only)',
       skip: !fs.existsSync(path.join(pkg, 'tests/realworld/run.cjs')) || !fs.existsSync(path.join(repo, 'examples/example-webpack/node_modules')),
-      run: () => node('realworld-builds', ['tests/realworld/run.cjs', '--apps', 'webpack,vite', '--modes', 'prod', '--build-deps', '--report', '--json', j('realworld-builds'), '--keep', path.join(scratch, 'realworld-builds')]),
+      // OXS_REALWORLD_APPS: a run.cjs --apps-config file of app trees outside the repo (opt-in,
+      // like the private corpus); its apps are built too.
+      run: () => {
+        const extra = process.env.OXS_REALWORLD_APPS && fs.existsSync(process.env.OXS_REALWORLD_APPS) ? process.env.OXS_REALWORLD_APPS : null;
+        const apps = ['webpack', 'vite', ...(extra ? Object.keys(JSON.parse(fs.readFileSync(extra, 'utf8'))) : [])];
+        return node('realworld-builds', ['tests/realworld/run.cjs', '--apps', apps.join(','), '--modes', 'prod', '--build-deps', '--report', ...(extra ? ['--apps-config', extra] : []), '--json', j('realworld-builds'), '--keep', path.join(scratch, 'realworld-builds')]);
+      },
       ids: () => {
         const w = readJson(j('realworld-builds'));
         if (!w) return { ids: [], passed: 0, total: 0, note: 'no result' };

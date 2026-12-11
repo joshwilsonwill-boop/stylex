@@ -338,10 +338,6 @@ fn prepare_parsed(src: &str, program: &ast::Program<Loc, Loc>, opts: Options) ->
     Ok(Prepared { parse, splice: Some(splice), map: Some(em.map), unsupported, internal, ts_enums, type_refs })
 }
 
-pub fn blank_program(src: &str, program: &ast::Program<Loc, Loc>) -> BlankOutput {
-    blank_program_with(src, program, Options::default())
-}
-
 pub fn blank_program_with(src: &str, program: &ast::Program<Loc, Loc>, opts: Options) -> BlankOutput {
     let mut b = Blanker::new(src);
     b.opts = opts;

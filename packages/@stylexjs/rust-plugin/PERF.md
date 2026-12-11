@@ -98,23 +98,27 @@ Notes on the table:
 
 ## Recent speed work
 
-Against oj, before (the package just before 8ef6180f) and after (84f8f595), `yarn bench` runs
-on a loaded host (load 30 to 75). Medians in µs (ms for first call); "oj/oxs" is the geomean
-of oj's time over oxs's on the files both compile.
+Against oj, before (the package just before 8ef6180f) and after (f5f955e7, at the end of this
+work), `yarn bench` on a loaded host. Medians in µs (ms for first call); "oj/oxs" is the geomean
+of oj's time over oxs's on the files both compile. The last run had load 116: its pool row (A/A
+4.4x) and private warm row (A/A 1.7x) are not usable, so those two come from the run at 84f8f595
+(load 30 to 50, A/A 1.09 and 1.08).
 
 | row | oxs before | oxs after | oj (after run) | oj/oxs before | oj/oxs after |
 |---|---:|---:|---:|---:|---:|
-| fixtures warm | 252 | 146 | 167 | 1.21x | 1.36x |
-| fixtures cold | 249 | 160 | 212 | 1.36x | 1.57x |
-| apps warm | 192 | 121 | 204 | 1.67x | 1.64x |
-| apps cold | 267 | 144 | 293 | 1.61x | 1.96x |
-| lotsOfStyles warm | 547,247 | 468,867 | 1,010,286 | 1.89x | 2.15x |
-| lotsOfStyles cold | 553,642 | 494,204 | 1,153,751 | 1.99x | 2.33x |
+| fixtures warm | 252 | 145 | 168 | 1.21x | 1.37x |
+| fixtures cold | 249 | 149 | 206 | 1.36x | 1.58x |
+| apps warm | 192 | 133 | 213 | 1.67x | 1.67x |
+| apps cold | 267 | 138 | 297 | 1.61x | 2.03x |
+| lotsOfStyles warm | 547,247 | 482,329 | 1,020,271 | 1.89x | 2.12x |
+| lotsOfStyles cold | 553,642 | 474,899 | 1,096,122 | 1.99x | 2.31x |
 | private warm (240 files oj compiles) | 526 | 469 | 200 | 1.14x | 1.35x |
-| private cold | 585 | 448 | 200 | 1.10x | 1.40x |
-| first call (load + first) | 8.45 | 6.93 | 3.22 | 0.38x | 0.46x |
+| private cold | 585 | 507 | 230 | 1.10x | 1.37x |
+| first call (load + first) | 8.45 | 7.08 | 3.11 | 0.38x | 0.44x |
 | 8-worker pool, files/s | 20,442 | 20,741 | 16,869 | 1.11x | 1.23x |
 
+Code removed along the way (6b9ccefe, 51b68dbd, c25d38ac, 28d2dd08, 041dd33b, 3c204785): 217
+lines deleted and 76 added, outside tests and this file.
 First call in interleaved fresh processes on a quieter host: 7.44 to 5.6 to 5.8 ms, oj 2.9 to 3.1.
 
 - **Dynamic styles.** Each dynamic style function checked the whole file for its comment mark

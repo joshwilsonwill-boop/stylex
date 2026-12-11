@@ -25,14 +25,12 @@ indexmap = { version = "2.14.0", features = ["serde"] }
 log = "0.4.32"
 murmur2 = { version = "0.1.0" }
 once_cell = { version = "1.21.4" }
-path-clean = { version = "1.0.1" }
 phf = { version = "0.14.0" }
 pretty_env_logger = "0.5.0"
 regex = "1.11.1"
 rustc-hash = "2.1.2"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150", features = ["preserve_order"] }
-serial_test = { version = "4.0.1" }
 stacker = "0.1.24"
 thiserror = "2.0.18"
 xxhash-rust = { version = "0.8.15", features = ["xxh3"] }
@@ -44,7 +42,6 @@ oxc_ast = "=0.158.0"
 oxc_span = "=0.158.0"
 oxc_syntax = "=0.158.0"
 oxc_ast_visit = "=0.158.0"
-oxc_codegen = "=0.158.0"
 oxc_str = "=0.158.0"
 oxc_semantic = { version = "=0.158.0", default-features = false }
 oxc_diagnostics = "=0.158.0"

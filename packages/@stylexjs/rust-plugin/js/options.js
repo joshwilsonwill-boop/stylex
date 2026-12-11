@@ -534,6 +534,10 @@ function normalizeOptions(input) {
   if (options.__oxsFoldMarkerAll === true) native.foldMarkerAll = true;
   // oxs only, set by babel.js: other plugins share the pass (Opts::exit_hoist_marker).
   if (options.__oxsExitHoists === true) native.exitHoistMarker = true;
+  // oxs only, set by babel.js: the destructuring transform shares the pass.
+  if (options.__oxsDestructuringClones === true) native.destructuringClones = true;
+  // oxs only, set by babel.js: the arrow functions transform shares the pass.
+  if (options.__oxsArrowsTransformed === true) native.arrowsTransformed = true;
   // Babel's own `sourceMaps` (true, 'inline' or 'both') asks for a map (emit). Off by default.
   if (options.sourceMaps === true || options.sourceMaps === 'inline' || options.sourceMaps === 'both') native.sourceMaps = true;
   return { native, errors, fns, aliases };

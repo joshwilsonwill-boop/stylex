@@ -44,36 +44,6 @@ pub static UNDEFINED_CONST: &str = "Referenced constant is not defined.";
 
 pub static OBJECT_METHOD: &str = "Unsupported object method.\n\n";
 
-/// A call to a global or StyleX function with an argument the engine bridge cannot carry.
-pub fn uncoercible_value(callee: &str) -> String {
-  format!(
-    "Cannot coerce this value at compile time.\nOnly static values can be passed to {}().\n\n",
-    callee
-  )
-}
-
-/// A folded array longer than the fold will materialise.
-pub fn array_length_too_large(limit: u64) -> String {
-  format!(
-    concat!(
-      "Array length is too large to evaluate at compile time.\n",
-      "At most {} elements are supported.\n\n"
-    ),
-    limit
-  )
-}
-
-/// A methods-only global called as a function, e.g. `Math(x)`.
-pub fn not_a_function(callee: &str) -> String {
-  format!(
-    "{} is not a function.\nOnly its methods can be called.\n\n",
-    callee
-  )
-}
-
-/// Every spread in a value position; matches Babel's `UNSUPPORTED_EXPRESSION(path.node.type)`.
-pub const SPREAD_ELEMENT: &str = "Unsupported expression: SpreadElement\n\n";
-
 pub fn unsupported_operator(op: &str) -> String {
   format!("Unsupported operator: {}\n\n", op)
 }
@@ -213,28 +183,6 @@ fn per_element(built: u64, repeats: u64, unit: &str) -> String {
   }
 }
 
-/// A call declaring more array elements than the fold's entry budget.
-pub fn amplified_entries_too_large(call: &str, declared: u64, repeats: u64, limit: u64) -> String {
-  cannot_bound(
-    "array",
-    call,
-    &format!(
-      "It declares a length of {} elements{}, and at most {} are supported.",
-      declared,
-      per_element(declared, repeats, "elements"),
-      limit
-    ),
-  )
-}
-
-/// A folded object with more properties than the fold's budget.
-pub fn object_size_too_large(limit: u64) -> String {
-  format!(
-    "Object is too large to evaluate at compile time.\nAt most {} properties are supported.\n\n",
-    limit
-  )
-}
-
 /// A folded value with no carried form; `kind` is the JavaScript `typeof`.
 pub fn unfoldable_fold_result(kind: &str) -> String {
   format!(
@@ -269,15 +217,6 @@ pub static BLOCKED_PROPERTY_ACCESS: &str = concat!(
   "is blocked to prevent arbitrary code execution.\n"
 );
 
-/// A read of `constructor`, `call`, `apply` or `bind`, which leads to the function graph.
-pub fn escaping_property(property: &str) -> String {
-  format!(
-    "Cannot fold a read of '{}' at compile time.\n\
-     It leads off the value that was written and onto the language's own function graph.\n\n",
-    property
-  )
-}
-
 /// A length-amplifying call inside a callback whose receiver's element count cannot be read.
 pub fn amplification_inside_a_callback(built: &str, call: &str) -> String {
   format!(
@@ -297,49 +236,6 @@ pub fn unfoldable_statement(kind: &str) -> String {
     "Cannot fold a callback whose body uses a {}.\n\
      Only a declaration, a branch, a block and a return are read inside a callback body.\n\n",
     kind
-  )
-}
-
-/// A folded string longer than the fold will carry back.
-pub fn folded_string_too_large(limit: u64) -> String {
-  format!(
-    "Folded string is too large to evaluate at compile time.\n\
-     At most {} characters are supported.\n\n",
-    limit
-  )
-}
-
-/// Expression names used by [`grown_string_too_large`].
-pub const CONCATENATION: &str = "concatenation";
-pub const TEMPLATE_LITERAL: &str = "template literal";
-pub const NUMERIC_CONVERSION: &str = "numeric conversion";
-pub const STRING_CONVERSION: &str = "string conversion";
-
-/// A string the evaluator itself (`+`, templates, conversions) grew past the folded-string limit.
-pub fn grown_string_too_large(kind: &str, limit: u64) -> String {
-  format!(
-    "This {} builds a string too large to evaluate at compile time.\n\
-     At most {} characters are supported.\n\n",
-    kind, limit
-  )
-}
-
-/// A binding whose resolved value has too many characters to copy into a fold.
-pub fn bound_value_too_large(name: &str, limit: u64) -> String {
-  format!(
-    "Cannot carry the value of '{}' into a fold.\nAt most {} characters are supported.\n\n",
-    name, limit
-  )
-}
-
-/// A binding whose resolved value has too many elements and properties to copy into a fold.
-pub fn bound_value_has_too_many_entries(name: &str, limit: u64) -> String {
-  format!(
-    concat!(
-      "Cannot carry the value of '{}' into a fold.\n",
-      "At most {} elements and properties are supported.\n\n"
-    ),
-    name, limit
   )
 }
 
@@ -366,13 +262,5 @@ pub fn uncallable_printed_fold(method: &str) -> String {
   cannot_fold(
     method,
     "The printed expression did not compile to a function.",
-  )
-}
-
-/// A declined method call whose receiver was fine.
-pub fn unfoldable_call(method: &str) -> String {
-  cannot_fold(
-    method,
-    "Its receiver or one of its arguments is not in a form the compiler can evaluate.",
   )
 }

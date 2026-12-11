@@ -106,7 +106,9 @@ export function C() { return <div {...stylex.props(styles.a)}><p sx={styles.a} /
   );
   let text = marked["code"].as_str().unwrap();
   assert_eq!(
-    text.matches("{...__oxs_folded_props__(").count(),
+    text
+      .matches("{...__oxs_folded_props__.stylex.props(")
+      .count(),
     2,
     "{text}"
   );

@@ -1,0 +1,8 @@
+{
+  "note": "blank-line-before-removed-create-and-comment with a comment inside the removed create() (before a property): oxs still keeps the blank line from before the create. vjeux/video-editor ZoomControl.tsx and two more, azu/irodr App.tsx; in Vite dev servers it shifts jsxDEV lineNumber values and React Compiler`s source hash",
+  "filename": "$ROOT/src/X.tsx",
+  "syntax": "tsx",
+  "options": {},
+  "files": [],
+  "code": "import * as stylex from \"@stylexjs/stylex\";\n\nconst styles = stylex.create({\n  /** inner */\n  a: { color: \"red\" },\n});\n/** doc */\nexport function X() {\n  return <canvas {...stylex.props(styles.a)} />;\n}\n"
+}

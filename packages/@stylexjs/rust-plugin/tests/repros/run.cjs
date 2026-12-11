@@ -11,6 +11,7 @@
 // Minimized differences from the Babel plugin, one directory each, named for the difference.
 // tests/repros/<name>/case.json holds code, filename, options, syntax, the app's other files
 // and, optionally, `sourceType` (Babel's) and `pipeline`: other Babel plugins that run with StyleX
+// (a name starting with `./` is a plugin file in the case's directory)
 // (`{ plugins: [[name, options]], presets, stylexAt }`). Prints whether each still differs, with
 // tools/fuzz3/compare.cjs's kinds.
 //   node tests/repros/run.cjs [name ...] [--verbose]
@@ -39,6 +40,7 @@ for (const id of ids) {
   const entry = c.filename.replace(/^\$ROOT\//, '');
   const syntax = c.syntax === 'typescript' ? (/\.tsx$/.test(entry) ? 'tsx' : 'ts') : c.syntax === 'flow' || c.syntax === 'hermes' ? c.syntax : 'js';
   const files = [{ path: entry, code: c.code, compile: true }, ...(c.files || []).map((f) => ({ path: f.path, code: f.code, compile: !f.noCompile && /\.[jt]sx?$/.test(f.path) }))];
+  if (c.pipeline) c.pipeline.plugins = c.pipeline.plugins.map(([name, o]) => [name.startsWith('./') ? path.join(__dirname, id, name) : name, o]);
   const r = cmp.compare({ syntax, entry, files, options: c.options || {}, ...(c.pipeline ? { pipeline: c.pipeline } : {}), ...(c.sourceType ? { sourceType: c.sourceType } : {}) }, { full: verbose });
   const status = r.kind === 'agree' || r.kind === 'both-throw' ? 'agrees' : r.kind;
   console.log(`${id.padEnd(width)} ${status.padEnd(16)} ${c.note || ''}`);

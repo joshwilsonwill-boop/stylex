@@ -5,10 +5,6 @@ use std::{
 
 use xxhash_rust::xxh3::Xxh3Default;
 
-/// Collection-length cap of the structural (span-free) AST key. The AST walk itself is
-/// front-end code (it lived here over SWC's `Expr`); the cap stays shared so every front end
-/// falls back at the same size.
-pub const MAX_UNSPANNED_HASH_COLLECTION_LEN: usize = 128;
 const BASE36_DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 const BASE62_DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
@@ -147,13 +143,6 @@ impl Hasher for WideHasher {
   fn finish(&self) -> u64 {
     self.state.digest()
   }
-}
-
-/// [`stable_hash`] over 128 bits, for caches that act on a hit without confirming it.
-pub fn stable_hash_wide<T: Hash>(t: &T) -> u128 {
-  let mut hasher = WideHasher::new();
-  t.hash(&mut hasher);
-  hasher.finish_wide()
 }
 
 /// Creates a short base-62 hash of a string using murmur2.

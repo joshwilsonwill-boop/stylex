@@ -1,5 +1,8 @@
 # StyleX core: front-end boundary
 
+Design history. The `stylex-core` crate described here was deleted on 2026-12-10; `stylex_oxc`
+calls the other core crates directly.
+
 This is the contract between a StyleX front end (SWC, oxc, anything that parses JS) and the
 parser-independent core in `crates/stylex-core`. Its tests (`crates/stylex-core/src/tests.rs`)
 use values copied from the Babel plugin's snapshots.

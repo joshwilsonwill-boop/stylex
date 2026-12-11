@@ -665,7 +665,7 @@ fn parenthesized_props_spread_folds() {
     json!({"filename": "/app/a.js", "jsxFoldMarker": true}),
   );
   assert!(
-    code_of(&out).contains("{...((__oxs_folded_props__(({"),
+    code_of(&out).contains("{...((__oxs_folded_props__.stylex.props(({"),
     "{}",
     code_of(&out)
   );
@@ -724,7 +724,10 @@ fn comments_inside_a_folded_jsx_spread_stay() {
     json!({"filename": "/app/a.js", "jsxFoldMarker": true}),
   );
   let text = code_of(&out);
-  assert!(text.contains("{/* c */ ...__oxs_folded_props__("), "{text}");
+  assert!(
+    text.contains("{/* c */ ...__oxs_folded_props__.stylex.props("),
+    "{text}"
+  );
   assert!(text.contains("]) /* after */}"), "{text}");
 }
 

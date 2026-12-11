@@ -93,26 +93,15 @@ pub struct Opts {
   /// props() call hoists carry a marker, so the adapter can add them at Program exit as Babel
   /// does, after the other plugins' visitors.
   pub exit_hoist_marker: bool,
+  /// oxs only, set by babel.js: the destructuring transform shares the pass, and clones the
+  /// initializer of a destructuring declaration (`Cx::unpositioned`).
+  pub destructuring_clones: bool,
+  /// oxs only, set by babel.js: the arrow functions transform shares the pass.
+  pub arrows_transformed: bool,
 }
 
 fn b(o: &J, k: &str, d: bool) -> bool {
   o.get(k).and_then(J::as_bool).unwrap_or(d)
-}
-
-pub fn json_to_val(j: &J) -> Val {
-  match j {
-    J::Null => Val::Null,
-    J::Bool(x) => Val::Bool(*x),
-    J::Number(n) => Val::Num(n.as_f64().unwrap_or(0.0)),
-    J::String(s) => Val::Str(s.clone()),
-    J::Array(a) => Val::Arr(a.iter().map(json_to_val).collect::<Vec<_>>().into()),
-    J::Object(o) => Val::Obj(
-      o.iter()
-        .map(|(k, v)| (k.clone(), json_to_val(v)))
-        .collect::<Obj>()
-        .into(),
-    ),
-  }
 }
 
 impl Opts {
@@ -274,6 +263,8 @@ impl Opts {
       types_stripped: b(o, "typesStripped", false),
       fold_marker_all: b(o, "foldMarkerAll", false),
       exit_hoist_marker: b(o, "exitHoistMarker", false),
+      destructuring_clones: b(o, "destructuringClones", false),
+      arrows_transformed: b(o, "arrowsTransformed", false),
     }
   }
 }

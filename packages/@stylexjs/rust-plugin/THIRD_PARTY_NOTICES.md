@@ -26,7 +26,6 @@ template appear once. Each package's copyright lines are kept verbatim.
 | aho-corasick 1.1.5 | Unlicense OR MIT | crates.io | fe2a9817, 2069c208, 7e7a2c78 |
 | allocator-api2 0.2.21 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
 | archery 1.2.3 | MIT | crates.io | fe2a9817 |
-| base64-simd 0.8.0 | MIT | crates.io | fe2a9817 |
 | bit-set 0.8.0 | Apache-2.0 OR MIT | crates.io | fe2a9817, 59d8f0ba |
 | bit-vec 0.8.0 | Apache-2.0 OR MIT | crates.io | fe2a9817, 59d8f0ba |
 | bitflags 2.13.2 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
@@ -54,7 +53,6 @@ template appear once. Each package's copyright lines are kept verbatim.
 | either 1.19.0 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
 | encoding_rs 0.8.35 | (Apache-2.0 OR MIT) AND BSD-3-Clause | crates.io | fe2a9817, 59d8f0ba, 53652352, 70435d70 |
 | equivalent 1.0.3 | Apache-2.0 OR MIT | crates.io | fe2a9817, 59d8f0ba |
-| escape-simd 0.1.1 | MIT AND Apache-2.0 | crates.io | fe2a9817, 59d8f0ba, b7d59a24 |
 | fancy-regex 0.19.2 | MIT | crates.io | fe2a9817 |
 | fastrand 2.3.0 | Apache-2.0 OR MIT | crates.io | fe2a9817, 59d8f0ba |
 | flow_blank 0.1.0 | MIT | this repository | fe2a9817 |
@@ -76,7 +74,6 @@ template appear once. Each package's copyright lines are kept verbatim.
 | indexmap 2.14.2 | Apache-2.0 OR MIT | crates.io | fe2a9817, 59d8f0ba |
 | itertools 0.15.0 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
 | itoa 1.0.18 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
-| json-escape-simd 3.1.3 | MIT | crates.io | fe2a9817, 59d8f0ba, b7d59a24, 4794d0bd |
 | libc 0.2.191 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
 | libloading 0.9.0 | ISC | crates.io | 4829cc8e |
 | libmimalloc-sys 0.1.49 | MIT | crates.io | fe2a9817 |
@@ -98,12 +95,10 @@ template appear once. Each package's copyright lines are kept verbatim.
 | num-integer 0.1.47 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
 | num-traits 0.2.19 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
 | once_cell 1.21.4 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
-| outref 0.5.2 | MIT | crates.io | fe2a9817 |
 | oxc_allocator 0.158.0 | MIT | crates.io | fe2a9817 |
 | oxc_ast 0.158.0 | MIT | crates.io | fe2a9817 |
 | oxc_ast_macros 0.158.0 | MIT | crates.io | fe2a9817 |
 | oxc_ast_visit 0.158.0 | MIT | crates.io | fe2a9817 |
-| oxc_codegen 0.158.0 | MIT | crates.io | fe2a9817 |
 | oxc_data_structures 0.158.0 | MIT | crates.io | fe2a9817 |
 | oxc_diagnostics 0.158.0 | MIT | crates.io | fe2a9817 |
 | oxc_ecmascript 0.158.0 | MIT | crates.io | fe2a9817 |
@@ -112,7 +107,6 @@ template appear once. Each package's copyright lines are kept verbatim.
 | oxc_parser 0.158.0 | MIT | crates.io | fe2a9817 |
 | oxc_regular_expression 0.158.0 | MIT | crates.io | fe2a9817 |
 | oxc_semantic 0.158.0 | MIT | crates.io | fe2a9817 |
-| oxc_sourcemap 9.0.0 | BSD-3-Clause | crates.io | 8a355c16 |
 | oxc_span 0.158.0 | MIT | crates.io | fe2a9817 |
 | oxc_str 0.158.0 | MIT | crates.io | fe2a9817 |
 | oxc_syntax 0.158.0 | MIT | crates.io | fe2a9817 |
@@ -156,18 +150,18 @@ template appear once. Each package's copyright lines are kept verbatim.
 | smol_str 0.3.7 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
 | stacker 0.1.25 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
 | static_assertions 1.1.0 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
-| stylex_constants 0.19.2 | MIT | this repository | fe2a9817, d89f3ef2 |
-| stylex_css 0.19.2 | MIT | this repository | fe2a9817, d89f3ef2 |
-| stylex_css_parser 0.19.2 | MIT | this repository | fe2a9817, d89f3ef2 |
-| stylex_enums 0.19.2 | MIT | this repository | fe2a9817, d89f3ef2 |
-| stylex_macros 0.19.2 | MIT | this repository | fe2a9817, d89f3ef2 |
+| stylex_constants 0.19.2 | MIT | this repository | fe2a9817, f30e836c |
+| stylex_css 0.19.2 | MIT | this repository | fe2a9817, f30e836c |
+| stylex_css_parser 0.19.2 | MIT | this repository | fe2a9817, f30e836c |
+| stylex_enums 0.19.2 | MIT | this repository | fe2a9817, f30e836c |
+| stylex_macros 0.19.2 | MIT | this repository | fe2a9817, f30e836c |
 | stylex_oxc 0.0.1 | MIT | this repository | fe2a9817 |
-| stylex_regex 0.19.2 | MIT | this repository | fe2a9817, d89f3ef2 |
-| stylex_structures 0.19.2 | MIT | this repository | fe2a9817, d89f3ef2 |
-| stylex_stylesheet 0.19.2 | MIT | this repository | fe2a9817, d89f3ef2 |
-| stylex_types 0.19.2 | MIT | this repository | fe2a9817, d89f3ef2 |
-| stylex_utils 0.19.2 | MIT | this repository | fe2a9817, d89f3ef2 |
-| stylex_value 0.19.2 | MIT | this repository | fe2a9817, d89f3ef2 |
+| stylex_regex 0.19.2 | MIT | this repository | fe2a9817, f30e836c |
+| stylex_structures 0.19.2 | MIT | this repository | fe2a9817, f30e836c |
+| stylex_stylesheet 0.19.2 | MIT | this repository | fe2a9817, f30e836c |
+| stylex_types 0.19.2 | MIT | this repository | fe2a9817, f30e836c |
+| stylex_utils 0.19.2 | MIT | this repository | fe2a9817, f30e836c |
+| stylex_value 0.19.2 | MIT | this repository | fe2a9817, f30e836c |
 | syn 2.0.119 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
 | syn 3.0.9 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba |
 | textwrap 0.16.2 | MIT | crates.io | fe2a9817 |
@@ -181,7 +175,6 @@ template appear once. Each package's copyright lines are kept verbatim.
 | unicode-segmentation 1.13.3 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba, 9fba0587 |
 | unicode-width 0.2.3 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba, 9fba0587 |
 | unicode-xid 0.2.6 | MIT OR Apache-2.0 | crates.io | fe2a9817, 59d8f0ba, 9fba0587 |
-| vsimd 0.8.0 | MIT | crates.io | fe2a9817 |
 | windows-link 0.2.1 | MIT OR Apache-2.0 | crates.io | 59d8f0ba, 380f9bad |
 | windows-sys 0.61.2 | MIT OR Apache-2.0 | crates.io | 59d8f0ba, 380f9bad |
 | xxhash-rust 0.8.18 | BSL-1.0 | crates.io | a796d573 |
@@ -190,7 +183,7 @@ template appear once. Each package's copyright lines are kept verbatim.
 
 ## Text fe2a9817
 
-Packages: aho-corasick 1.1.5, allocator-api2 0.2.21, archery 1.2.3, bit-set 0.8.0, bit-vec 0.8.0, bitflags 2.13.2, bytecount 0.6.9, castaway 0.2.4, cfg-if 1.0.5, compact_str 0.10.0, convert_case 0.10.0, convert_case 0.12.0, cow-utils 0.1.3, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, ctor 1.0.13, derive_more 2.1.1, derive_more-impl 2.1.1, dtoa 1.0.10, dupe 0.9.1, dupe_derive 0.9.1, either 1.19.0, encoding_rs 0.8.35, equivalent 1.0.3, escape-simd 0.1.1, fancy-regex 0.19.2, fastrand 2.3.0, flow_blank 0.1.0, flow_data_structure_wrapper 0.0.0, flow_parser 0.0.0, fnv 1.0.7, futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, hashbrown 0.17.1, indexmap 2.14.2, itertools 0.15.0, itoa 1.0.18, json-escape-simd 3.1.3, libc 0.2.191, libmimalloc-sys 0.1.49, lock_api 0.5.0, log 0.4.34, logos 0.16.1, logos-codegen 0.16.1, logos-derive 0.16.1, memchr 2.8.3, mimalloc 0.1.52, nohash-hasher 0.2.0, nonmax 0.5.5, num-bigint 0.5.1, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, outref 0.5.2, oxc_index 5.0.1, parking_lot 0.13.0, parking_lot_core 0.10.0, percent-encoding 2.3.2, phf 0.14.0, phf_generator 0.14.0, phf_macros 0.14.0, phf_shared 0.14.0, pin-project-lite 0.2.17, postcss_value_parser 0.19.2, proc-macro2 1.0.107, psm 0.1.32, quote 1.0.47, rand_core 0.6.4, rand_xoshiro 0.6.0, rayon 1.12.0, rayon-core 1.13.0, redox_syscall 0.9.5, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11, rpds 1.2.1, rustc-hash 2.1.3, rustversion 1.0.23, scopeguard 1.2.0, semver 1.0.28, seq-macro 0.3.6, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, siphasher 1.0.4, slab 0.4.12, smallvec 1.16.4, smawk 0.3.3, smol_str 0.3.7, stacker 0.1.25, static_assertions 1.1.0, stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_enums 0.19.2, stylex_macros 0.19.2, stylex_oxc 0.0.1, stylex_regex 0.19.2, stylex_structures 0.19.2, stylex_stylesheet 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2, stylex_value 0.19.2, syn 2.0.119, syn 3.0.9, textwrap 0.16.2, thiserror 2.0.21, thiserror-impl 2.0.21, triomphe 0.1.17, typenum 1.20.1, unicode-id-start 1.5.0, unicode-ident 1.0.27, unicode-segmentation 1.13.3, unicode-width 0.2.3, unicode-xid 0.2.6, zmij 1.0.23, zmij_ecma 1.0.23, base64-simd 0.8.0, napi 3.16.1, napi-derive 3.7.0, napi-derive-backend 7.0.0, napi-sys 3.4.1, oxc_allocator 0.158.0, oxc_ast 0.158.0, oxc_ast_macros 0.158.0, oxc_ast_visit 0.158.0, oxc_codegen 0.158.0, oxc_data_structures 0.158.0, oxc_diagnostics 0.158.0, oxc_ecmascript 0.158.0, oxc_estree 0.158.0, oxc_parser 0.158.0, oxc_regular_expression 0.158.0, oxc_semantic 0.158.0, oxc_span 0.158.0, oxc_str 0.158.0, oxc_syntax 0.158.0, vsimd 0.8.0
+Packages: aho-corasick 1.1.5, allocator-api2 0.2.21, archery 1.2.3, bit-set 0.8.0, bit-vec 0.8.0, bitflags 2.13.2, bytecount 0.6.9, castaway 0.2.4, cfg-if 1.0.5, compact_str 0.10.0, convert_case 0.10.0, convert_case 0.12.0, cow-utils 0.1.3, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, ctor 1.0.13, derive_more 2.1.1, derive_more-impl 2.1.1, dtoa 1.0.10, dupe 0.9.1, dupe_derive 0.9.1, either 1.19.0, encoding_rs 0.8.35, equivalent 1.0.3, fancy-regex 0.19.2, fastrand 2.3.0, flow_blank 0.1.0, flow_data_structure_wrapper 0.0.0, flow_parser 0.0.0, fnv 1.0.7, futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, hashbrown 0.17.1, indexmap 2.14.2, itertools 0.15.0, itoa 1.0.18, libc 0.2.191, libmimalloc-sys 0.1.49, lock_api 0.5.0, log 0.4.34, logos 0.16.1, logos-codegen 0.16.1, logos-derive 0.16.1, memchr 2.8.3, mimalloc 0.1.52, nohash-hasher 0.2.0, nonmax 0.5.5, num-bigint 0.5.1, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, oxc_index 5.0.1, parking_lot 0.13.0, parking_lot_core 0.10.0, percent-encoding 2.3.2, phf 0.14.0, phf_generator 0.14.0, phf_macros 0.14.0, phf_shared 0.14.0, pin-project-lite 0.2.17, postcss_value_parser 0.19.2, proc-macro2 1.0.107, psm 0.1.32, quote 1.0.47, rand_core 0.6.4, rand_xoshiro 0.6.0, rayon 1.12.0, rayon-core 1.13.0, redox_syscall 0.9.5, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11, rpds 1.2.1, rustc-hash 2.1.3, rustversion 1.0.23, scopeguard 1.2.0, semver 1.0.28, seq-macro 0.3.6, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, siphasher 1.0.4, slab 0.4.12, smallvec 1.16.4, smawk 0.3.3, smol_str 0.3.7, stacker 0.1.25, static_assertions 1.1.0, stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_enums 0.19.2, stylex_macros 0.19.2, stylex_oxc 0.0.1, stylex_regex 0.19.2, stylex_structures 0.19.2, stylex_stylesheet 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2, stylex_value 0.19.2, syn 2.0.119, syn 3.0.9, textwrap 0.16.2, thiserror 2.0.21, thiserror-impl 2.0.21, triomphe 0.1.17, typenum 1.20.1, unicode-id-start 1.5.0, unicode-ident 1.0.27, unicode-segmentation 1.13.3, unicode-width 0.2.3, unicode-xid 0.2.6, zmij 1.0.23, zmij_ecma 1.0.23, napi 3.16.1, napi-derive 3.7.0, napi-derive-backend 7.0.0, napi-sys 3.4.1, oxc_allocator 0.158.0, oxc_ast 0.158.0, oxc_ast_macros 0.158.0, oxc_ast_visit 0.158.0, oxc_data_structures 0.158.0, oxc_diagnostics 0.158.0, oxc_ecmascript 0.158.0, oxc_estree 0.158.0, oxc_parser 0.158.0, oxc_regular_expression 0.158.0, oxc_semantic 0.158.0, oxc_span 0.158.0, oxc_str 0.158.0, oxc_syntax 0.158.0
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -225,8 +218,6 @@ aho-corasick 1.1.5, memchr 2.8.3:
   Copyright (c) 2015 Andrew Gallant
 archery 1.2.3, rpds 1.2.1:
   Copyright (c) 2025 Diogo Sousa
-base64-simd 0.8.0, vsimd 0.8.0:
-  Copyright (c) 2021 Nugine
 bit-set 0.8.0, bit-vec 0.8.0:
   Copyright (c) 2023 The Rust Project Developers
 bitflags 2.13.2, log 0.4.34, num-bigint 0.5.1, num-integer 0.1.47, num-traits 0.2.19, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11:
@@ -255,8 +246,6 @@ encoding_rs 0.8.35:
   Copyright Mozilla Foundation
 equivalent 1.0.3:
   Copyright (c) 2016--2023
-escape-simd 0.1.1, json-escape-simd 3.1.3:
-  Copyright (c) 2024-2026 LongYinan and contributors
 fancy-regex 0.19.2:
   Copyright 2015 The Fancy Regex Authors.
 fnv 1.0.7:
@@ -286,9 +275,7 @@ nohash-hasher 0.2.0:
   Copyright 2018 Parity Technologies (UK) Ltd.
 nonmax 0.5.5:
   Copyright (c) 2020 Lucien Greathouse
-outref 0.5.2:
-  Copyright (c) 2022 Nugine
-oxc_allocator 0.158.0, oxc_ast 0.158.0, oxc_ast_macros 0.158.0, oxc_ast_visit 0.158.0, oxc_codegen 0.158.0, oxc_data_structures 0.158.0, oxc_diagnostics 0.158.0, oxc_ecmascript 0.158.0, oxc_estree 0.158.0, oxc_parser 0.158.0, oxc_regular_expression 0.158.0, oxc_semantic 0.158.0, oxc_span 0.158.0, oxc_str 0.158.0, oxc_syntax 0.158.0:
+oxc_allocator 0.158.0, oxc_ast 0.158.0, oxc_ast_macros 0.158.0, oxc_ast_visit 0.158.0, oxc_data_structures 0.158.0, oxc_diagnostics 0.158.0, oxc_ecmascript 0.158.0, oxc_estree 0.158.0, oxc_parser 0.158.0, oxc_regular_expression 0.158.0, oxc_semantic 0.158.0, oxc_span 0.158.0, oxc_str 0.158.0, oxc_syntax 0.158.0:
   Copyright (c) 2024-present VoidZero Inc. & Contributors
   Copyright (c) 2023 Boshen
 percent-encoding 2.3.2:
@@ -320,6 +307,8 @@ static_assertions 1.1.0:
   Copyright (c) 2017 Nikolai Vazquez
 stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_enums 0.19.2, stylex_macros 0.19.2, stylex_regex 0.19.2, stylex_structures 0.19.2, stylex_stylesheet 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2, stylex_value 0.19.2:
   Copyright (c) 2024 Vladislav Buinovski
+stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_enums 0.19.2, stylex_macros 0.19.2, stylex_regex 0.19.2, stylex_structures 0.19.2, stylex_stylesheet 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2, stylex_value 0.19.2:
+  Copyright (c) Nicolas Gallagher
 textwrap 0.16.2:
   Copyright (c) 2016 Martin Geisler
 triomphe 0.1.17:
@@ -332,7 +321,7 @@ unicode-segmentation 1.13.3, unicode-width 0.2.3, unicode-xid 0.2.6:
 
 ## Text 59d8f0ba
 
-Packages: allocator-api2 0.2.21, bit-set 0.8.0, bit-vec 0.8.0, bitflags 2.13.2, bytecount 0.6.9, cfg-if 1.0.5, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, ctor 1.0.13, dtoa 1.0.10, dupe 0.9.1, dupe_derive 0.9.1, either 1.19.0, encoding_rs 0.8.35, equivalent 1.0.3, escape-simd 0.1.1, fastrand 2.3.0, fnv 1.0.7, futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, hashbrown 0.17.1, indexmap 2.14.2, itertools 0.15.0, itoa 1.0.18, json-escape-simd 3.1.3, libc 0.2.191, lock_api 0.5.0, log 0.4.34, logos 0.16.1, logos-codegen 0.16.1, logos-derive 0.16.1, nohash-hasher 0.2.0, num-bigint 0.5.1, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, oxc_index 5.0.1, parking_lot 0.13.0, parking_lot_core 0.10.0, percent-encoding 2.3.2, pin-project-lite 0.2.17, proc-macro2 1.0.107, psm 0.1.32, quote 1.0.47, rand_core 0.6.4, rand_xoshiro 0.6.0, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11, rustc-hash 2.1.3, rustversion 1.0.23, ryu-js 1.0.4, scopeguard 1.2.0, self_cell 1.3.0, semver 1.0.28, seq-macro 0.3.6, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, siphasher 1.0.4, smallvec 1.16.4, smol_str 0.3.7, stacker 0.1.25, static_assertions 1.1.0, syn 2.0.119, syn 3.0.9, thiserror 2.0.21, thiserror-impl 2.0.21, triomphe 0.1.17, typenum 1.20.1, unicode-id-start 1.5.0, unicode-ident 1.0.27, unicode-linebreak 0.1.5, unicode-segmentation 1.13.3, unicode-width 0.2.3, unicode-xid 0.2.6, windows-link 0.2.1, windows-sys 0.61.2, murmur2 0.1.0
+Packages: allocator-api2 0.2.21, bit-set 0.8.0, bit-vec 0.8.0, bitflags 2.13.2, bytecount 0.6.9, cfg-if 1.0.5, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, ctor 1.0.13, dtoa 1.0.10, dupe 0.9.1, dupe_derive 0.9.1, either 1.19.0, encoding_rs 0.8.35, equivalent 1.0.3, fastrand 2.3.0, fnv 1.0.7, futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, hashbrown 0.17.1, indexmap 2.14.2, itertools 0.15.0, itoa 1.0.18, libc 0.2.191, lock_api 0.5.0, log 0.4.34, logos 0.16.1, logos-codegen 0.16.1, logos-derive 0.16.1, nohash-hasher 0.2.0, num-bigint 0.5.1, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, oxc_index 5.0.1, parking_lot 0.13.0, parking_lot_core 0.10.0, percent-encoding 2.3.2, pin-project-lite 0.2.17, proc-macro2 1.0.107, psm 0.1.32, quote 1.0.47, rand_core 0.6.4, rand_xoshiro 0.6.0, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11, rustc-hash 2.1.3, rustversion 1.0.23, ryu-js 1.0.4, scopeguard 1.2.0, self_cell 1.3.0, semver 1.0.28, seq-macro 0.3.6, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, siphasher 1.0.4, smallvec 1.16.4, smol_str 0.3.7, stacker 0.1.25, static_assertions 1.1.0, syn 2.0.119, syn 3.0.9, thiserror 2.0.21, thiserror-impl 2.0.21, triomphe 0.1.17, typenum 1.20.1, unicode-id-start 1.5.0, unicode-ident 1.0.27, unicode-linebreak 0.1.5, unicode-segmentation 1.13.3, unicode-width 0.2.3, unicode-xid 0.2.6, windows-link 0.2.1, windows-sys 0.61.2, murmur2 0.1.0
 
 ```text
                               Apache License
@@ -554,7 +543,7 @@ windows-link 0.2.1, windows-sys 0.61.2:
      Copyright (c) Microsoft Corporation.
 ```
 
-## Text d89f3ef2
+## Text f30e836c
 
 Packages: stylex_constants 0.19.2, stylex_css 0.19.2, stylex_css_parser 0.19.2, stylex_enums 0.19.2, stylex_macros 0.19.2, stylex_regex 0.19.2, stylex_structures 0.19.2, stylex_stylesheet 0.19.2, stylex_types 0.19.2, stylex_utils 0.19.2, stylex_value 0.19.2
 
@@ -579,11 +568,10 @@ implementation follow Meta's structure to match it exactly.
 
 - **Upstream:** <https://github.com/necolas/styleq>
 - **Copyright (c) Nicolas Gallagher**
-- **Licence:** MIT, text at
-  [crates/stylex-styleq/LICENSE](./crates/stylex-styleq/LICENSE)
+- **Licence:** MIT, text at [LICENSE-styleq](./LICENSE-styleq)
 
-[`crates/stylex-styleq`](./crates/stylex-styleq) is a Rust port of the class-name
-merger the StyleX runtime uses.
+`styleq` in `crates/stylex_oxc/src/api/props.rs` follows the class-name merger the
+StyleX runtime uses.
 
 ## postcss-value-parser
 
@@ -1502,75 +1490,6 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## Text b7d59a24
-
-Packages: escape-simd 0.1.1, json-escape-simd 3.1.3
-
-```text
-escape-simd licensing and attribution
-====================================
-
-Original contributions to this project are licensed under the MIT license in
-LICENSE. Portions derived from sonic-rs and sonic-simd remain licensed under
-Apache-2.0, reproduced in LICENSE-APACHE. The MIT license does not replace the
-Apache-2.0 terms for those portions. The escape-simd package therefore declares
-"MIT AND Apache-2.0", not a choice between the two licenses.
-
-The json-escape-simd and html-escape-simd facade source files are MIT-licensed.
-Their escape-simd dependency contains the Apache-2.0 portions described below;
-the license texts and this notice accompany all three packages.
-
-sonic-rs and sonic-simd
-----------------------
-
-Upstream: https://github.com/cloudwego/sonic-rs
-Reference: v0.5.5, resolving to commit
-41ae6e8a5962da26eab34432d1412f35ea6d199e
-Upstream package authors: Volo Team <volo@cloudwego.io>
-
-Immutable source and license references:
-https://github.com/cloudwego/sonic-rs/blob/41ae6e8a5962da26eab34432d1412f35ea6d199e/src/util/string.rs
-https://github.com/cloudwego/sonic-rs/tree/41ae6e8a5962da26eab34432d1412f35ea6d199e/sonic-simd/src
-https://github.com/cloudwego/sonic-rs/blob/41ae6e8a5962da26eab34432d1412f35ea6d199e/LICENSE
-https://github.com/cloudwego/sonic-rs/blob/41ae6e8a5962da26eab34432d1412f35ea6d199e/sonic-simd/LICENSE
-
-The upstream tree at this commit has no NOTICE file. This is an attribution
-and modification notice added by escape-simd, not an upstream NOTICE file.
-The cited source files have no individual copyright notices; no upstream
-copyright owner or year is inferred here.
-
-In the escape-simd crate (crates/escape-simd in the repository):
-- src/lib.rs contains the JSON escape tables from src/util/string.rs.
-- src/simd/util.rs adapts escape_unchecked and check_cross_page from that file.
-- The format_string kernels in src/simd/{avx2,avx512,neon,sse2,v128}.rs adapt
-  its string-escaping algorithm.
-- src/simd/{bits,traits,avx2,neon,sse2,v128}.rs adapt the corresponding
-  sonic-simd modules; src/simd/mod.rs adapts sonic-simd/src/lib.rs.
-  The ARM bitmask references in bits.rs and neon.rs are retained in the source.
-
-These files were modified by escape-simd contributors: the escaping routines
-were extracted from the JSON parser, SIMD selection was changed to runtime
-dispatch, the SIMD interface was reduced, and architecture-specific kernels
-were split and optimized (including AVX-512). Buffer handling and explicit
-unsafe blocks were adapted, endian handling was corrected, and shared kernels
-were extended with feature-gated HTML escaping. File headers identify the
-relevant source and changes. These are modified derivatives, not unmodified
-copies of the upstream files.
-
-json-escape-simd 3.0.2
----------------------
-
-The same upstream attribution applies to the borrowed portions in src/lib.rs
-and src/simd/*.rs of json-escape-simd 3.0.2, before the workspace split:
-https://github.com/napi-rs/escape-simd/tree/a7eb4e70c5dc007ec618c53914e3301a0c159af7
-
-The original 3.0.2 crate archive has SHA256
-35e770254dd7802184595b1d30da2a15cb72569e2aca2b177aef8d22eac8a693.
-Its manifests declare MIT, but its 15 files omit the license texts and notices.
-These files supply the missing notices; they do not change that already
-published archive or relicense the upstream portions.
-```
-
 ## Text fbe36b2f
 
 Packages: rand_core 0.6.4, rand_xoshiro 0.6.0
@@ -1972,80 +1891,6 @@ foldhash 0.2.0:
   Copyright (c) 2024 Orson Peters
 ```
 
-## Text 4794d0bd
-
-Packages: json-escape-simd 3.1.3
-
-```text
-Benchmark-only third-party code
-
-mod.rs adapts escape_json_string, escape tables and hexadecimal pairs from
-oxc-sourcemap commit e533e6ca4d08c538d8d4df74eacd29437851591f:
-https://github.com/oxc-project/oxc-sourcemap/blob/e533e6ca4d08c538d8d4df74eacd29437851591f/src/encode.rs#L331
-
-That source credits serde_json commit d12e943590208da738c092db92c34b39796a2538:
-https://github.com/serde-rs/json/blob/d12e943590208da738c092db92c34b39796a2538/src/ser.rs#L2079
-
-Modified by escape-simd contributors to expose escape_generic and escape_inner
-for benchmarks. These benchmark files are not included in the published crate.
-
-oxc-sourcemap license at the referenced commit:
-----------------------------------------------
-MIT License
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-serde_json MIT license at the referenced commit:
------------------------------------------------
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-Copyright notices:
-
-```text
-json-escape-simd 3.1.3:
-  Copyright (c) 2024-present VoidZero Inc. & Contributors
-  Copyright (c) 2023 Boshen
-```
-
 ## Text 4829cc8e
 
 Packages: libloading 0.9.0
@@ -2412,49 +2257,6 @@ Copyright notices:
 regex-syntax 0.8.11:
   Copyright © 1991-2018 Unicode, Inc. All rights reserved.
   Distributed under the Terms of Use in http://www.unicode.org/copyright.html.
-```
-
-## Text 8a355c16
-
-Packages: oxc_sourcemap 9.0.0
-
-```text
-Some rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-    * Redistributions of source code must retain the above copyright
-      notice, this list of conditions and the following disclaimer.
-
-    * Redistributions in binary form must reproduce the above
-      copyright notice, this list of conditions and the following
-      disclaimer in the documentation and/or other materials provided
-      with the distribution.
-
-    * The names of the contributors may not be used to endorse or
-      promote products derived from this software without specific
-      prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-Copyright notices:
-
-```text
-oxc_sourcemap 9.0.0:
-  Copyright (c) 2016 by Armin Ronacher.
 ```
 
 ## Text db11fec9

@@ -131,6 +131,9 @@ pub struct Eval<'s, 'p, 'a> {
   id: u32,
   /// Babel's `disableImports` (props, defineConsts): imported names are not evaluated.
   pub disable_imports: bool,
+  /// The expression is a position-less clone in Babel (`Cx::unpositioned`): no
+  /// used-before-declaration check.
+  pub positionless: bool,
   /// defineVars evaluates `stylex.types.color(v)` calls (inside function values a call made).
   pub types_calls: bool,
   /// Nodes whose evaluation failed in the current Babel `evaluate()` call. Babel's `seen` map
@@ -464,6 +467,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       activations: 0,
       id: EVAL_IDS.fetch_add(1, Ordering::Relaxed),
       disable_imports: false,
+      positionless: false,
       types_calls: false,
       failed: vec![],
       api: "create",
@@ -1041,7 +1045,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     if b.violated || b.mutated {
       return self.fail(NON_CONSTANT, Some(b.decl));
     }
-    if pos < b.decl.1 {
+    if pos < b.decl.1 && !self.positionless {
       return self.fail(USED_BEFORE_DECLARATION, Some(b.decl));
     }
     if matches!(name, "undefined" | "Infinity" | "NaN") {

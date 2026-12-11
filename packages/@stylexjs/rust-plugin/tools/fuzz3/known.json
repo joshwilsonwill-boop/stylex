@@ -167,6 +167,20 @@
     "dropPlugin": "next/babel"
   },
   {
+    "id": "error-order-other-plugin-first",
+    "note": "(same item) a JSX namespace tag (<svg:rect>) with several JSX transforms in the pass",
+    "pipelineOnly": true,
+    "onlyKind": [
+      "error-text",
+      "error-position"
+    ],
+    "rewrite": [
+      "(</?)\\w+:(\\w+)",
+      "g",
+      "$1$2"
+    ]
+  },
+  {
     "id": "import-order-plugin-helpers",
     "note": "(same item) helpers of the JSX source and class properties transforms",
     "pipelineOnly": true,

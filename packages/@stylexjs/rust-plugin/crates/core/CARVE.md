@@ -8,7 +8,7 @@ to drop SWC.
 ## Unchanged (byte-identical sources)
 
 `postcss-value-parser`, `stylex-constants`, `stylex-css` (see "Changes after the carve"), `stylex-macros`,
-`stylex-path-resolver`, `stylex-regex`, `stylex-styleq`, `stylex-types`.
+`stylex-regex`, `stylex-types`.
 Manifests only: unused `swc_malloc` and `criterion` dev-dependencies dropped (they served the
 upstream benches, which were never vendored).
 
@@ -47,6 +47,17 @@ It needed `ryu-js`, which the root crate supplied.
   and `core_stylex_options_test.rs` (`Expr` -> `Value`), `plugin_pass_test.rs`,
   `uid_generator_test.rs` (`generate_ident().sym` -> `generate()`), and the 77 media-query
   transform tests (mini AST).
+
+## Changes after the carve (cleanup)
+
+- Dead code (2026-12-10). Public items no crate in the workspace referenced were deleted:
+  unused constants and message builders in `stylex-constants`, the unused enums and structs from
+  rows 5 to 8 above (their files are gone), unused helpers in `stylex-macros`, `stylex-types`,
+  `stylex-structures`, `stylex-utils`, `stylex-regex` and `stylex-value`. No behavior changed.
+- Unused crates (2026-12-10). `stylex-core`, `stylex-path-resolver` and `stylex-styleq` were
+  deleted with their tests and fixtures. The addon never depended on them: `stylex_oxc` calls
+  the other core crates directly, resolves paths in `resolve.rs` and merges in `api/props.rs`.
+  styleq's license moved to `LICENSE-styleq`.
 
 ## Changes after the carve (perf)
 

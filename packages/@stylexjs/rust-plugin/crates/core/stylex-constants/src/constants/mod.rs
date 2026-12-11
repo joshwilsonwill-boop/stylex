@@ -12,7 +12,6 @@ pub mod number_properties;
 pub mod priorities;
 pub mod shorthands_of_longhands;
 pub mod shorthands_of_shorthands;
-pub mod time_units;
 pub mod unitless_number_properties;
 
 #[cfg(test)]

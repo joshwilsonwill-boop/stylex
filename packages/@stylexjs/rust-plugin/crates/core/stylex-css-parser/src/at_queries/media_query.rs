@@ -245,7 +245,6 @@ impl Display for MediaOrRules {
 
 /// All media query rules for CSS media queries
 #[derive(Debug, Clone, PartialEq)]
-#[allow(dead_code)]
 pub enum MediaQueryRule {
   MediaKeyword(MediaKeyword),
   WordRule(MediaWordRule),

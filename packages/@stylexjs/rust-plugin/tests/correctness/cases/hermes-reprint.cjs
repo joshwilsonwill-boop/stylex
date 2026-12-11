@@ -75,4 +75,23 @@ cases['jsx-member-object'] = (_c, { which }) => run(which, `// @flow\n${S}const 
 cases['flow-types-without-pragma'] = (_c, { which }) => run(which, `import type {X} from './x';\n${S}${C}`);
 const spaced = H + 'export function F() {\n  return (\n    <div {...stylex.props(styles.a)}>\n      <i />\n      {1}\n      <b>\n        x\n      </b>\n    </div>\n  );\n}\n';
 cases['children-without-space-from-earlier-plugin'] = (_compile, { which }) => run(which, spaced, [dropJsxSpace]);
+// flow-strip-types after StyleX removes a type-only StyleX import before Babel names the sx
+// import, also when js/babel.js compiles a reprint (component syntax).
+cases['type-import-stripped-sx-binding'] = (_compile, { which }) => {
+  const plugin = which === 'babel' ? real.default ?? real : oxsBabel;
+  const code = 'import type { StyleXStyles } from "@stylexjs/stylex";\nexport component C(...props: Props) {\n  return <div sx={props.s} />;\n}\n';
+  return babel.transformSync(code, { filename: '/app/src/a.js', babelrc: false, configFile: false, plugins: [hermes, [plugin, { sxPropName: 'sx' }], flowStrip] }).code;
+};
+// A plugin before StyleX adds an import at Program enter (react-strict-dom's runtime), so the
+// adapter compiles a reprint: the file header stays on its own lines, not the import's.
+const addImport = ({ types: t }) => ({
+  visitor: {
+    Program: {
+      enter(path) {
+        path.unshiftContainer('body', t.importDeclaration([t.importSpecifier(path.scope.generateUidIdentifier('merge'), t.identifier('merge'))], t.stringLiteral('react-strict-dom/runtime')));
+      },
+    },
+  },
+});
+cases['header-after-import-added-first'] = (_compile, { which }) => run(which, '/**\n * Copyright\n *\n * header\n */\n\nimport * as stylex from "@stylexjs/stylex";\nconst s = stylex.create({ a: { color: "red" } });\nexport const p = stylex.props(s.a);\n', [addImport]);
 module.exports = cases;

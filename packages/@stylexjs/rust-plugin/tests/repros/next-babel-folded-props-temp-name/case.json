@@ -1,0 +1,22 @@
+{
+  "note": "next/babel transforms `stylex.props(...).className ?? \"\"` with a temp named after the expression: Babel names it _stylex$props$classNa, through js/babel.js it is named after the adapter`s placeholder for the folded call (_oxs_folded_props__$), an internal name in user output. vjeux/video-editor ColorPickerThumb.tsx in the next-prod setup",
+  "filename": "$ROOT/src/T.tsx",
+  "syntax": "tsx",
+  "options": {
+    "runtimeInjection": false,
+    "enableInlinedConditionalMerge": true,
+    "treeshakeCompensation": true
+  },
+  "files": [],
+  "pipeline": {
+    "plugins": [],
+    "presets": [
+      [
+        "next/babel",
+        {}
+      ]
+    ],
+    "stylexAt": 0
+  },
+  "code": "import * as stylex from \"@stylexjs/stylex\";\nconst styles = stylex.create({\n  a: { color: \"red\" },\n  b: { top: \"50%\" },\n});\nexport function T({ b }) {\n  return stylex.props(styles.a, b && styles.b).className ?? \"\";\n}\n"
+}

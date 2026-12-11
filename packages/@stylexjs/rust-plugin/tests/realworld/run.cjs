@@ -20,6 +20,11 @@
 //           be built (packages/@stylexjs/babel-plugin/lib) and so must the unplugin.
 // --twice   build each side twice, to find files that differ between two identical builds
 //           (timestamps, ids, render timing); those are reported apart as unstable.
+// --apps-config FILE  more apps, as JSON {name: {dir, prod: {cmd, out}, dev: ...}} with dir
+//           absolute (app trees outside the repo, with their own node_modules).
+// --pin     the Babel builds load this checkout's Babel plugin too (an app's own installed
+//           @stylexjs/babel-plugin is a different version), so both sides differ only in the
+//           compiler. On by default with --apps-config.
 // --build-deps  build the StyleX packages the examples load (the unplugin) when their lib/ is
 //           missing, as in a fresh checkout.
 // --keep    where the outputs are copied (default: a temp directory), as
@@ -62,6 +67,8 @@ const APPS = {
   docs: { dir: 'packages/docs', prod: { cmd: ['yarn', '-s', 'build'], out: ['dist'] } },
 };
 const CACHES = ['node_modules/.cache', 'node_modules/.vite', '.next', '.vite'];
+if (opt('--apps-config', null)) Object.assign(APPS, JSON.parse(fs.readFileSync(path.resolve(opt('--apps-config', null)), 'utf8')));
+const pin = args.includes('--pin') || Boolean(opt('--apps-config', null));
 
 const realPlugin = path.join(REPO, 'packages/@stylexjs/babel-plugin/lib/index.js');
 const shimFile = path.join(keep, 'stylex-rust-shim.cjs');
@@ -81,6 +88,8 @@ plugin.default = plugin;
 module.exports = plugin;
 `,
 );
+const babelShim = path.join(keep, 'stylex-babel-shim.cjs');
+fs.writeFileSync(babelShim, `'use strict';\n// tests/realworld/run.cjs --pin: this checkout's Babel plugin for the Babel builds.\nmodule.exports = require(${JSON.stringify(realPlugin)});\n`);
 const preload = `--require ${path.join(__dirname, 'hook.cjs')} --import ${path.join(__dirname, 'hook.mjs')}`;
 
 function walk(dir, base = dir, out = new Map()) {
@@ -94,7 +103,7 @@ function walk(dir, base = dir, out = new Map()) {
 }
 
 function build(app, mode, impl, tag = impl) {
-  const dir = path.join(REPO, APPS[app].dir || path.join('examples', `example-${app}`));
+  const dir = path.resolve(REPO, APPS[app].dir || path.join('examples', `example-${app}`));
   const spec = APPS[app][mode];
   for (const o of [...spec.out, ...CACHES]) fs.rmSync(path.join(dir, o), { recursive: true, force: true });
   // Builds that rewrite tracked files (next build edits tsconfig.json) get them back.
@@ -107,7 +116,7 @@ function build(app, mode, impl, tag = impl) {
     cwd: dir,
     encoding: 'utf8',
     timeout: 900000,
-    env: { ...process.env, ...(impl === 'rust' ? { STYLEX_REALWORLD_SHIM: shimFile, NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} ${preload}`.trim() } : {}), NEXT_TELEMETRY_DISABLED: '1', CI: '1', NODE_ENV: mode === 'dev' ? 'development' : 'production', BROWSERSLIST_IGNORE_OLD_DATA: '1' },
+    env: { ...process.env, ...(impl === 'rust' || pin ? { STYLEX_REALWORLD_SHIM: impl === 'rust' ? shimFile : babelShim, NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} ${preload}`.trim() } : {}), NEXT_TELEMETRY_DISABLED: '1', CI: '1', NODE_ENV: mode === 'dev' ? 'development' : 'production', BROWSERSLIST_IGNORE_OLD_DATA: '1' },
   });
   // a rust build that never loaded the shim compiled with the Babel plugin: a failure
   if (impl === 'rust' && r.status === 0 && !fs.existsSync(loads)) r.status = 'shim not loaded';
@@ -216,43 +225,67 @@ const apps = (opt('--apps', null) || Object.keys(APPS).join(',')).split(',');
 const modes = (opt('--modes', 'prod,dev')).split(',');
 const twice = args.includes('--twice');
 const summary = { repo: path.basename(REPO), keep, apps: {} };
+// One build at a time per app directory: app trees outside the repo are shared between
+// checkouts. A lock older than 20 minutes is stale.
+function lock(dir) {
+  const l = path.join(dir, '.realworld-lock');
+  for (;;) {
+    try {
+      fs.mkdirSync(l);
+      return () => fs.rmSync(l, { recursive: true, force: true });
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      try {
+        if (Date.now() - fs.statSync(l).mtimeMs > 20 * 60000) fs.rmSync(l, { recursive: true, force: true });
+      } catch {}
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    }
+  }
+}
+
 let bad = 0;
 {
   for (const app of apps) {
-    for (const mode of modes) {
-      if (!APPS[app] || !APPS[app][mode]) continue;
-      const runs = { babel: build(app, mode, 'babel'), rust: build(app, mode, 'rust') };
-      if (twice) {
-        runs.babel2 = build(app, mode, 'babel', 'babel2');
-        runs.rust2 = build(app, mode, 'rust', 'rust2');
-      }
-      const entry = { babel: { status: runs.babel.status, seconds: runs.babel.seconds }, rust: { status: runs.rust.status, seconds: runs.rust.seconds } };
-      if (runs.babel.status !== 0 || runs.rust.status !== 0) {
-        entry.failed = runs.babel.status !== 0 ? 'babel' : 'rust';
-        entry.log = runs[entry.failed].log;
-        bad++;
-      } else {
-        const c = compare(runs.babel.dest, runs.rust.dest, runs.babel.buildId, runs.rust.buildId);
+    if (!APPS[app]) continue;
+    const unlock = lock(path.resolve(REPO, APPS[app].dir || path.join('examples', `example-${app}`)));
+    try {
+      for (const mode of modes) {
+        if (!APPS[app] || !APPS[app][mode]) continue;
+        const runs = { babel: build(app, mode, 'babel'), rust: build(app, mode, 'rust') };
         if (twice) {
-          const noisy = new Set();
-          for (const [x, y] of [['babel', 'babel2'], ['rust', 'rust2']]) {
-            const noise = compare(runs[x].dest, runs[y].dest, runs[x].buildId, runs[y].buildId);
-            for (const f of [...noise.differ.map((d) => d.file), ...noise.reordered, ...noise.onlyA, ...noise.onlyB]) noisy.add(f);
-          }
-          entry.unstable = [...noisy];
-          c.differ = c.differ.filter((d) => !noisy.has(d.file));
-          c.onlyA = c.onlyA.filter((f) => !noisy.has(f));
-          c.onlyB = c.onlyB.filter((f) => !noisy.has(f));
+          runs.babel2 = build(app, mode, 'babel', 'babel2');
+          runs.rust2 = build(app, mode, 'rust', 'rust2');
         }
-        Object.assign(entry, c);
-        if (c.differ.length || c.onlyA.length || c.onlyB.length) bad++;
+        const entry = { babel: { status: runs.babel.status, seconds: runs.babel.seconds }, rust: { status: runs.rust.status, seconds: runs.rust.seconds } };
+        if (runs.babel.status !== 0 || runs.rust.status !== 0) {
+          entry.failed = runs.babel.status !== 0 ? 'babel' : 'rust';
+          entry.log = runs[entry.failed].log;
+          bad++;
+        } else {
+          const c = compare(runs.babel.dest, runs.rust.dest, runs.babel.buildId, runs.rust.buildId);
+          if (twice) {
+            const noisy = new Set();
+            for (const [x, y] of [['babel', 'babel2'], ['rust', 'rust2']]) {
+              const noise = compare(runs[x].dest, runs[y].dest, runs[x].buildId, runs[y].buildId);
+              for (const f of [...noise.differ.map((d) => d.file), ...noise.reordered, ...noise.onlyA, ...noise.onlyB]) noisy.add(f);
+            }
+            entry.unstable = [...noisy];
+            c.differ = c.differ.filter((d) => !noisy.has(d.file));
+            c.onlyA = c.onlyA.filter((f) => !noisy.has(f));
+            c.onlyB = c.onlyB.filter((f) => !noisy.has(f));
+          }
+          Object.assign(entry, c);
+          if (c.differ.length || c.onlyA.length || c.onlyB.length) bad++;
+        }
+        summary.apps[`${app} ${mode}`] = entry;
+        const line = entry.failed
+          ? `FAILED (${entry.failed} build exit ${runs[entry.failed].status})`
+          : `${entry.same}/${entry.files} files identical${entry.differ.length ? `, ${entry.differ.length} differ` : ''}${entry.onlyA.length + entry.onlyB.length ? `, ${entry.onlyA.length + entry.onlyB.length} only in one` : ''}${entry.reordered && entry.reordered.length ? `, ${entry.reordered.length} reordered` : ''}${entry.unstable && entry.unstable.length ? `, ${entry.unstable.length} unstable` : ''}`;
+        console.log(`${app} ${mode}: ${line} (babel ${entry.babel.seconds.toFixed(1)} s, rust ${entry.rust.seconds.toFixed(1)} s)`);
+        for (const d of (entry.differ || []).slice(0, 3)) console.log(`  ${d.file} @${d.at}\n    babel: ${d.babel}\n    rust:  ${d.rust}`);
       }
-      summary.apps[`${app} ${mode}`] = entry;
-      const line = entry.failed
-        ? `FAILED (${entry.failed} build exit ${runs[entry.failed].status})`
-        : `${entry.same}/${entry.files} files identical${entry.differ.length ? `, ${entry.differ.length} differ` : ''}${entry.onlyA.length + entry.onlyB.length ? `, ${entry.onlyA.length + entry.onlyB.length} only in one` : ''}${entry.reordered && entry.reordered.length ? `, ${entry.reordered.length} reordered` : ''}${entry.unstable && entry.unstable.length ? `, ${entry.unstable.length} unstable` : ''}`;
-      console.log(`${app} ${mode}: ${line} (babel ${entry.babel.seconds.toFixed(1)} s, rust ${entry.rust.seconds.toFixed(1)} s)`);
-      for (const d of (entry.differ || []).slice(0, 3)) console.log(`  ${d.file} @${d.at}\n    babel: ${d.babel}\n    rust:  ${d.rust}`);
+    } finally {
+      unlock();
     }
   }
 }
