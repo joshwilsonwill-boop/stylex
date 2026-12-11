@@ -77,7 +77,8 @@ function mayBeEdited(state) {
       before = false;
       continue;
     }
-    if (plugin.pre != null) return true;
+    // babel-plugin-syntax-hermes-parser's `pre` only resets its parser options.
+    if (plugin.pre != null && plugin.key !== 'syntax-hermes-parser') return true;
     if (before && hasProgramEnter(plugin)) return true;
   }
   return false;
@@ -120,6 +121,11 @@ function pluginName(p) {
   return Array.isArray(p) ? p[0] : p;
 }
 
+const parserOptsOf = (file) => file.opts.parserOpts || {};
+const sourceTypeOf = (file) => parserOptsOf(file).sourceType ?? file.opts.sourceType ?? 'module';
+// A plugin with a parserOverride (babel-plugin-syntax-hermes-parser) parses the file.
+const parserOverrides = (file) => (file.opts.plugins || []).filter((p) => p != null && typeof p.parserOverride === 'function');
+
 // The parser plugins for compiled text. A parserOverride (hermes-parser) leaves parserOpts.plugins
 // empty, and hermes-parser reads every file as Flow, so then it is Flow throughout. Flow with
 // `all` too in a Flow file with an @flow comment: Babel's Flow plugin needs that comment first to
@@ -127,14 +133,14 @@ function pluginName(p) {
 // JSX: a caller that shares one parserOpts between files (the StyleX PostCSS plugin) can lose
 // `jsx` there.
 function parserPlugins(file) {
-  const plugins = [...((file.opts.parserOpts || {}).plugins || [])];
+  const plugins = [...(parserOptsOf(file).plugins || [])];
   const names = plugins.map(pluginName);
   if (names.includes('typescript')) {
     if (!names.includes('jsx') && /\.tsx$/.test(file.opts.filename || '')) plugins.push('jsx');
     return plugins;
   }
   if (!names.includes('jsx')) plugins.push('jsx');
-  const hermes = (file.opts.plugins || []).some((p) => p != null && typeof p.parserOverride === 'function');
+  const hermes = parserOverrides(file).length > 0;
   if (hermes || (names.includes('flow') && /@flow\b/.test(file.code))) {
     const i = plugins.findIndex((p) => pluginName(p) === 'flow');
     const flow = ['flow', { ...(i >= 0 && Array.isArray(plugins[i]) ? plugins[i][1] : {}), all: true }];
@@ -146,9 +152,9 @@ function parserPlugins(file) {
 
 function parserOptions(file, plugins) {
   return {
-    ...(file.opts.parserOpts || {}),
+    ...parserOptsOf(file),
     plugins,
-    sourceType: (file.opts.parserOpts || {}).sourceType ?? file.opts.sourceType ?? 'module',
+    sourceType: sourceTypeOf(file),
     tokens: false,
   };
 }
@@ -173,14 +179,13 @@ function snippetOptions(plugins, sourceType) {
 // The file's text parsed again with its own parser (for the "did an earlier plugin edit" check).
 function parseOriginal(file) {
   const { parser } = babelDeps();
-  for (const p of file.opts.plugins || []) {
-    if (p == null || typeof p.parserOverride !== 'function') continue;
+  for (const p of parserOverrides(file)) {
     try {
-      const ast = p.parserOverride(file.code, file.opts.parserOpts || {}, parser.parse);
+      const ast = p.parserOverride(file.code, parserOptsOf(file), parser.parse);
       if (ast != null) return ast;
     } catch {}
   }
-  return parser.parse(file.code, parserOptions(file, (file.opts.parserOpts || {}).plugins || []));
+  return parser.parse(file.code, parserOptions(file, parserOptsOf(file).plugins || []));
 }
 
 // Whole compiled text, with hermes-parser as a last resort (Flow only it reads, such as an
@@ -192,7 +197,7 @@ function parseWhole(code, file) {
   } catch (error) {
     const hermes = hermesParser(file);
     if (hermes == null) throw error;
-    return hermes.parse(code, { babel: true, flow: 'all', sourceType: parserOptions(file, []).sourceType });
+    return hermes.parse(code, { babel: true, flow: 'all', sourceType: sourceTypeOf(file) });
   }
 }
 
@@ -209,11 +214,11 @@ function hermesParser(file) {
   return hermesParserCache;
 }
 
-// Whether hermes-parser parsed the file, by babel-plugin-syntax-hermes-parser's own rule.
-function hermesParsed(file) {
+// babel-plugin-syntax-hermes-parser when it parsed the file (by its own rule), else null.
+function hermesPlugin(file) {
   const plugin = (file.opts.plugins || []).find((p) => p != null && p.key === 'syntax-hermes-parser');
-  if (plugin == null || /\.tsx?$/.test(file.opts.filename || '')) return false;
-  return !(plugin.options != null && plugin.options.parseLangTypes === 'flow' && !/@flow/.test(file.code));
+  if (plugin == null || /\.tsx?$/.test(file.opts.filename || '')) return null;
+  return plugin.options != null && plugin.options.parseLangTypes === 'flow' && !/@flow/.test(file.code) ? null : plugin;
 }
 
 // ---------------------------------------------------------------- the compiler's edits
@@ -276,6 +281,15 @@ function visitorKeys(node) {
 
 let babelTypes;
 
+function forEachChild(n, fn) {
+  for (const key of visitorKeys(n)) {
+    const v = n[key];
+    if (Array.isArray(v)) {
+      for (const c of v) if (c != null && typeof c.type === 'string') fn(c);
+    } else if (v != null && typeof v.type === 'string') fn(v);
+  }
+}
+
 // Whether a child node holds the edit: an insertion only strictly inside it, so an insertion
 // between statements belongs to their list.
 function holds(n, s, e) {
@@ -335,20 +349,17 @@ function parseSlot(path, text, snippet) {
   const { parser } = babelDeps();
   const t = babelTypes;
   const node = path.node;
-  const opts = snippet;
-  const parseExpression = (code) => parser.parseExpression(code, opts);
+  const parseExpression = (code) => parser.parseExpression(code, snippet);
   if (t.isStatement(node)) {
     const nodes = parseStatements(text, snippet);
     if (path.listKey == null && nodes.length !== 1) return null;
     return { nodes, offset: 0 };
   }
-  if (t.isExpression(node) && !t.isJSXEmptyExpression(node)) {
-    // The `;` the compiler puts before a replacement that starts a statement.
-    const lead = text.match(/^\s*;/);
-    const offset = lead ? lead[0].length : 0;
+  if (isExpressionSlot(node)) {
+    const offset = leadLength(text);
     return { nodes: [parseExpression(text.slice(offset))], offset };
   }
-  if (t.isJSXAttribute(node) || t.isJSXSpreadAttribute(node)) {
+  if (isAttribute(node)) {
     const prefix = '<x ';
     try {
       return { nodes: parseExpression(`${prefix}${text} />`).openingElement.attributes, offset: -prefix.length };
@@ -369,10 +380,21 @@ function parseSlot(path, text, snippet) {
   }
   if (t.isVariableDeclarator(node)) {
     const prefix = 'var ';
-    return { nodes: parser.parse(`${prefix}${text};`, opts).program.body[0].declarations, offset: -prefix.length };
+    return { nodes: parser.parse(`${prefix}${text};`, snippet).program.body[0].declarations, offset: -prefix.length };
   }
   return null;
 }
+
+// The length of the `;` (and space before it) the compiler puts before a replacement that starts
+// a statement.
+function leadLength(text) {
+  const lead = text.match(/^\s*;/);
+  return lead ? lead[0].length : 0;
+}
+
+const isAttribute = (node) => babelTypes.isJSXAttribute(node) || babelTypes.isJSXSpreadAttribute(node);
+// An expression the compiler's text can replace (not the empty expression of `{}` in JSX).
+const isExpressionSlot = (node) => babelTypes.isExpression(node) && !babelTypes.isJSXEmptyExpression(node);
 
 // `a="x\"y"` as `a={"x\"y"}`.
 function jsStringAttributes(text) {
@@ -400,12 +422,7 @@ function indexNodes(root, runs) {
     const list = byStart.get(n.start);
     if (list == null) byStart.set(n.start, [n]);
     else list.push(n);
-    for (const k of visitorKeys(n)) {
-      const v = n[k];
-      if (Array.isArray(v)) {
-        for (const c of v) if (c != null && typeof c.type === 'string') visit(c);
-      } else if (v != null && typeof v.type === 'string') visit(v);
-    }
+    forEachChild(n, visit);
   };
   visit(root);
   return byStart;
@@ -621,17 +638,15 @@ function applyList(listPath, covered, at, nodes) {
 // than its text): `[(a\n), <x b\n/>, ...]`. Each element replaces its node. Nothing is planned
 // when the batch does not parse.
 function planExpressions(groups, source, snippet) {
-  const t = babelTypes;
   const batch = [];
   for (const g of groups) {
     const node = g.path.node;
-    const attribute = t.isJSXAttribute(node) || t.isJSXSpreadAttribute(node);
-    if (g.list || !(attribute || (t.isExpression(node) && !t.isJSXEmptyExpression(node)))) continue;
+    const attribute = isAttribute(node);
+    if (g.list || !(attribute || isExpressionSlot(node))) continue;
     if (node.start == null || node.start > g.edits[0].s || node.end < Math.max(...g.edits.map((ed) => ed.e))) continue;
     const { text, runs } = splice(source, node.start, node.end, g.edits);
-    // The `;` the compiler puts before a replacement that starts a statement.
-    const lead = attribute ? null : text.match(/^\s*;/);
-    batch.push({ g, attribute, text: lead ? text.slice(lead[0].length) : text, runs, lead: lead ? lead[0].length : 0 });
+    const lead = attribute ? 0 : leadLength(text);
+    batch.push({ g, attribute, text: text.slice(lead), runs, lead });
   }
   if (batch.length < 2) return;
   let code = '[';
@@ -702,23 +717,7 @@ function planStatementEdit(programPath, source, from, to, edits, file) {
   const body = programPath.node.body;
   const keys = [];
   for (let i = 0; i < body.length; i++) if (body[i].start != null && from <= body[i].start && body[i].end <= to) keys.push(i);
-  // Each replacement takes as many lines as the text it replaced, so the nodes after it keep
-  // their lines: line breaks after it, or fewer in its generated text (outside source text it
-  // reused, the only place a string can hold one).
-  const lines = (t) => t.split('\n').length - 1;
-  const padEdits = edits.map((ed) => {
-    let missing = lines(source.slice(ed.s, ed.e)) - lines(ed.text);
-    if (missing >= 0) return missing > 0 ? { ...ed, text: ed.text + '\n'.repeat(missing) } : ed;
-    const chars = [...ed.text];
-    for (let i = 0, u = 0; i < chars.length && missing < 0; u += chars[i].length, i++) {
-      if (chars[i] === '\n' && !ed.reused.some(([o, , n]) => o <= u && u < o + n)) {
-        chars[i] = ' ';
-        missing++;
-      }
-    }
-    return { ...ed, text: chars.join('') };
-  });
-  const { text, runs } = splice(source, from, to, padEdits);
+  const { text, runs } = splice(source, from, to, edits.map((ed) => keepLines(source, ed)));
   const padded = source.slice(0, from).replace(/[^\n\r]/g, ' ') + text;
   const nodes = parseFile(padded, file).program.body;
   sameGeneratedNames(keys.map((i) => body[i]), nodes);
@@ -729,18 +728,7 @@ function planStatementEdit(programPath, source, from, to, edits, file) {
     for (const [a, b, src] of shifted) if (a <= i && (end ? i <= b : i < b)) return src + (i - a);
     return null;
   };
-  const starts = [0];
-  for (let i = 0; i < source.length; i++) if (source.charCodeAt(i) === 10) starts.push(i + 1);
-  const position = (index) => {
-    let lo = 0;
-    let hi = starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (starts[mid] <= index) lo = mid;
-      else hi = mid - 1;
-    }
-    return { line: lo + 1, column: index - starts[lo], index };
-  };
+  const position = positionIn(source);
   const place = (n) => {
     const start = n.start == null ? null : toSource(n.start, false);
     if (start == null) return false;
@@ -756,6 +744,39 @@ function planStatementEdit(programPath, source, from, to, edits, file) {
     const paths = keys.map((i) => programPath.get(`body.${i}`));
     for (const q of paths.slice(1).reverse()) q.remove();
     replaceWith(paths[0], adopted);
+  };
+}
+
+// The edit with as many lines as the text it replaces, so the nodes after it keep their lines:
+// line breaks added after it, or taken out of its generated text (outside source text it reused,
+// the only place a string can hold one).
+function keepLines(source, ed) {
+  const lines = (t) => t.split('\n').length - 1;
+  let missing = lines(source.slice(ed.s, ed.e)) - lines(ed.text);
+  if (missing >= 0) return missing > 0 ? { ...ed, text: ed.text + '\n'.repeat(missing) } : ed;
+  const chars = [...ed.text];
+  for (let i = 0, u = 0; i < chars.length && missing < 0; u += chars[i].length, i++) {
+    if (chars[i] === '\n' && !ed.reused.some(([o, , n]) => o <= u && u < o + n)) {
+      chars[i] = ' ';
+      missing++;
+    }
+  }
+  return { ...ed, text: chars.join('') };
+}
+
+// index -> Babel's {line, column, index} in `source`.
+function positionIn(source) {
+  const starts = [0];
+  for (let i = 0; i < source.length; i++) if (source.charCodeAt(i) === 10) starts.push(i + 1);
+  return (index) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= index) lo = mid;
+      else hi = mid - 1;
+    }
+    return { line: lo + 1, column: index - starts[lo], index };
   };
 }
 
@@ -785,9 +806,9 @@ function sameGeneratedNames(before, after) {
 // `code` parsed with the file's own parser (hermes-parser for one, with Flow on throughout: the
 // blanked text has no @flow comment).
 function parseFile(code, file) {
-  const plugin = (file.opts.plugins || []).find((p) => p != null && p.key === 'syntax-hermes-parser');
-  const hermes = plugin != null && hermesParsed(file) ? hermesParser(file) : null;
-  if (hermes != null) return hermes.parse(code, { ...(plugin.options || {}), babel: true, flow: 'all', sourceType: parserOptions(file, []).sourceType });
+  const plugin = hermesPlugin(file);
+  const hermes = plugin != null ? hermesParser(file) : null;
+  if (hermes != null) return hermes.parse(code, { ...(plugin.options || {}), babel: true, flow: 'all', sourceType: sourceTypeOf(file) });
   return babelDeps().parser.parse(code, parserOptions(file, parserPlugins(file)));
 }
 
@@ -820,12 +841,7 @@ function track(paths) {
         const b = scope.getBinding(n.name);
         if (b != null) b.reference(p);
       }
-      for (const k of visitorKeys(n)) {
-        const v = n[k];
-        if (Array.isArray(v)) {
-          for (const c of v) if (c != null && typeof c.type === 'string') walk(c);
-        } else if (v != null && typeof v.type === 'string') walk(v);
-      }
+      forEachChild(n, walk);
     };
     walk(p.node);
   }
@@ -890,13 +906,8 @@ function holdImports(path, names) {
 }
 
 function releaseImports(programPath, stmt) {
-  const body = programPath.get('body');
-  for (let i = body.length - 1; i >= 0; i--) {
-    if (body[i].node === stmt) {
-      body[i].remove();
-      return;
-    }
-  }
+  const held = programPath.get('body').findLast((p) => p.node === stmt);
+  if (held != null) held.remove();
 }
 
 // ---------------------------------------------------------------- errors
@@ -918,16 +929,28 @@ function toBabelError(error, file) {
   return wrapped;
 }
 
+// A lookup of a reprint's mappings: (line, column) in the print -> the last mapping at or before
+// it on its line, or null.
+function mappingAt(mappings) {
+  const byLine = [];
+  for (const m of mappings) if (m.original != null) (byLine[m.generated.line] ??= []).push(m);
+  for (const list of byLine) if (list != null) list.sort((x, y) => x.generated.column - y.generated.column);
+  return (line, column) => {
+    let best = null;
+    for (const m of byLine[line] ?? []) {
+      if (m.generated.column > column) break;
+      best = m;
+    }
+    return best;
+  };
+}
+
 // An error in a reprint, at the file's position its mappings give (none without one).
 function inFile(error, mappings) {
+  const lookup = mappingAt(mappings);
   const at = (loc) => {
-    if (loc == null || typeof loc.line !== 'number') return null;
-    let best = null;
-    for (const m of mappings) {
-      if (m.original == null || m.generated.line !== loc.line || m.generated.column > (loc.column ?? 0)) continue;
-      if (best == null || m.generated.column >= best.generated.column) best = m;
-    }
-    return best == null ? null : { line: best.original.line, column: best.original.column };
+    const m = loc == null || typeof loc.line !== 'number' ? null : lookup(loc.line, loc.column ?? 0);
+    return m == null ? null : { line: m.original.line, column: m.original.column };
   };
   const loc = at(error.loc);
   return { message: error.message, code: error.code, loc, endLoc: loc == null ? null : at(error.endLoc) };
@@ -981,18 +1004,10 @@ function aloneInPass(state) {
 // transform, coverage) and the source map read the file's positions. A node on a line with no
 // mark gets none.
 function toFileLines(program, mappings, source) {
-  const byLine = [];
-  for (const m of mappings) if (m.original != null) (byLine[m.generated.line] ??= []).push(m);
-  for (const list of byLine) if (list != null) list.sort((x, y) => x.generated.column - y.generated.column);
+  const lookup = mappingAt(mappings);
   const lengths = source.split('\n').map((l) => l.length);
   const at = (pos) => {
-    const list = byLine[pos.line];
-    if (list == null) return null;
-    let best = null;
-    for (const m of list) {
-      if (m.generated.column > pos.column) break;
-      best = m;
-    }
+    const best = lookup(pos.line, pos.column);
     if (best == null) return null;
     const line = best.original.line;
     return { ...pos, line, column: Math.min(best.original.column + (pos.column - best.generated.column), lengths[line - 1] ?? 0) };
@@ -1018,6 +1033,46 @@ function swapProgram(path, file, program, comments) {
   file.ast.comments = comments;
 }
 
+// Compiles the program's text (`source`, from sourceOf). Returns the result and the text it
+// compiled, with the print it came from if any. Throws what Babel's plugin would, after the
+// option diagnostics.
+function compileProgram(path, file, options, hermes, source) {
+  let { code, printed } = source;
+  const compile = () => transformInBabel(options, code, file.opts.filename, parserOptsOf(file).plugins, undefined, printed != null ? lineMapOf(printed.rawMappings, options) : undefined);
+  try {
+    try {
+      return { result: compile(), code, printed };
+    } catch (error) {
+      // hermes-parser reads some Flow the compiler's own lowering rejects (a key repeated in
+      // a match pattern): Babel's AST has it lowered already, so its print compiles.
+      if (printed != null || error instanceof HostThrow || !hermes) throw error;
+      const first = [code, printed];
+      ({ code, printed } = printOf(path, file));
+      try {
+        return { result: compile(), code, printed };
+      } catch (again) {
+        // The same error, placed on Babel's AST (hermes-parser's positions), else the first.
+        if (again instanceof HostThrow || String(again.message) !== String(error.message)) {
+          [code, printed] = first;
+          throw error;
+        }
+        throw again;
+      }
+    }
+  } catch (error) {
+    // Babel logs its option diagnostics before it visits the file, so they show even when the
+    // file then throws.
+    let lines = [];
+    try {
+      lines = optionErrors(options);
+    } catch {}
+    for (const line of lines) logError(line);
+    // A callback's throw goes out as thrown. Babel adds the file name.
+    if (error instanceof HostThrow) throw error.value;
+    throw toBabelError(printed == null ? error : inFile(error, printed.rawMappings), file);
+  }
+}
+
 function stylexOxsPlugin(api, rawOptions) {
   babelTypes = api.types;
   return {
@@ -1026,48 +1081,16 @@ function stylexOxsPlugin(api, rawOptions) {
       Program: {
         enter(path, state) {
           const file = state.file;
-          let { code, printed } = sourceOf(path, state);
+          const source = sourceOf(path, state);
           // Babel reads the plugin options for every file, so changes made in place count.
           const options = { ...(state.opts ?? rawOptions ?? {}), __oxsEdits: true };
           // A file Babel parsed as a script (sourceType 'script', or 'unambiguous' without
           // import/export) allows legacy octal literals and `with`: parse it as a script too.
           if (path.node.sourceType === 'script') options.__oxsScript = true;
           // hermes-parser applies no strict-mode or module checks, so neither does the compiler.
-          if (hermesParsed(file)) options.__oxsHermesParsed = true;
-          const compile = () => transformInBabel(options, code, file.opts.filename, (file.opts.parserOpts || {}).plugins, undefined, printed != null ? lineMapOf(printed.rawMappings, options) : undefined);
-          let result;
-          try {
-            try {
-              result = compile();
-            } catch (error) {
-              // hermes-parser reads some Flow the compiler's own lowering rejects (a key repeated in
-              // a match pattern): Babel's AST has it lowered already, so its print compiles.
-              if (printed != null || error instanceof HostThrow || !hermesParsed(file)) throw error;
-              const first = [code, printed];
-              ({ code, printed } = printOf(path, file));
-              try {
-                result = compile();
-              } catch (again) {
-                // The same error, placed on Babel's AST (hermes-parser's positions), else the first.
-                if (again instanceof HostThrow || String(again.message) !== String(error.message)) {
-                  [code, printed] = first;
-                  throw error;
-                }
-                throw again;
-              }
-            }
-          } catch (error) {
-            // Babel logs its option diagnostics before it visits the file, so they show even
-            // when the file then throws.
-            let lines = [];
-            try {
-              lines = optionErrors(options);
-            } catch {}
-            for (const line of lines) logError(line);
-            // A callback's throw goes out as thrown. Babel adds the file name.
-            if (error instanceof HostThrow) throw error.value;
-            throw toBabelError(printed == null ? error : inFile(error, printed.rawMappings), file);
-          }
+          const hermes = hermesPlugin(file) != null;
+          if (hermes) options.__oxsHermesParsed = true;
+          const { result, code, printed } = compileProgram(path, file, options, hermes, source);
           for (const line of result.errors) logError(line);
           for (const w of result.warnings) console.warn(w);
           file.metadata.stylex = result.metadata.stylex;

@@ -70,24 +70,11 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           },
           Ok(Ok(args)) => {
             if args.iter().all(|a| matches!(a, Arg::Style(_))) {
-              let styles: Vec<Option<&Val>> = args
-                .iter()
-                .map(|a| {
-                  if let Arg::Style(s) = a {
-                    s.as_ref()
-                  } else {
-                    None
-                  }
-                })
-                .collect();
+              let styles = style_values(&args);
               match props_val("props", &styles) {
                 // Babel keeps an empty result as a spread.
                 Val::Obj(o) if o.is_empty() => "{...{}}".to_string(),
-                Val::Obj(o) => o
-                  .iter()
-                  .map(|(k, v)| format!("{k}={}", crate::emit::jsx_attr(&attr_text(v))))
-                  .collect::<Vec<_>>()
-                  .join(" "),
+                Val::Obj(o) => jsx_attrs(&o),
                 _ => String::new(),
               }
             } else {
@@ -160,24 +147,11 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       match self.resolve_args(c) {
         Err(e) => self.error = Some(e),
         Ok(Ok(args)) if args.iter().all(|a| matches!(a, Arg::Style(_))) => {
-          let styles: Vec<Option<&Val>> = args
-            .iter()
-            .map(|a| {
-              if let Arg::Style(s) = a {
-                s.as_ref()
-              } else {
-                None
-              }
-            })
-            .collect();
+          let styles = style_values(&args);
           if let Val::Obj(o) = props_val(&kind, &styles)
             && !o.is_empty()
           {
-            let attrs: Vec<String> = o
-              .iter()
-              .map(|(k, v)| format!("{k}={}", crate::emit::jsx_attr(&attr_text(v))))
-              .collect();
-            self.cx.edits.replace(it.span, attrs.join(" "));
+            self.cx.edits.replace(it.span, jsx_attrs(&o));
             return true;
           }
         },
@@ -838,6 +812,25 @@ pub(crate) fn props_val(kind: &str, styles: &[Option<&Val>]) -> Val {
   }
 }
 
+/// The styles of `args`, all `Arg::Style`.
+fn style_values(args: &[Arg]) -> Vec<Option<&Val>> {
+  args
+    .iter()
+    .map(|a| match a {
+      Arg::Style(s) => s.as_ref(),
+      _ => None,
+    })
+    .collect()
+}
+
+/// A props result as JSX attributes: `className="x" style={...}`.
+fn jsx_attrs(o: &Obj) -> String {
+  o.iter()
+    .map(|(k, v)| format!("{k}={}", crate::emit::jsx_attr(&attr_text(v))))
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 pub(crate) fn make_expression(kind: &str, args: &[Arg]) -> String {
   let tests: Vec<&str> = args
     .iter()
@@ -851,16 +844,7 @@ pub(crate) fn make_expression(kind: &str, args: &[Arg]) -> String {
     .collect();
   let mut s = String::new();
   if tests.is_empty() {
-    let styles: Vec<Option<&Val>> = args
-      .iter()
-      .map(|a| {
-        if let Arg::Style(s) = a {
-          s.as_ref()
-        } else {
-          None
-        }
-      })
-      .collect();
+    let styles = style_values(args);
     let v = as_object_literal(props_val(kind, &styles));
     s.push('(');
     to_js(&v, &mut s);

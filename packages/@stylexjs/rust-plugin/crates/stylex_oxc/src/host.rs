@@ -48,7 +48,7 @@ pub fn decode_reply(reply: &str) -> std::result::Result<Val, String> {
         .unwrap_or_else(|| e.to_string()),
     );
   }
-  // js/index.js wraps a result whose strings needed `lone` mapping or hold its range.
+  // js/main.js wraps a result whose strings needed `lone` mapping or hold its range.
   if let Some(m) = j.as_object()
     && let Some(v) = m.get("__oxsStrings")
   {
@@ -232,7 +232,7 @@ pub fn run(code: &str, opts: &Opts) -> std::result::Result<Done, String> {
 
 /// A `defineConsts` value as Babel's metadata keeps it: booleans, null, numbers, strings, objects
 /// and arrays keep their JSON types. NaN and the infinities are tagged (`{"__oxs":"NaN"}`), and
-/// js/index.js turns them back into numbers. Other values (undefined, functions) print as strings.
+/// js/main.js turns them back into numbers. Other values (undefined, functions) print as strings.
 pub fn const_val_json(v: &Val) -> Value {
   match v {
     Val::Num(n) if n.is_nan() => json!({ "__oxs": "NaN" }),
@@ -274,8 +274,8 @@ pub fn rules_json(out: &crate::transform::Output) -> Value {
   )
 }
 
-/// `rules_json` written straight to text, without building a `Value` tree (the napi hot path).
-pub fn rules_text(out: &crate::transform::Output) -> String {
+#[cfg(test)]
+fn rules_text(out: &crate::transform::Output) -> String {
   rules_text_tagged(out).0
 }
 
@@ -284,7 +284,7 @@ const PACK_SEP: char = '\u{0}';
 const PACK_NULL: &str = "\u{1}";
 const PACK_MARK: char = '\u{2}';
 
-/// The rules as one string js/index.js splits instead of parsing JSON (3x faster there):
+/// The rules as one string js/main.js splits instead of parsing JSON (3x faster there):
 /// `\u{2}` then `class \0 ltr \0 rtl \0 priority` per rule, all joined by `\0`, with `\u{1}`
 /// for a null rtl. None when a rule has defineConsts fields, a non-finite priority, or text
 /// with a separator in it. Those use the JSON form.
@@ -328,7 +328,8 @@ pub fn rules_packed(out: &crate::transform::Output) -> Option<String> {
   Some(t)
 }
 
-/// `rules_text`, and whether it holds a tagged non-finite number.
+/// `rules_json` written straight to text, without building a `Value` tree, and whether it holds
+/// a tagged non-finite number.
 pub fn rules_text_tagged(out: &crate::transform::Output) -> (String, bool) {
   let mut tagged = false;
   use std::fmt::Write;
@@ -452,14 +453,14 @@ pub fn output_of(code: &str, done: Done, lone: bool) -> TransformOutput {
 /// JS beats building the nested objects through napi), `map` is source map JSON text.
 #[napi(object)]
 pub struct TransformOutput {
-  /// Strings hold mapped lone surrogates (`stylex_css::utils::lone`). js/index.js maps them back.
+  /// Strings hold mapped lone surrogates (`stylex_css::utils::lone`). js/main.js maps them back.
   pub lone: bool,
-  /// The output code, or None when it equals the input (js/index.js reuses the input string,
+  /// The output code, or None when it equals the input (js/main.js reuses the input string,
   /// which saves a UTF-8 decode and a copy for files without StyleX).
   pub code: Option<String>,
   pub map: Option<String>,
   pub rules: String,
-  /// True when `rules` holds tagged non-finite numbers (`const_val_json`), so js/index.js
+  /// True when `rules` holds tagged non-finite numbers (`const_val_json`), so js/main.js
   /// knows when to parse with a reviver without searching the text.
   pub tagged: bool,
   pub warnings: Vec<String>,
@@ -581,7 +582,7 @@ impl Compiler {
   /// Compiles one file on this JS thread's compiler thread (`compiler_thread`). `call_js` is
   /// `callJs(id, argsJson) -> resultJson`, or undefined. `syntax_hint` is a file name that only
   /// picks the parser dialect of an unnamed file. `prefix` replaces the options'
-  /// `classNamePrefix` for this file (js/index.js shares one compiler between options that
+  /// `classNamePrefix` for this file (js/main.js shares one compiler between options that
   /// differ only there).
   #[napi]
   pub fn transform(
@@ -631,7 +632,7 @@ impl Drop for Compiler {
 }
 
 /// Every built-in the evaluator may call (`String.prototype.isWellFormed`, `Math.f16round`,
-/// ...). js/index.js reports the ones its Node lacks with `setMissingBuiltins` at load.
+/// ...). js/main.js reports the ones its Node lacks with `setMissingBuiltins` at load.
 #[napi(js_name = "builtinNames")]
 pub fn builtin_names() -> Vec<String> {
   crate::builtins::builtin_names()
@@ -714,7 +715,7 @@ pub fn code_cache_write(
 }
 
 #[napi(js_name = "processStylexRules")]
-/// `lone`: rule strings hold mapped lone surrogates (js/index.js, `stylex_css::utils::lone`).
+/// `lone`: rule strings hold mapped lone surrogates (js/main.js, `stylex_css::utils::lone`).
 pub fn process_rules(rules: String, config: Value, lone: Option<bool>) -> Result<String> {
   let prev = stylex_css::utils::lone::set(lone == Some(true));
   let r = process_rules_in(rules, config);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Training run for a profile-guided build (tools/perf/pgo.sh). Compiles every input it is given
+// Training run for a profile-guided build (scripts/build-pgo.cjs). Compiles every input it is given
 // a few times through js/index.js, with and without source maps, and runs processStylexRules on
 // the results. Errors are expected (the suite has error cases) and ignored.
 //

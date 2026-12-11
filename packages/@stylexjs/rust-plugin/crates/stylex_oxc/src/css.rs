@@ -186,7 +186,8 @@ pub enum PreRule {
   Set(Vec<PreRule>),
 }
 
-pub type Computed = Option<(String, Injectable, Vec<String>)>;
+#[cfg(test)]
+type Computed = Option<(String, Injectable, Vec<String>)>;
 
 /// A cached rule without its class name prefix: `None` for a rule that compiles to nothing.
 type CachedRule = Option<std::rc::Rc<Prepared>>;
@@ -340,7 +341,8 @@ impl PreRule {
     }
   }
 
-  pub fn compiled(&self, opts: &Opts) -> Res<Vec<Computed>> {
+  #[cfg(test)]
+  fn compiled(&self, opts: &Opts) -> Res<Vec<Computed>> {
     let mut out = vec![];
     self.compile_into(opts, true, &mut out)?;
     Ok(if out.is_empty() {
@@ -929,8 +931,7 @@ pub fn first_that_works(args: Vec<Val>) -> Val {
 }
 
 // ---------------------------------------------------------------- last media query wins
-// Adapted from the previous version's `stylex-css-parser/src/at_queries/media_query_transform.rs`, which
-// is typed over SWC `KeyValueProp`s; this version walks `Val` objects instead.
+// Upstream `lastMediaQueryWinsTransform` (style-value-parser src/at-queries/media-query-transform.js).
 
 /// True when an object at depth 1 or deeper has an `@media ` key (what last_media_query_wins acts on).
 fn has_nested_media(obj: &Obj, depth: u32) -> bool {

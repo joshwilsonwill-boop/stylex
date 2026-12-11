@@ -20,13 +20,7 @@ const { fork } = require('node:child_process');
 const { gen, render, features } = require('./gen.cjs');
 const { minimize } = require('./minimize.cjs');
 
-const args = {};
-for (let i = 2; i < process.argv.length; i++) {
-  const a = process.argv[i];
-  if (!a.startsWith('--')) continue;
-  const [k, v] = a.includes('=') ? a.slice(2).split(/=(.*)/s) : [a.slice(2), process.argv[i + 1] && !process.argv[i + 1].startsWith('--') ? process.argv[++i] : 'true'];
-  args[k] = v;
-}
+const { args } = require('../args.cjs').parseArgs();
 const repo = path.resolve(args.repo || path.resolve(__dirname, '../../../../..'));
 const candidate = args.candidate && args.candidate !== 'none' ? path.resolve(args.candidate) : null;
 const count = Number(args.count || 1000);
@@ -37,7 +31,7 @@ const perSig = Number(args['per-sig'] || 1);
 const timeout = Number(args.timeout || 20000);
 const root = path.resolve(args.root || path.join(__dirname, 'root'));
 const name = args.name || (candidate ? path.basename(candidate).replace(/\.c?js$/, '') : 'babel');
-// --corpus <jsonl>: mutate real inputs (records like run-suite.cjs --record writes)
+// --corpus <jsonl>: mutate real inputs (records as scripts/record-suite-inputs.cjs writes them)
 const corpus = args.corpus
   ? fs.readFileSync(path.resolve(args.corpus), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
       .filter((r) => !/"__(function|regexp|unserializable)"/.test(JSON.stringify(r.options || {})))

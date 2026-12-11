@@ -269,11 +269,14 @@ impl<'c> Cx<'c> {
             "unstable_createThemeNested" => {
               self.create_theme_nested(&mut scope, c, name, stmt_span.start, &api)?
             },
-            "positionTry" => self.position_try(&mut scope, c, name, stmt_span.start, &api)?,
-            "viewTransitionClass" => {
-              self.view_transition_class(&mut scope, c, name, stmt_span.start, &api)?
+            "positionTry" | "viewTransitionClass" | "keyframes" => {
+              let (value, rules) = match api.as_str() {
+                "keyframes" => self.compile_keyframes(&scope, c)?,
+                "positionTry" => self.compile_position_try(&scope, c, &api)?,
+                _ => self.compile_view_transition_class(&scope, c, &api)?,
+              };
+              self.bind_name(&mut scope, c.span, name, value, rules, stmt_span.start);
             },
-            "keyframes" => self.keyframes(&mut scope, c, name, stmt_span.start)?,
             _ => {},
           };
           Ok(())
@@ -352,6 +355,20 @@ impl<'c> Cx<'c> {
     self.uids.insert(uid.clone());
     uid
   }
+
+  /// Adds `const <name> = <init>;` before the top-level statement at `at`, with a fresh name not
+  /// bound in `scope`. Returns the name.
+  pub(crate) fn hoist_const(&mut self, scope: &Scope, at: u32, base: &str, init: &str) -> String {
+    let name = self.uid(base, &|n| {
+      scope.consts.contains_key(n) || scope.declared.contains(n)
+    });
+    self
+      .injects
+      .entry(at)
+      .or_default()
+      .push_str(&format!("const {name} = {init};\n"));
+    name
+  }
 }
 
 pub(crate) struct Pass2<'x, 'c, 's, 'p, 'a> {
@@ -368,6 +385,16 @@ pub(crate) struct Pass2<'x, 'c, 's, 'p, 'a> {
   /// Inside the arguments of a compiled StyleX call (`Cx::handled`). Babel compiles those
   /// before its own visitors see the calls inside them.
   pub(crate) in_compiled: u32,
+}
+
+impl Pass2<'_, '_, '_, '_, '_> {
+  /// Records an error unless the walk already has one: the first error wins, as Babel stops at
+  /// its first throw.
+  pub(crate) fn fail(&mut self, e: StxErr) {
+    if self.error.is_none() {
+      self.error = Some(e);
+    }
+  }
 }
 
 impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
@@ -394,9 +421,7 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
 
   fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
     if let Some(e) = unbound_api_call(it, self.scope) {
-      if self.error.is_none() {
-        self.error = Some(e);
-      }
+      self.fail(e);
       return;
     }
     walk::walk_expression_statement(self, it);
@@ -416,9 +441,8 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
       | "unstable_createThemeNested"),
     ) = self.scope.imports.api(&c.callee)
       && !self.cx.handled.contains(&c.span.start)
-      && self.error.is_none()
     {
-      self.error = Some(StxErr::new(
+      self.fail(StxErr::new(
         err::unbound(api),
         Some((c.span.start, c.span.end)),
       ));
@@ -437,9 +461,7 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
         .find_map(|a| a.as_expression().and_then(|e| self.marker_with_args(e)))
     {
       // Babel's defaultMarker visitor checks the call before props() reads it.
-      if self.error.is_none() {
-        self.error = Some(StxErr::new(err::arg_len("defaultMarker", 0), Some(span)));
-      }
+      self.fail(StxErr::new(err::arg_len("defaultMarker", 0), Some(span)));
       return;
     }
     if self.props_call(c) {

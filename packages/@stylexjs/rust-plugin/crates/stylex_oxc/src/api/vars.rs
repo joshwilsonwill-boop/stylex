@@ -9,7 +9,7 @@ use crate::diagnostics::{self as err, Res, bail};
 use crate::eval::{Eval, Scope};
 use crate::options::Opts;
 use crate::transform::Cx;
-use crate::value::{Obj, Val, to_js};
+use crate::value::{Obj, Val, js_string, to_js};
 use stylex_css::utils::compare_strings::{compare_strings_with_default_first, sort_strings};
 use stylex_css::utils::hash::create_authored_or_hashed_key;
 use stylex_css::utils::hash::create_hash;
@@ -357,6 +357,22 @@ impl<'c> Cx<'c> {
     self.edits.replace(call, s);
     scope.values.insert(name, obj);
     Ok(())
+  }
+
+  /// Like `bind_object`, for an API that returns a name (`keyframes`, `positionTry`,
+  /// `viewTransitionClass`).
+  pub(crate) fn bind_name(
+    &mut self,
+    scope: &mut Scope,
+    call: Span,
+    name: String,
+    value: String,
+    rules: Vec<Rule>,
+    at: u32,
+  ) {
+    self.register(rules, at);
+    self.edits.replace(call, js_string(&value));
+    scope.values.insert(name, Val::Str(value));
   }
 
   pub(crate) fn define_vars<'p, 'a>(

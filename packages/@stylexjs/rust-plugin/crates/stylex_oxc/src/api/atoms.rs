@@ -312,23 +312,16 @@ impl<'x, 'c, 's, 'p, 'a> AtomsVisitor<'x, 'c, 's, 'p, 'a> {
     else {
       return Ok(true);
     };
-    let scope = self.scope;
-    let name = self.cx.uid("temp", &|n| {
-      scope.consts.contains_key(n) || scope.declared.contains(n)
-    });
-    let mut hoist = format!("const {name} = {{\n{}: _v => [{{\n", js_key(&property));
-    hoist.push_str(&format!(
-      "{}: _v != null ? {} : _v,\n\"$$css\": true\n}}, {{\n{}: _v != null ? _v : undefined\n}}]\n}};\n",
+    let init = format!(
+      "{{\n{}: _v => [{{\n{}: _v != null ? {} : _v,\n\"$$css\": true\n}}, {{\n{}: _v != null ? _v : undefined\n}}]\n}}",
+      js_key(&property),
       js_string(&prop_key),
       js_string(&class_name),
       js_string(&var_name)
-    ));
-    self
+    );
+    let name = self
       .cx
-      .injects
-      .entry(self.stmt_start)
-      .or_default()
-      .push_str(&hoist);
+      .hoist_const(self.scope, self.stmt_start, "temp", &init);
     let callee = c.callee.span();
     self.cx.atoms.dynamics.insert(
       key(c.span),
@@ -471,17 +464,9 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
 
   /// Adds `const _tempN = <text>;` before the current top-level statement.
   fn hoist_temp(&mut self, text: &str) -> String {
-    let scope = self.scope;
-    let name = self.cx.uid("temp", &|n| {
-      scope.consts.contains_key(n) || scope.declared.contains(n)
-    });
     self
       .cx
-      .injects
-      .entry(self.stmt_start)
-      .or_default()
-      .push_str(&format!("const {name} = {text};\n"));
-    name
+      .hoist_const(self.scope, self.stmt_start, "temp", text)
   }
 
   /// `defaultMarker()` becomes a `$$css` object before props runs, so a bailed props call

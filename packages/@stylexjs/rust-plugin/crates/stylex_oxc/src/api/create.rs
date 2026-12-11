@@ -424,16 +424,9 @@ impl<'c> Cx<'c> {
       };
       let mut text = text;
       for (i, obj) in hoisted.into_iter().enumerate() {
-        let name = self.uid("temp", &|n| {
-          scope.consts.contains_key(n) || scope.declared.contains(n)
-        });
         // Babel hoists before it registers this create's rules, so the constant goes right
         // before them (and after any earlier create in the same statement).
-        self
-          .injects
-          .entry(stmt_start)
-          .or_default()
-          .push_str(&format!("const {name} = {obj};\n"));
+        let name = self.hoist_const(scope, stmt_start, "temp", &obj);
         text = text.replace(&format!("\u{0}{i}"), &name);
       }
       dyn_text.insert(ns.clone(), text);
@@ -474,14 +467,7 @@ impl<'c> Cx<'c> {
       error: None,
     };
     // Pass 1 compiles the statement's own `create` declarators (and `export default`).
-    let decl = match stmt {
-      Statement::VariableDeclaration(d) => Some(&**d),
-      Statement::ExportDeclaration(e) => match &e.declaration {
-        Declaration::VariableDeclaration(d) => Some(&**d),
-        _ => None,
-      },
-      _ => None,
-    };
+    let decl = crate::imports::var_declaration(stmt);
     match (decl, stmt) {
       (Some(d), _) => {
         for decl in &d.declarations {
@@ -568,16 +554,9 @@ impl<'x, 'c, 's, 'p, 'a> NestedCreates<'x, 'c, 's, 'p, 'a> {
           self.cx.edits.replace_atom(c.span, format!("({text})"));
           return;
         }
-        let scope = self.scope;
-        let uid = self.cx.uid("styles", &|n| {
-          scope.consts.contains_key(n) || scope.declared.contains(n)
-        });
-        self
+        let uid = self
           .cx
-          .injects
-          .entry(self.stmt_start)
-          .or_default()
-          .push_str(&format!("const {uid} = {text};\n"));
+          .hoist_const(self.scope, self.stmt_start, "styles", &text);
         self.cx.edits.replace_atom(c.span, uid);
       },
     }
@@ -668,7 +647,7 @@ fn dyn_call_error(text: &str) -> Option<&'static str> {
   let body = text.split_once("=> [")?.1.trim_start();
   body
     .starts_with("_temp")
-    .then_some("Referenced constant is not defined.")
+    .then_some(crate::diagnostics::UNDEFINED_CONST)
 }
 
 /// The `create` call under TypeScript wrappers Babel evaluates through (`as`, `satisfies`; not

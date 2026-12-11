@@ -12,20 +12,13 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { cargo, root, skippedByWorkspaceFanOut } = require('./cargo.cjs');
+const { ADDON_LIB, cargo, root, skippedByWorkspaceFanOut, targetDir } = require('./cargo.cjs');
 
 if (skippedByWorkspaceFanOut('build')) process.exit(0);
 
 const status = cargo(['build', '--release', '-p', 'stylex_oxc', '-p', 'flow_blank']);
 if (status !== 0) process.exit(status);
 
-const target = process.env.CARGO_TARGET_DIR
-  ? path.resolve(process.env.CARGO_TARGET_DIR)
-  : path.join(root, 'target');
-const lib = {
-  darwin: 'libstylex_oxc.dylib',
-  win32: 'stylex_oxc.dll',
-}[process.platform] || 'libstylex_oxc.so';
 const out = path.join(root, 'js', 'stylex_oxc.node');
-fs.copyFileSync(path.join(target, 'release', lib), out);
+fs.copyFileSync(path.join(targetDir(), 'release', ADDON_LIB), out);
 console.log(`built ${path.relative(process.cwd(), out)}`);

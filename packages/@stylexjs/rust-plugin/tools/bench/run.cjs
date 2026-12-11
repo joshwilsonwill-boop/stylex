@@ -42,17 +42,7 @@ const { spawnSync } = require('node:child_process');
 const PKG = path.resolve(__dirname, '../..');
 const REPO = path.resolve(PKG, '../../..');
 
-const args = {};
-for (let i = 2; i < process.argv.length; i++) {
-  const k = process.argv[i];
-  if (!k.startsWith('--')) continue;
-  const v = process.argv[i + 1];
-  if (v == null || v.startsWith('--')) args[k.slice(2)] = 'true';
-  else {
-    args[k.slice(2)] = v;
-    i++;
-  }
-}
+const { args } = require('../args.cjs').parseArgs();
 
 const LOC = {
   oxs: path.resolve(process.env.STYLEX_BENCH_OXS || path.join(PKG, 'js/index.js')),

@@ -16,7 +16,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { cargo, root, skippedByWorkspaceFanOut } = require('./cargo.cjs');
+const { cargo, root, skippedByWorkspaceFanOut, targetDir } = require('./cargo.cjs');
 
 if (skippedByWorkspaceFanOut('test')) process.exit(0);
 
@@ -26,10 +26,7 @@ if (!fs.existsSync(addon)) {
   console.error('js/stylex_oxc.node is missing. Run `yarn build` first.');
   process.exit(1);
 }
-const target = process.env.CARGO_TARGET_DIR
-  ? path.resolve(process.env.CARGO_TARGET_DIR)
-  : path.join(root, 'target');
-const flowBlank = path.join(target, 'release', process.platform === 'win32' ? 'flow_blank.exe' : 'flow_blank');
+const flowBlank = path.join(targetDir(), 'release', process.platform === 'win32' ? 'flow_blank.exe' : 'flow_blank');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-plugin-test-'));
 
 function node(args) {

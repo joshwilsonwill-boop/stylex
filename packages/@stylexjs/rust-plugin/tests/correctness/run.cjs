@@ -34,8 +34,13 @@ const jsonOut = flag('--json');
 const FILE = '/app/src/a.js';
 
 const { canonCode } = require('./canon.cjs');
+// Babel colors its code frames when the terminal or CI asks for color; the colors are not output.
+const ANSI = /\u001b\[[0-9;]*m/g;
 function canon(v) {
-  if (typeof v === 'string') return v.includes('\n') || /[;{}]/.test(v) ? canonCode(v) ?? v : v;
+  if (typeof v === 'string') {
+    v = v.replace(ANSI, '');
+    return v.includes('\n') || /[;{}]/.test(v) ? canonCode(v) ?? v : v;
+  }
   if (Array.isArray(v)) return v.map(canon);
   if (v != null && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'mappings').map(([k, x]) => [k, canon(x)]));
   return v;

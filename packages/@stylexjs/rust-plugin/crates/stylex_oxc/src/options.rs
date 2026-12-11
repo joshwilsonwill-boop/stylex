@@ -82,6 +82,70 @@ fn b(o: &J, k: &str, d: bool) -> bool {
   o.get(k).and_then(J::as_bool).unwrap_or(d)
 }
 
+/// `importSources` after StyleX's own two sources.
+fn import_sources(o: &J) -> Vec<ImportSource> {
+  let mut out = vec![
+    ImportSource::Plain("@stylexjs/stylex".into()),
+    ImportSource::Plain("stylex".into()),
+  ];
+  let Some(J::Array(a)) = o.get("importSources") else {
+    return out;
+  };
+  for s in a {
+    match s {
+      J::String(s) => out.push(ImportSource::Plain(s.clone())),
+      J::Object(m) => {
+        if let (Some(J::String(f)), Some(J::String(a))) = (m.get("from"), m.get("as")) {
+          out.push(ImportSource::Named {
+            from: f.clone(),
+            as_: a.clone(),
+          });
+        }
+      },
+      _ => {},
+    }
+  }
+  out
+}
+
+/// `runtimeInjection`: `true` for StyleX's own inject module, a module name, or `{from, as}`.
+fn runtime_injection(o: &J) -> Option<RuntimeInjection> {
+  match o.get("runtimeInjection") {
+    Some(J::Bool(true)) => Some(RuntimeInjection {
+      from: "@stylexjs/stylex/lib/stylex-inject".into(),
+      as_: None,
+    }),
+    Some(J::String(s)) => Some(RuntimeInjection {
+      from: s.clone(),
+      as_: None,
+    }),
+    Some(J::Object(m)) => m.get("from").and_then(J::as_str).map(|f| RuntimeInjection {
+      from: f.into(),
+      as_: m.get("as").and_then(J::as_str).map(String::from),
+    }),
+    _ => None,
+  }
+}
+
+/// `aliases`, each a list of paths.
+fn aliases(o: &J) -> Vec<(String, Vec<String>)> {
+  let Some(J::Object(m)) = o.get("aliases") else {
+    return vec![];
+  };
+  m.iter()
+    .filter_map(|(k, v)| match v {
+      J::String(s) => Some((k.clone(), vec![s.clone()])),
+      J::Array(a) => Some((
+        k.clone(),
+        a.iter()
+          .filter_map(|x| x.as_str().map(String::from))
+          .collect(),
+      )),
+      _ => None,
+    })
+    .collect()
+}
+
 impl Opts {
   /// Sets `classNamePrefix` as `from_json` would have. Returns the previous prefix.
   pub fn set_prefix(&mut self, prefix: String) -> String {
@@ -89,41 +153,6 @@ impl Opts {
   }
 
   pub fn from_json(o: &J) -> Opts {
-    let mut import_sources = vec![
-      ImportSource::Plain("@stylexjs/stylex".into()),
-      ImportSource::Plain("stylex".into()),
-    ];
-    if let Some(J::Array(a)) = o.get("importSources") {
-      for s in a {
-        match s {
-          J::String(s) => import_sources.push(ImportSource::Plain(s.clone())),
-          J::Object(m) => {
-            if let (Some(J::String(f)), Some(J::String(a))) = (m.get("from"), m.get("as")) {
-              import_sources.push(ImportSource::Named {
-                from: f.clone(),
-                as_: a.clone(),
-              });
-            }
-          },
-          _ => {},
-        }
-      }
-    }
-    let runtime_injection = match o.get("runtimeInjection") {
-      Some(J::Bool(true)) => Some(RuntimeInjection {
-        from: "@stylexjs/stylex/lib/stylex-inject".into(),
-        as_: None,
-      }),
-      Some(J::String(s)) => Some(RuntimeInjection {
-        from: s.clone(),
-        as_: None,
-      }),
-      Some(J::Object(m)) => m.get("from").and_then(J::as_str).map(|f| RuntimeInjection {
-        from: f.into(),
-        as_: m.get("as").and_then(J::as_str).map(String::from),
-      }),
-      _ => None,
-    };
     let style_resolution = match o.get("styleResolution").and_then(J::as_str) {
       Some("property-specificity") => StyleResolution::PropertySpecificity,
       Some("legacy-expand-shorthands") => StyleResolution::LegacyExpandShorthands,
@@ -175,8 +204,8 @@ impl Opts {
       filename: o.get("filename").and_then(J::as_str).map(String::from),
       syntax_hint: o.get("__syntaxHint").and_then(J::as_str).map(String::from),
       host_parsed: false,
-      import_sources,
-      runtime_injection,
+      import_sources: import_sources(o),
+      runtime_injection: runtime_injection(o),
       dev_class_names: b(o, "enableDevClassNames", dev),
       debug_data_prop,
       inlined_conditional_merge: b(o, "enableInlinedConditionalMerge", true),
@@ -211,22 +240,7 @@ impl Opts {
         .get("inputSourceMap")
         .filter(|v| !v.is_null() && *v != &J::Bool(false))
         .cloned(),
-      aliases: match o.get("aliases") {
-        Some(J::Object(m)) => m
-          .iter()
-          .filter_map(|(k, v)| match v {
-            J::String(s) => Some((k.clone(), vec![s.clone()])),
-            J::Array(a) => Some((
-              k.clone(),
-              a.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect(),
-            )),
-            _ => None,
-          })
-          .collect(),
-        _ => vec![],
-      },
+      aliases: aliases(o),
       flow: crate::parse::FlowOptions::from_json(o),
       edits: b(o, "edits", false),
       script: b(o, "script", false),

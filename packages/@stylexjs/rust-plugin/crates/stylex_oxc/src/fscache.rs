@@ -262,12 +262,9 @@ impl<K: std::hash::Hash + Eq, V: Clone> FreshMap<K, V> {
     self.map.insert(k, (deps, v));
   }
 
-  pub fn len(&self) -> usize {
+  #[cfg(test)]
+  fn len(&self) -> usize {
     self.map.len()
-  }
-
-  pub fn is_empty(&self) -> bool {
-    self.map.is_empty()
   }
 }
 

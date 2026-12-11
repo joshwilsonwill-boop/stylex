@@ -29,7 +29,7 @@ const cases = require('./cases.cjs');
 
 // Differences we keep: Flow files with runtime syntax where Flow's or oxc's parser rejects what
 // hermes-parser accepts.
-const KNOWN = new Set(['lower regex-flags', 'lower private-in-ok']);
+const KNOWN = new Set(['lower regex-flags']);
 
 const IMP = "import * as stylex from '@stylexjs/stylex';\n";
 const forms = {

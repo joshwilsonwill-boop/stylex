@@ -31,13 +31,7 @@ const crypto = require('node:crypto');
 
 const PKG = path.resolve(__dirname, '../..');
 const REPO = path.resolve(PKG, '../../..');
-const args = {};
-const pos = [];
-for (let i = 2; i < process.argv.length; i++) {
-  const k = process.argv[i];
-  if (k.startsWith('--')) args[k.slice(2)] = process.argv[++i];
-  else pos.push(k);
-}
+const { args, pos } = require('../args.cjs').parseArgs();
 
 const HASTE = { unstable_moduleResolution: { type: 'haste' }, classNamePrefix: 'x' };
 // The private corpus's plugin options, from <dir>/options.json ({"prod": {...}}).

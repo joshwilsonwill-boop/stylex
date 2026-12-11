@@ -56,7 +56,7 @@ pub const VALID_CALLEES: [&str; 5] = ["String", "Number", "Math", "Object", "Arr
 
 /// Built-ins the host Node lacks, as `String.prototype.isWellFormed` or `Math.f16round`
 /// (Node 18 has no `isWellFormed`, Node 22 no `f16round`). Babel evaluates in that Node, and a
-/// call to a missing method deopts. js/index.js sets it at load from `builtin_names`.
+/// call to a missing method deopts. js/main.js sets it at load from `builtin_names`.
 static MISSING: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 static ANY_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -80,7 +80,7 @@ fn is_listed(missing: &[String], owner: &str, name: &str) -> bool {
   })
 }
 
-/// Every built-in the evaluator may call, named as `builtin_names` gives them to js/index.js.
+/// Every built-in the evaluator may call, named as `builtin_names` gives them to js/main.js.
 pub fn builtin_names() -> Vec<String> {
   let mut out = vec![];
   for callee in VALID_CALLEES {
@@ -181,7 +181,7 @@ fn host_string_method(name: &str, this: &str, args: &[Val]) -> Option<Res<Val>> 
   }
 }
 
-/// `Math[name](...args)` in the host Node (js/index.js), `None` without one.
+/// `Math[name](...args)` in the host Node (js/main.js), `None` without one.
 pub fn host_math(name: &str, args: &[f64]) -> Option<f64> {
   let mut req = vec![Val::Str("math".into()), Val::Str(name.into())];
   req.extend(args.iter().map(|&n| Val::Num(n)));

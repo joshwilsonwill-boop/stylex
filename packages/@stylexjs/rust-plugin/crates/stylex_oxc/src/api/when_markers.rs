@@ -143,12 +143,10 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       // Babel's visitor: `defaultMarker() should have 0 arguments.` with a frame at the call.
       // Calls inside a compiled call are evaluated there first, without the check.
       if !c.arguments.is_empty() && self.in_compiled == 0 {
-        if self.error.is_none() {
-          self.error = Some(crate::diagnostics::StxErr::new(
-            crate::diagnostics::arg_len("defaultMarker", 0),
-            Some((c.span.start, c.span.end)),
-          ));
-        }
+        self.fail(crate::diagnostics::StxErr::new(
+          crate::diagnostics::arg_len("defaultMarker", 0),
+          Some((c.span.start, c.span.end)),
+        ));
         return true;
       }
       let mut ev = Eval::new(self.scope, self.cx.opts);

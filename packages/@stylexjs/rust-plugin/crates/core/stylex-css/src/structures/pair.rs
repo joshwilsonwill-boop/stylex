@@ -33,9 +33,3 @@ impl<'a> PairCow<'a> {
     Self::new(pair.key.as_str(), pair.value.as_str())
   }
 }
-
-impl PartialEq<Pair> for PairCow<'_> {
-  fn eq(&self, other: &Pair) -> bool {
-    self.key == other.key && self.value == other.value
-  }
-}

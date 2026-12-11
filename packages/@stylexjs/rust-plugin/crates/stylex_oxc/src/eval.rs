@@ -1868,10 +1868,10 @@ pub fn call_closure(owner: u32, idx: u32, args: Vec<Val>) -> Result<Val, String>
     .map_err(|e| e.msg)
 }
 
-/// The id js/index.js reads as a request on a host value, not a function to call.
+/// The id js/main.js reads as a request on a host value, not a function to call.
 pub const HOST_OP: u32 = u32::MAX;
 
-/// A request on host values (`Val::JsObj`, `Val::JsFn`), answered by js/index.js:
+/// A request on host values (`Val::JsObj`, `Val::JsFn`), answered by js/main.js:
 /// `["get", id, key]` reads a property, `["static", "Object", name, ...args]` calls an
 /// `Object` static with the live values, `["string", id]` gives `String(value)`.
 pub fn host_op(args: &[Val]) -> Res<Val> {

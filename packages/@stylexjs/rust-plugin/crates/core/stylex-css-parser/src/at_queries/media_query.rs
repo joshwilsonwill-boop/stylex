@@ -4,13 +4,13 @@ Media query parsing and representation.
 
 use stylex_css::utils::number::{to_js_string, write_js_number};
 
-use crate::perr;
 use crate::{
   CssParseError,
   css_types::{calc::Calc, length::Length},
   token_parser::{TokenParser, tokens},
   token_types::{SimpleToken, TokenList},
 };
+use crate::{CssResult, perr};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::fmt::{self, Display};
@@ -901,7 +901,7 @@ fn adjust_dimension(value: &mut MediaRuleValue, end: BoundEnd, epsilon: f64) {
 fn basic_media_type_parser() -> TokenParser<String> {
   tokens::ident()
     .map(extract_ident_as_media_type, Some("extract_media_type"))
-    .where_fn(
+    .where_predicate(
       |value| matches!(value.as_str(), "screen" | "print" | "all"),
       Some("valid_media_type"),
     )
@@ -949,7 +949,7 @@ fn media_keyword_parser() -> TokenParser<MediaQueryRule> {
 fn media_word_rule_parser() -> TokenParser<MediaQueryRule> {
   tokens::ident()
     .map(extract_ident_as_word_rule, Some("extract_word_rule"))
-    .where_fn(
+    .where_predicate(
       |value| {
         matches!(
           value.as_str(),
@@ -960,10 +960,7 @@ fn media_word_rule_parser() -> TokenParser<MediaQueryRule> {
     )
     .surrounded_by(
       TokenParser::<SimpleToken>::token(SimpleToken::LeftParen, Some("OpenParen")),
-      Some(TokenParser::<SimpleToken>::token(
-        SimpleToken::RightParen,
-        Some("CloseParen"),
-      )),
+      TokenParser::<SimpleToken>::token(SimpleToken::RightParen, Some("CloseParen")),
     )
     .map(
       |keyword| MediaQueryRule::WordRule(MediaWordRule::new(keyword)),
@@ -1073,90 +1070,106 @@ fn combined_inequality_parser() -> TokenParser<MediaQueryRule> {
   ])
 }
 
+// Steps of the inequality parsers. Each consumes its token, then any whitespace after it.
+
+fn expect_open_paren(tokens: &mut TokenList) -> CssResult<()> {
+  let token = tokens.next_or("Expected opening parenthesis")?;
+  if !matches!(token, SimpleToken::LeftParen) {
+    return Err(perr(format!("Expected '(' token, got {:?}", token)));
+  }
+  skip_whitespace(tokens);
+  Ok(())
+}
+
+fn expect_close_paren(tokens: &mut TokenList) -> CssResult<()> {
+  let token = tokens.next_or("Expected closing parenthesis")?;
+  if !matches!(token, SimpleToken::RightParen) {
+    return Err(perr(format!("Expected ')' token, got {:?}", token)));
+  }
+  Ok(())
+}
+
+/// `width` or `height`.
+fn expect_size_key(tokens: &mut TokenList) -> CssResult<String> {
+  let key = match tokens.next_or("Expected property name")? {
+    SimpleToken::Ident(name) if name == "width" || name == "height" => name,
+    SimpleToken::Ident(name) => {
+      return Err(perr(format!(
+        "Expected 'width' or 'height', got '{}'",
+        name
+      )));
+    },
+    token => return Err(perr(format!("Expected identifier, got {:?}", token))),
+  };
+  skip_whitespace(tokens);
+  Ok(key)
+}
+
+/// `<`, `>`, `<=` or `>=`: the operator and whether it is inclusive.
+fn expect_comparison(tokens: &mut TokenList, missing: &str) -> CssResult<(char, bool)> {
+  let op = match tokens.next_or(missing)? {
+    SimpleToken::Delim(op @ ('<' | '>')) => op,
+    SimpleToken::Delim(op) => return Err(perr(format!("Expected '<' or '>', got '{}'", op))),
+    token => return Err(perr(format!("Expected delimiter, got {:?}", token))),
+  };
+  skip_whitespace(tokens);
+  let inclusive = if let Ok(Some(SimpleToken::Delim('='))) = tokens.peek() {
+    let _ = tokens.consume_next_token();
+    true
+  } else {
+    false
+  };
+  skip_whitespace(tokens);
+  Ok((op, inclusive))
+}
+
+fn expect_length(tokens: &mut TokenList, missing: &str) -> CssResult<MediaRuleValue> {
+  let length = match tokens.next_or(missing)? {
+    SimpleToken::Dimension { value, unit } => Length::new(value, unit),
+    token => return Err(perr(format!("Expected dimension, got {:?}", token))),
+  };
+  skip_whitespace(tokens);
+  Ok(MediaRuleValue::Length(length))
+}
+
+/// The end of the range a bound sets. `width > B` is a lower bound, `B > width` an upper one.
+fn bound_end(op: char, key_first: bool) -> BoundEnd {
+  if (op == '>') == key_first {
+    BoundEnd::Min
+  } else {
+    BoundEnd::Max
+  }
+}
+
+/// `min-width: B` for a bound, one epsilon inside the range when the comparison is strict.
+fn bound_pair(
+  key: &str,
+  op: char,
+  inclusive: bool,
+  key_first: bool,
+  mut value: MediaRuleValue,
+) -> MediaQueryRule {
+  let end = bound_end(op, key_first);
+  if !inclusive {
+    adjust_dimension(&mut value, end, EPSILON);
+  }
+  let key = match end {
+    BoundEnd::Min => format!("min-{}", key),
+    BoundEnd::Max => format!("max-{}", key),
+  };
+  MediaQueryRule::Pair(MediaRulePair::new(key, value))
+}
+
 /// Forward inequality parser: (width <= 1250px) or (width < 1250px)
 fn media_inequality_rule_parser() -> TokenParser<MediaQueryRule> {
   TokenParser::new(
     |tokens| {
-      let open_token = tokens.next_or("Expected opening parenthesis")?;
-      if !matches!(open_token, SimpleToken::LeftParen) {
-        return Err(perr(format!("Expected '(' token, got {:?}", open_token)));
-      }
-
-      skip_whitespace(tokens);
-
-      let key_token = tokens.next_or("Expected property name")?;
-      let key = if let SimpleToken::Ident(name) = key_token {
-        if name == "width" || name == "height" {
-          name
-        } else {
-          return Err(perr(format!(
-            "Expected 'width' or 'height', got '{}'",
-            name
-          )));
-        }
-      } else {
-        return Err(perr(format!("Expected identifier, got {:?}", key_token)));
-      };
-
-      skip_whitespace(tokens);
-
-      let op_token = tokens.next_or("Expected comparison operator")?;
-      let op = if let SimpleToken::Delim(op_char) = op_token {
-        if op_char == '<' || op_char == '>' {
-          op_char
-        } else {
-          return Err(perr(format!("Expected '<' or '>', got '{}'", op_char)));
-        }
-      } else {
-        return Err(perr(format!("Expected delimiter, got {:?}", op_token)));
-      };
-
-      skip_whitespace(tokens);
-
-      let has_equals = if let Ok(Some(SimpleToken::Delim('='))) = tokens.peek() {
-        let _ = tokens.consume_next_token();
-        true
-      } else {
-        false
-      };
-
-      skip_whitespace(tokens);
-
-      let dim_token = tokens.next_or("Expected dimension value")?;
-      let mut dimension = if let SimpleToken::Dimension { value, unit } = dim_token {
-        Length::new(value, unit)
-      } else {
-        return Err(perr(format!("Expected dimension, got {:?}", dim_token)));
-      };
-
-      skip_whitespace(tokens);
-
-      let close_token = tokens.next_or("Expected closing parenthesis")?;
-      if !matches!(close_token, SimpleToken::RightParen) {
-        return Err(perr(format!("Expected ')' token, got {:?}", close_token)));
-      }
-
-      if !has_equals {
-        if op == '>' {
-          // (width > 400px) -> min-width: 400.01px
-          dimension.value += EPSILON;
-        } else {
-          // (width < 400px) -> max-width: 399.99px
-          dimension.value -= EPSILON;
-        }
-      }
-
-      // Convert to final key: (width < 1250px) becomes max-width
-      let final_key = if op == '>' {
-        format!("min-{}", key)
-      } else {
-        format!("max-{}", key)
-      };
-
-      Ok(MediaQueryRule::Pair(MediaRulePair::new(
-        final_key,
-        MediaRuleValue::Length(dimension),
-      )))
+      expect_open_paren(tokens)?;
+      let key = expect_size_key(tokens)?;
+      let (op, inclusive) = expect_comparison(tokens, "Expected comparison operator")?;
+      let value = expect_length(tokens, "Expected dimension value")?;
+      expect_close_paren(tokens)?;
+      Ok(bound_pair(&key, op, inclusive, true, value))
     },
     "media_inequality_rule_parser",
   )
@@ -1166,87 +1179,12 @@ fn media_inequality_rule_parser() -> TokenParser<MediaQueryRule> {
 fn media_inequality_rule_parser_reversed() -> TokenParser<MediaQueryRule> {
   TokenParser::new(
     |tokens| {
-      let open_token = tokens.next_or("Expected opening parenthesis")?;
-      if !matches!(open_token, SimpleToken::LeftParen) {
-        return Err(perr(format!("Expected '(' token, got {:?}", open_token)));
-      }
-
-      skip_whitespace(tokens);
-
-      let dim_token = tokens.next_or("Expected dimension value")?;
-      let dimension = if let SimpleToken::Dimension { value, unit } = dim_token {
-        MediaRuleValue::Length(Length::new(value, unit))
-      } else {
-        return Err(perr(format!("Expected dimension, got {:?}", dim_token)));
-      };
-
-      skip_whitespace(tokens);
-
-      let op_token = tokens.next_or("Expected comparison operator")?;
-      let op = if let SimpleToken::Delim(op_char) = op_token {
-        if op_char == '<' || op_char == '>' {
-          op_char
-        } else {
-          return Err(perr(format!("Expected '<' or '>', got '{}'", op_char)));
-        }
-      } else {
-        return Err(perr(format!("Expected delimiter, got {:?}", op_token)));
-      };
-
-      skip_whitespace(tokens);
-
-      let has_equals = if let Ok(Some(SimpleToken::Delim('='))) = tokens.peek() {
-        let _ = tokens.consume_next_token();
-        true
-      } else {
-        false
-      };
-
-      skip_whitespace(tokens);
-
-      let key_token = tokens.next_or("Expected property name")?;
-      let key = if let SimpleToken::Ident(name) = key_token {
-        if name == "width" || name == "height" {
-          name
-        } else {
-          return Err(perr(format!(
-            "Expected 'width' or 'height', got '{}'",
-            name
-          )));
-        }
-      } else {
-        return Err(perr(format!("Expected identifier, got {:?}", key_token)));
-      };
-
-      skip_whitespace(tokens);
-
-      let close_token = tokens.next_or("Expected closing parenthesis")?;
-      if !matches!(close_token, SimpleToken::RightParen) {
-        return Err(perr(format!("Expected ')' token, got {:?}", close_token)));
-      }
-
-      let mut adjusted_dimension = dimension;
-      if !has_equals {
-        // `>` in a reversed inequality reads as an upper bound: `100px > width`.
-        let end = if op == '>' {
-          BoundEnd::Max
-        } else {
-          BoundEnd::Min
-        };
-        adjust_dimension(&mut adjusted_dimension, end, EPSILON);
-      }
-
-      // Convert to final key: (1250px > width) becomes max-width
-      let final_key = if op == '>' {
-        format!("max-{}", key)
-      } else {
-        format!("min-{}", key)
-      };
-
-      Ok(MediaQueryRule::Pair(MediaRulePair::new(
-        final_key,
-        adjusted_dimension,
-      )))
+      expect_open_paren(tokens)?;
+      let value = expect_length(tokens, "Expected dimension value")?;
+      let (op, inclusive) = expect_comparison(tokens, "Expected comparison operator")?;
+      let key = expect_size_key(tokens)?;
+      expect_close_paren(tokens)?;
+      Ok(bound_pair(&key, op, inclusive, false, value))
     },
     "media_inequality_rule_parser_reversed",
   )
@@ -1256,135 +1194,18 @@ fn media_inequality_rule_parser_reversed() -> TokenParser<MediaQueryRule> {
 fn double_inequality_rule_parser() -> TokenParser<MediaQueryRule> {
   TokenParser::new(
     |tokens| {
-      let open_token = tokens.next_or("Expected opening parenthesis")?;
-      if !matches!(open_token, SimpleToken::LeftParen) {
-        return Err(perr(format!("Expected '(' token, got {:?}", open_token)));
-      }
-
-      skip_whitespace(tokens);
-
-      let lower_dim_token = tokens.next_or("Expected lower bound dimension")?;
-      let lower_dimension = if let SimpleToken::Dimension { value, unit } = lower_dim_token {
-        MediaRuleValue::Length(Length::new(value, unit))
-      } else {
-        return Err(perr(format!(
-          "Expected dimension, got {:?}",
-          lower_dim_token
-        )));
-      };
-
-      skip_whitespace(tokens);
-
-      let op1_token = tokens.next_or("Expected first comparison operator")?;
-      let _op1 = if let SimpleToken::Delim(op_char) = op1_token {
-        if op_char == '<' || op_char == '>' {
-          op_char
-        } else {
-          return Err(perr(format!("Expected '<' or '>', got '{}'", op_char)));
-        }
-      } else {
-        return Err(perr(format!("Expected delimiter, got {:?}", op1_token)));
-      };
-
-      skip_whitespace(tokens);
-
-      let _eq1 = if let Ok(Some(SimpleToken::Delim('='))) = tokens.peek() {
-        let _ = tokens.consume_next_token();
-        true
-      } else {
-        false
-      };
-
-      skip_whitespace(tokens);
-
-      let key_token = tokens.next_or("Expected property name")?;
-      let key = if let SimpleToken::Ident(name) = key_token {
-        if name == "width" || name == "height" {
-          name
-        } else {
-          return Err(perr(format!(
-            "Expected 'width' or 'height', got '{}'",
-            name
-          )));
-        }
-      } else {
-        return Err(perr(format!("Expected identifier, got {:?}", key_token)));
-      };
-
-      skip_whitespace(tokens);
-
-      let op2_token = tokens.next_or("Expected second comparison operator")?;
-      let _op2 = if let SimpleToken::Delim(op_char) = op2_token {
-        if op_char == '<' || op_char == '>' {
-          op_char
-        } else {
-          return Err(perr(format!("Expected '<' or '>', got '{}'", op_char)));
-        }
-      } else {
-        return Err(perr(format!("Expected delimiter, got {:?}", op2_token)));
-      };
-
-      skip_whitespace(tokens);
-
-      let _eq2 = if let Ok(Some(SimpleToken::Delim('='))) = tokens.peek() {
-        let _ = tokens.consume_next_token();
-        true
-      } else {
-        false
-      };
-
-      skip_whitespace(tokens);
-
-      let upper_dim_token = tokens.next_or("Expected upper bound dimension")?;
-      let upper_dimension = if let SimpleToken::Dimension { value, unit } = upper_dim_token {
-        MediaRuleValue::Length(Length::new(value, unit))
-      } else {
-        return Err(perr(format!(
-          "Expected dimension, got {:?}",
-          upper_dim_token
-        )));
-      };
-
-      skip_whitespace(tokens);
-
-      let close_token = tokens.next_or("Expected closing parenthesis")?;
-      if !matches!(close_token, SimpleToken::RightParen) {
-        return Err(perr(format!("Expected ')' token, got {:?}", close_token)));
-      }
-
-      // Matches upstream `doubleInequalityRuleParser`: each bound's key follows its own operator,
-      // so a mixed-direction range puts both bounds on one side; the epsilon follows the key.
-      let end_for = |op: char| match op {
-        '>' => BoundEnd::Max,
-        _ => BoundEnd::Min,
-      };
-
-      let lower_end = end_for(_op1);
-      // The upper operator reads the other way: `width > B` is a lower bound.
-      let upper_end = match _op2 {
-        '>' => BoundEnd::Min,
-        _ => BoundEnd::Max,
-      };
-
-      let key_for = |end: BoundEnd| match end {
-        BoundEnd::Min => format!("min-{}", key),
-        BoundEnd::Max => format!("max-{}", key),
-      };
-
-      let mut lower_value = lower_dimension;
-      let mut upper_value = upper_dimension;
-
-      if !_eq1 {
-        adjust_dimension(&mut lower_value, lower_end, EPSILON);
-      }
-
-      if !_eq2 {
-        adjust_dimension(&mut upper_value, upper_end, EPSILON);
-      }
-
+      expect_open_paren(tokens)?;
+      let lower = expect_length(tokens, "Expected lower bound dimension")?;
+      let (op1, inclusive1) = expect_comparison(tokens, "Expected first comparison operator")?;
+      let key = expect_size_key(tokens)?;
+      let (op2, inclusive2) = expect_comparison(tokens, "Expected second comparison operator")?;
+      let upper = expect_length(tokens, "Expected upper bound dimension")?;
+      expect_close_paren(tokens)?;
+      // As upstream `doubleInequalityRuleParser`: each bound's key follows its own operator, so a
+      // mixed-direction range puts both bounds on one side.
       Ok(MediaQueryRule::And(MediaAndRules::new(vec![
-        MediaQueryRule::Pair(MediaRulePair::new(key_for(lower_end), lower_value)),
-        MediaQueryRule::Pair(MediaRulePair::new(key_for(upper_end), upper_value)),
+        bound_pair(&key, op1, inclusive1, false, lower),
+        bound_pair(&key, op2, inclusive2, true, upper),
       ])))
     },
     "double_inequality_rule_parser",

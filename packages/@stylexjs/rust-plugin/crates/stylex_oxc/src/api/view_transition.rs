@@ -9,7 +9,7 @@ use crate::diagnostics::{self as err, Res, bail};
 use crate::eval::{Eval, Scope};
 use crate::options::Opts;
 use crate::transform::Cx;
-use crate::value::{Obj, Val, js_string};
+use crate::value::{Obj, Val};
 use stylex_css::utils::hash::create_hash;
 use stylex_css::utils::string::dashify;
 
@@ -85,21 +85,6 @@ impl<'c> Cx<'c> {
     let (n, inj) = stylex_view_transition_class(&style, self.opts)?;
     rules.push((n.clone(), inj));
     Ok((n, rules))
-  }
-
-  pub(crate) fn view_transition_class<'p, 'a>(
-    &mut self,
-    scope: &mut Scope<'p, 'a>,
-    c: &CallExpression<'a>,
-    name: String,
-    stmt_start: u32,
-    api: &str,
-  ) -> Res<()> {
-    let (n, rules) = self.compile_view_transition_class(scope, c, api)?;
-    self.register(rules, stmt_start);
-    self.edits.replace(c.span, js_string(&n));
-    scope.values.insert(name, Val::Str(n));
-    Ok(())
   }
 }
 

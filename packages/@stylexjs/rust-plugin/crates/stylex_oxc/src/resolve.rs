@@ -17,6 +17,14 @@ pub(crate) fn matches_file_suffix(suffix: &str, name: &str) -> bool {
     })
 }
 
+/// Whether an import names a theme file: `<ext>`, `<ext>.const` or `.transformed`, with or
+/// without a JS extension after it.
+pub(crate) fn is_theme_import(source: &str, ext: &str) -> bool {
+  matches_file_suffix(ext, source)
+    || matches_file_suffix(".transformed", source)
+    || matches_file_suffix(&format!("{ext}.const"), source)
+}
+
 /// Babel's `getPackageNameAndPath`: the nearest package.json's name and directory. A package.json
 /// without a name gives "undefined", as JS string interpolation does. Cached while the
 /// package.json files it looked at are unchanged.
@@ -155,10 +163,7 @@ fn push_root(key: &mut String, root: Option<&str>) {
 pub(crate) fn resolve_vars_import(source: &str, opts: &Opts) -> Option<String> {
   let mr = opts.module_resolution.as_ref()?;
   let ext = &mr.theme_file_extension;
-  if !matches_file_suffix(ext, source)
-    && !matches_file_suffix(".transformed", source)
-    && !matches_file_suffix(&format!("{ext}.const"), source)
-  {
+  if !is_theme_import(source, ext) {
     return None;
   }
   let filename = opts.filename.as_ref()?;

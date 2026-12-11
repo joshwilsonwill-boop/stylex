@@ -13,7 +13,7 @@ use oxc_syntax::scope::ScopeFlags;
 
 use crate::eval::Scope;
 use crate::options::{ImportSource, Opts};
-use crate::resolve::{file_path_resolver, matches_file_suffix, resolve_vars_import};
+use crate::resolve::{file_path_resolver, is_theme_import, resolve_vars_import};
 
 #[derive(Default)]
 pub struct Imports {
@@ -220,15 +220,7 @@ pub(crate) fn build_scope<'p, 'a>(program: &'p Program<'a>, opts: &Opts) -> Scop
         }
       },
       _ => {
-        let decl = match stmt {
-          Statement::VariableDeclaration(d) => Some(&**d),
-          Statement::ExportDeclaration(e) => match &e.declaration {
-            Declaration::VariableDeclaration(d) => Some(&**d),
-            _ => None,
-          },
-          _ => None,
-        };
-        if let Some(d) = decl {
+        if let Some(d) = var_declaration(stmt) {
           for v in &d.declarations {
             // Babel's `readRequires`: `require('<source>')` with exactly one string argument,
             // where `<source>` is a plain import source or the `from` of a named one.
@@ -289,6 +281,20 @@ pub(crate) fn build_scope<'p, 'a>(program: &'p Program<'a>, opts: &Opts) -> Scop
   }
 }
 
+/// The variable declaration of a statement, exported (`export const`) or not.
+pub(crate) fn var_declaration<'s, 'a>(
+  stmt: &'s Statement<'a>,
+) -> Option<&'s VariableDeclaration<'a>> {
+  match stmt {
+    Statement::VariableDeclaration(d) => Some(d),
+    Statement::ExportDeclaration(e) => match &e.declaration {
+      Declaration::VariableDeclaration(d) => Some(d),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 /// Babel's `['filePath', path]` resolution for `experimental_crossFileParsing`.
 fn cross_file_path(source: &str, opts: &Opts) -> Option<PathBuf> {
   let mr = opts.module_resolution.as_ref()?;
@@ -296,10 +302,7 @@ fn cross_file_path(source: &str, opts: &Opts) -> Option<PathBuf> {
     return None;
   }
   let ext = &mr.theme_file_extension;
-  if !matches_file_suffix(ext, source)
-    && !matches_file_suffix(".transformed", source)
-    && !matches_file_suffix(&format!("{ext}.const"), source)
-  {
+  if !is_theme_import(source, ext) {
     return None;
   }
   let filename = opts.filename.as_ref()?;

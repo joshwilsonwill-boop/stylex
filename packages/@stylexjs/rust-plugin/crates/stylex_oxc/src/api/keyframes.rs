@@ -121,27 +121,13 @@ impl<'c> Cx<'c> {
     let (anim, inj) = stylex_keyframes(&frames, self.opts)?;
     Ok((anim.clone(), vec![(anim, inj)]))
   }
-
-  pub(crate) fn keyframes<'p, 'a>(
-    &mut self,
-    scope: &mut Scope<'p, 'a>,
-    c: &CallExpression<'a>,
-    name: String,
-    stmt_start: u32,
-  ) -> Res<()> {
-    let (anim, rules) = self.compile_keyframes(scope, c)?;
-    self.register(rules, stmt_start);
-    self.edits.replace(c.span, js_string(&anim));
-    scope.values.insert(name, Val::Str(anim));
-    Ok(())
-  }
 }
 
 impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
   /// `keyframes`, `positionTry` and `viewTransitionClass` bound to a variable below the top
   /// level. Babel compiles these declarators wherever they are.
   pub(crate) fn nested_named_api(&mut self, d: &VariableDeclarator<'a>) -> bool {
-    let (BindingPattern::BindingIdentifier(_), Some(Expression::CallExpression(c))) =
+    let (BindingPattern::BindingIdentifier(id), Some(Expression::CallExpression(c))) =
       (&d.id, &d.init)
     else {
       return false;
@@ -150,69 +136,54 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       return false;
     }
     let api = self.scope.imports.api(&c.callee);
-    if let Some(
-      api @ ("defineVars"
-      | "defineConsts"
-      | "defineMarker"
-      | "unstable_defineVarsNested"
-      | "unstable_defineConstsNested"),
-    ) = api
-    {
-      // Bound below the top level, so never a named export.
-      if self.error.is_none() {
-        self.error = Some(crate::diagnostics::StxErr::new(
+    let object_text = |obj: Obj| {
+      let mut s = String::new();
+      crate::value::to_js(&Val::Obj(obj.into()), &mut s);
+      s
+    };
+    let r = match api {
+      Some(
+        api @ ("defineVars"
+        | "defineConsts"
+        | "defineMarker"
+        | "unstable_defineVarsNested"
+        | "unstable_defineConstsNested"),
+      ) => {
+        // Bound below the top level, so never a named export.
+        self.fail(crate::diagnostics::StxErr::new(
           err::non_export(api),
           Some((c.span.start, c.span.end)),
         ));
-      }
-      return true;
-    }
-    if let Some(api @ ("createTheme" | "unstable_createThemeNested")) = api {
-      let BindingPattern::BindingIdentifier(id) = &d.id else {
-        return false;
-      };
-      let r = if api == "createTheme" {
-        self
-          .cx
-          .compile_create_theme(self.scope, c, id.name.as_str())
-      } else {
-        self
-          .cx
-          .compile_create_theme_nested(self.scope, c, id.name.as_str(), api)
-      };
-      match r {
-        Ok((obj, rules)) => {
-          self.cx.register(rules, self.stmt_start);
-          let mut s = String::new();
-          crate::value::to_js(&Val::Obj(obj.into()), &mut s);
-          self.cx.edits.replace(c.span, s);
-        },
-        Err(e) => {
-          if self.error.is_none() {
-            self.error = Some(e);
-          }
-        },
-      }
-      return true;
-    }
-    let r = match api {
-      Some("keyframes") => self.cx.compile_keyframes(self.scope, c),
-      Some(api @ "positionTry") => self.cx.compile_position_try(self.scope, c, api),
-      Some(api @ "viewTransitionClass") => {
-        self.cx.compile_view_transition_class(self.scope, c, api)
+        return true;
       },
+      Some("createTheme") => self
+        .cx
+        .compile_create_theme(self.scope, c, id.name.as_str())
+        .map(|(obj, rules)| (object_text(obj), rules)),
+      Some(api @ "unstable_createThemeNested") => self
+        .cx
+        .compile_create_theme_nested(self.scope, c, id.name.as_str(), api)
+        .map(|(obj, rules)| (object_text(obj), rules)),
+      Some("keyframes") => self
+        .cx
+        .compile_keyframes(self.scope, c)
+        .map(|(n, rules)| (js_string(&n), rules)),
+      Some(api @ "positionTry") => self
+        .cx
+        .compile_position_try(self.scope, c, api)
+        .map(|(n, rules)| (js_string(&n), rules)),
+      Some(api @ "viewTransitionClass") => self
+        .cx
+        .compile_view_transition_class(self.scope, c, api)
+        .map(|(n, rules)| (js_string(&n), rules)),
       _ => return false,
     };
     match r {
-      Ok((name, rules)) => {
+      Ok((text, rules)) => {
         self.cx.register(rules, self.stmt_start);
-        self.cx.edits.replace(c.span, js_string(&name));
+        self.cx.edits.replace(c.span, text);
       },
-      Err(e) => {
-        if self.error.is_none() {
-          self.error = Some(e);
-        }
-      },
+      Err(e) => self.fail(e),
     }
     true
   }

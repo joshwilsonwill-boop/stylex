@@ -1,4 +1,4 @@
-//! The compiler thread, after the previous version's `src/node.rs`.
+//! The compiler thread.
 //!
 //! Transforms recurse over the syntax tree deeper than a JS thread's stack allows (a Node worker
 //! has 4 MiB, and V8 leaves native code about 192 KiB past its own limit). So each JS thread gets

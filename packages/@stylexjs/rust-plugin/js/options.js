@@ -26,15 +26,12 @@ const nodeUtil = require('node:util');
 // tests and the golden fixtures compare them byte for byte. They live in this file, not in
 // their own module: each extra module costs a fresh process about 0.4 ms to load.
 
-// A failed check. The original returns `new Error(message)`, and unions and objects build and
-// drop several on every valid options object (each union branch that does not match). Capturing
-// an Error's stack trace made validating one options object cost about 130 µs. A CheckError
-// keeps the message without the stack. Parts of a message that only depend on the checks (an
-// object's description of its shape, a union's list of branches) are built when the message is
-// read, which on valid options is never. `JSON.stringify(value)` still runs when the check
-// fails, as in the original (with `indent` where the original had it), so a value JSON cannot
-// print throws where it did. `isFail` also
-// accepts a real Error, as a check may return one.
+// A failed check. Babel's validators return `new Error(message)`, and unions and objects build and
+// drop several for every valid options object, which is slow with stack traces. A CheckError
+// keeps only the message, and builds the parts that depend only on the checks (an object's shape,
+// a union's branches) when the message is read. `JSON.stringify(value)` still runs when a check
+// fails, as in Babel, so a value JSON cannot print throws where it did. `isFail` also accepts a
+// real Error.
 class CheckError {
   constructor(message) {
     this.text = message;
@@ -177,22 +174,6 @@ function logAndDefault(check, value, def, name, errors) {
   return result;
 }
 
-const z = {
-  array,
-  boolean,
-  func,
-  isFail,
-  literal,
-  logAndDefault,
-  nullish,
-  object,
-  objectOf,
-  optional,
-  string,
-  unionOf,
-  PREFIX,
-};
-
 // ---------------------------------------------------------------- options
 
 const DEFAULT_INJECT_PATH = '@stylexjs/stylex/lib/stylex-inject';
@@ -218,32 +199,32 @@ const DEFAULTS = {
   test: false,
 };
 
-const checkModuleResolution = z.unionOf(
-  z.object({
-    type: z.literal('commonJS'),
-    rootDir: z.unionOf(z.nullish(), z.string()),
-    themeFileExtension: z.unionOf(z.nullish(), z.string()),
+const checkModuleResolution = unionOf(
+  object({
+    type: literal('commonJS'),
+    rootDir: unionOf(nullish(), string()),
+    themeFileExtension: unionOf(nullish(), string()),
   }),
-  z.object({
-    type: z.literal('haste'),
-    themeFileExtension: z.unionOf(z.nullish(), z.string()),
+  object({
+    type: literal('haste'),
+    themeFileExtension: unionOf(nullish(), string()),
   }),
-  z.object({
-    type: z.literal('custom'),
-    themeFileExtension: z.unionOf(z.nullish(), z.string()),
-    filePathResolver: z.func(),
-    getCanonicalFilePath: z.func(),
+  object({
+    type: literal('custom'),
+    themeFileExtension: unionOf(nullish(), string()),
+    filePathResolver: func(),
+    getCanonicalFilePath: func(),
   }),
-  z.object({
-    type: z.literal('experimental_crossFileParsing'),
-    rootDir: z.string(),
-    themeFileExtension: z.unionOf(z.nullish(), z.string()),
+  object({
+    type: literal('experimental_crossFileParsing'),
+    rootDir: string(),
+    themeFileExtension: unionOf(nullish(), string()),
   }),
 );
 
-const checkImportSources = z.array(z.unionOf(z.string(), z.object({ from: z.string(), as: z.string() })));
+const checkImportSources = array(unionOf(string(), object({ from: string(), as: string() })));
 
-const checkRuntimeInjection = z.unionOf(z.boolean(), z.string(), z.object({ from: z.string(), as: z.string() }));
+const checkRuntimeInjection = unionOf(boolean(), string(), object({ from: string(), as: string() }));
 
 const checkEnv = (value, name = 'options.env') => {
   if (typeof value !== 'object' || value == null || Array.isArray(value)) {
@@ -252,14 +233,10 @@ const checkEnv = (value, name = 'options.env') => {
   return value;
 };
 
-const checkAliases = z.unionOf(z.nullish(), z.objectOf(z.unionOf(z.string(), z.array(z.string()))));
+const checkAliases = unionOf(nullish(), objectOf(unionOf(string(), array(string()))));
 
-// Bridge JSON. A function becomes {"__oxsFn": id}, an index into `fns`
-// ({fn, self}: `self` is the object holding it, Babel's `this` for the call). Values JSON
-// cannot hold become {"__oxs": "undefined" | "NaN" | "Infinity" | "-Infinity" | "-0"}.
-// Lone surrogates cannot cross as JSON text into Rust. Each becomes the private-use character
-// U+10F800 + (unit - 0xD800), and the compiler maps them back (stylex_css::utils::lone).
-// `stringFlags` records whether a value needed that, or already held that range.
+// Lone surrogates (see the bridge JSON format above encodeValue). `stringFlags` records whether a
+// value needed mapping, or already held the mapped range.
 const SURROGATE = /[\uD800-\uDFFF]/;
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const MAPPED_RANGE = /[\u{10F800}-\u{10FFFF}]/u;
@@ -385,56 +362,23 @@ function decodeValue(value, refs) {
 function normalizeOptions(input) {
   const options = input ?? {};
   const errors = [];
-  const check = (c, value, def, name) => z.logAndDefault(c, value, def, name, errors);
+  const check = (c, value, def, name) => logAndDefault(c, value, def, name, errors);
+  // A boolean option whose default is also its fall-back.
+  const flag = (name) => check(boolean(), options[name] ?? DEFAULTS[name], DEFAULTS[name], `options.${name}`);
 
-  const dev = check(z.boolean(), options.dev ?? DEFAULTS.dev, false, 'options.dev');
-  const debug = check(z.boolean(), options.debug ?? dev, false, 'options.debug');
-  const enableDebugDataProp = check(z.boolean(), options.enableDebugDataProp ?? debug, false, 'options.enableDebugDataProp');
-  const enableDevClassNames = check(z.boolean(), options.enableDevClassNames ?? dev, dev, 'options.enableDevClassNames');
-  const enableFontSizePxToRem = check(
-    z.boolean(),
-    options.enableFontSizePxToRem ?? DEFAULTS.enableFontSizePxToRem,
-    false,
-    'options.enableFontSizePxToRem',
-  );
-  const enableInlinedConditionalMerge = check(
-    z.boolean(),
-    options.enableInlinedConditionalMerge ?? DEFAULTS.enableInlinedConditionalMerge,
-    true,
-    'options.enableInlinedConditionalMerge',
-  );
-  const enableMinifiedKeys = check(
-    z.boolean(),
-    options.enableMinifiedKeys ?? DEFAULTS.enableMinifiedKeys,
-    true,
-    'options.enableMinifiedKeys',
-  );
-  const enableMediaQueryOrder = check(
-    z.boolean(),
-    options.enableMediaQueryOrder ?? DEFAULTS.enableMediaQueryOrder,
-    true,
-    'options.enableMediaQueryOrder',
-  );
-  const enableLegacyValueFlipping = check(
-    z.boolean(),
-    options.enableLegacyValueFlipping ?? DEFAULTS.enableLegacyValueFlipping,
-    false,
-    'options.enableLegacyValueFlipping',
-  );
-  const enableLogicalStylesPolyfill = check(
-    z.boolean(),
-    options.enableLogicalStylesPolyfill ?? DEFAULTS.enableLogicalStylesPolyfill,
-    false,
-    'options.enableLogicalStylesPolyfill',
-  );
-  const enableLTRRTLComments = check(
-    z.boolean(),
-    options.enableLTRRTLComments ?? DEFAULTS.enableLTRRTLComments,
-    false,
-    'options.enableLTRRTLComments',
-  );
-  const sxPropName = check(z.unionOf(z.string(), z.literal(false)), options.sxPropName ?? 'sx', 'sx', 'options.sxPropName');
-  const test = check(z.boolean(), options.test ?? DEFAULTS.test, false, 'options.test');
+  const dev = check(boolean(), options.dev ?? DEFAULTS.dev, false, 'options.dev');
+  const debug = check(boolean(), options.debug ?? dev, false, 'options.debug');
+  const enableDebugDataProp = check(boolean(), options.enableDebugDataProp ?? debug, false, 'options.enableDebugDataProp');
+  const enableDevClassNames = check(boolean(), options.enableDevClassNames ?? dev, dev, 'options.enableDevClassNames');
+  const enableFontSizePxToRem = flag('enableFontSizePxToRem');
+  const enableInlinedConditionalMerge = flag('enableInlinedConditionalMerge');
+  const enableMinifiedKeys = flag('enableMinifiedKeys');
+  const enableMediaQueryOrder = flag('enableMediaQueryOrder');
+  const enableLegacyValueFlipping = flag('enableLegacyValueFlipping');
+  const enableLogicalStylesPolyfill = flag('enableLogicalStylesPolyfill');
+  const enableLTRRTLComments = flag('enableLTRRTLComments');
+  const sxPropName = check(unionOf(string(), literal(false)), options.sxPropName ?? 'sx', 'sx', 'options.sxPropName');
+  const test = flag('test');
   const configRuntimeInjection = check(checkRuntimeInjection, options.runtimeInjection ?? false, false, 'options.runtimeInjection');
   const runtimeInjection =
     configRuntimeInjection === true
@@ -442,39 +386,34 @@ function normalizeOptions(input) {
       : configRuntimeInjection === false
         ? undefined
         : configRuntimeInjection;
-  const classNamePrefix = check(z.string(), options.classNamePrefix ?? DEFAULTS.classNamePrefix, 'x', 'options.classNamePrefix');
+  const classNamePrefix = check(string(), options.classNamePrefix ?? DEFAULTS.classNamePrefix, 'x', 'options.classNamePrefix');
   const importSources = check(checkImportSources, options.importSources ?? DEFAULTS.importSources, [], 'options.importSources');
   const styleResolution = check(
-    z.unionOf(z.literal('application-order'), z.literal('property-specificity'), z.literal('legacy-expand-shorthands')),
+    unionOf(literal('application-order'), literal('property-specificity'), literal('legacy-expand-shorthands')),
     options.styleResolution ?? DEFAULTS.styleResolution,
     'application-order',
     'options.styleResolution',
   );
   const propertyValidationMode = check(
-    z.unionOf(z.literal('throw'), z.literal('warn'), z.literal('silent')),
+    unionOf(literal('throw'), literal('warn'), literal('silent')),
     options.propertyValidationMode ?? DEFAULTS.propertyValidationMode,
     'silent',
     'options.propertyValidationMode',
   );
   const moduleResolution = check(
-    z.unionOf(z.nullish(), checkModuleResolution),
+    unionOf(nullish(), checkModuleResolution),
     options.unstable_moduleResolution,
     null,
     'options.unstable_moduleResolution',
   );
-  const treeshakeCompensation = check(
-    z.boolean(),
-    options.treeshakeCompensation ?? DEFAULTS.treeshakeCompensation,
-    false,
-    'options.treeshakeCompensation',
-  );
+  const treeshakeCompensation = flag('treeshakeCompensation');
   const env = check(checkEnv, options.env ?? {}, {}, 'options.env');
   const aliasesOption = check(checkAliases, options.aliases, null, 'options.aliases');
   const aliases =
     aliasesOption == null
       ? aliasesOption
       : Object.fromEntries(Object.entries(aliasesOption).map(([k, v]) => [k, typeof v === 'string' ? [v] : v]));
-  const debugFilePath = check(z.optional(z.func()), options.debugFilePath, undefined, 'options.debugFilePath');
+  const debugFilePath = check(optional(func()), options.debugFilePath, undefined, 'options.debugFilePath');
   const rewriteAliases = typeof options.rewriteAliases === 'boolean' ? options.rewriteAliases : false;
 
   const fns = [];
@@ -544,4 +483,4 @@ function normalizeOptions(input) {
   return { native, errors, fns, aliases };
 }
 
-module.exports = { normalizeOptions, encodeValue, decodeValue, withStringFlags, encodeString, DEFAULTS, PREFIX: z.PREFIX };
+module.exports = { normalizeOptions, encodeValue, decodeValue, withStringFlags, encodeString, PREFIX };

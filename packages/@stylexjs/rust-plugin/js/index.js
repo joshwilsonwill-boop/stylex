@@ -1,10 +1,5 @@
 'use strict';
-// Node entry for @stylexjs/rust-plugin. The API is in main.js:
-//
-//   transformSync(code, options) -> { code, map, metadata: { stylex }, warnings, errors }
-//   createCompiler(options)      -> { transform(code, filename), errors }   (batch-friendly)
-//   processStylexRules(rules, config) -> css
-//   babelPlugin                  -> the Babel plugin (babel.js)
+// Node entry for @stylexjs/rust-plugin. The API is in main.js.
 //
 // Compiling main.js and options.js is most of the first call in a fresh process, so this file
 // compiles them with V8's code cache. The cache lives in a per-user directory under the temp

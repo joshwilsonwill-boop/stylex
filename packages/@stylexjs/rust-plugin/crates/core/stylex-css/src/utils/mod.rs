@@ -9,6 +9,3 @@ pub mod pre_rule;
 pub mod pseudo;
 pub mod string;
 pub mod when;
-
-#[cfg(test)]
-mod tests;

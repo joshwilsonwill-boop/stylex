@@ -23,11 +23,7 @@ const { spawnSync } = require('node:child_process');
 
 const PKG = path.resolve(__dirname, '../..');
 const REPO = path.resolve(PKG, '../../..');
-const args = {};
-for (let i = 2; i < process.argv.length; i++) {
-  const k = process.argv[i];
-  if (k.startsWith('--')) args[k.slice(2)] = process.argv[++i];
-}
+const { args } = require('../args.cjs').parseArgs();
 const out = path.resolve(args.out || path.join(PKG, '.bench/apps'));
 const APPS = {
   vite: ['dist'],

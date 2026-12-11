@@ -67,6 +67,7 @@ function mockedModuleResolve() {
 // same transform throw the marker without calling the caller's code, because Babel would have
 // stopped at the first throw.
 const NO_THROW = Symbol('no throw');
+const errText = (e) => String(e && e.message !== undefined ? e.message : e);
 // The callJs id of a request on a host value (crate::eval::HOST_OP).
 const HOST_OP = 0xffffffff;
 function makeCallJs(fns, state) {
@@ -131,13 +132,13 @@ function makeCallJs(fns, state) {
     try {
       args = decodeValue(JSON.parse(argsJson), refs);
     } catch (e) {
-      return JSON.stringify({ __oxsErr: String(e && e.message !== undefined ? e.message : e) });
+      return JSON.stringify({ __oxsErr: errText(e) });
     }
     try {
       if (entry.op) [value, self] = entry.fn(args);
       else value = entry.fn.apply(entry.self, args);
     } catch (e) {
-      if (entry.internal) return JSON.stringify({ __oxsErr: String(e && e.message !== undefined ? e.message : e) });
+      if (entry.internal) return JSON.stringify({ __oxsErr: errText(e) });
       state.thrown = e;
       return '{"__oxsErr":"host callback threw"}';
     }
@@ -146,7 +147,7 @@ function makeCallJs(fns, state) {
       if (!r.lone && !r.mapped) return JSON.stringify(r.value);
       return JSON.stringify({ __oxsStrings: r.value, lone: r.lone, mapped: r.mapped });
     } catch (e) {
-      return JSON.stringify({ __oxsErr: String(e && e.message !== undefined ? e.message : e) });
+      return JSON.stringify({ __oxsErr: errText(e) });
     }
   };
   return callJs;
@@ -561,38 +562,20 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
   return result;
 }
 
-function parserPlugins(options) {
-  return ((options && options.__parserPlugins) || []).map((p) => (Array.isArray(p) ? p[0] : p));
-}
-
 /**
  * transformSync(code, options) -> { code, map, metadata: { stylex }, warnings, errors }
  * Errors carry `loc` ({line, column}) and `endLoc` when the compiler has a span.
  * `errors` are Babel's option diagnostics (it logs them with console.error for every file).
  */
 function transformSync(code, options = {}) {
-  const opts = withParserPlugins(options, options && options.__parserPlugins) || {};
-  const entry = entryFor(opts);
-  return run(
-    entry,
-    prefixFor(entry, opts),
-    code,
-    options && options.filename,
-    syntaxHint(parserPlugins(options)),
-    options && options.inputSourceMap,
-  );
+  const get = (k) => options && options[k];
+  return transformWith(options || {}, code, get('filename'), get('__parserPlugins'), get('inputSourceMap'), true);
 }
 
 // Babel's `['flow', { all: true }]` parser plugin parses every file as Flow, pragma or not.
 function flowAll(plugins) {
   if (!Array.isArray(plugins)) return false;
   return plugins.some((p) => Array.isArray(p) && p[0] === 'flow' && p[1] != null && p[1].all === true);
-}
-
-// The compiler options for a file parsed with these Babel parser plugins: `flow: 'all'` when
-// the parser does, unless the caller set `flow` itself.
-function withParserPlugins(options, plugins) {
-  return options != null && options.flow == null && flowAll(plugins) ? { ...options, flow: 'all' } : options;
 }
 
 // Babel parser plugin names -> a file name for oxc's dialect, for files without a name.
@@ -617,7 +600,8 @@ function createCompiler(options = {}) {
 
 function transformWith(options, code, filename, plugins, inputSourceMap, prefixHostThrows, lineMap) {
   // Options are re-checked per file (cheap), so changes made in place take effect.
-  const opts = (options.flow == null && flowAll(plugins) ? withParserPlugins(options, plugins) : options) || {};
+  // `flow: 'all'` when the parser reads every file as Flow, unless the caller set `flow` itself.
+  const opts = options.flow == null && flowAll(plugins) ? { ...options, flow: 'all' } : options;
   const e = entryFor(opts);
   const hint = plugins ? syntaxHint(plugins.map((p) => (Array.isArray(p) ? p[0] : p))) : undefined;
   return run(e, prefixFor(e, opts), code, filename, hint, inputSourceMap, prefixHostThrows, lineMap);

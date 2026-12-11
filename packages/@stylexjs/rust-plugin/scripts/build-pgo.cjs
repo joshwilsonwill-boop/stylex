@@ -16,14 +16,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
-const { cargo, root, skippedByWorkspaceFanOut } = require('./cargo.cjs');
+const { ADDON_LIB, cargo, root, skippedByWorkspaceFanOut, targetDir } = require('./cargo.cjs');
 
 if (skippedByWorkspaceFanOut('build:pgo')) process.exit(0);
 
-const base = process.env.CARGO_TARGET_DIR
-  ? path.resolve(process.env.CARGO_TARGET_DIR)
-  : path.join(root, 'target');
-const lib = { darwin: 'libstylex_oxc.dylib', win32: 'stylex_oxc.dll' }[process.platform] || 'libstylex_oxc.so';
+const base = targetDir();
 
 function findProfdata() {
   const sysroot = execFileSync('rustc', ['--print', 'sysroot'], { encoding: 'utf8' }).trim();
@@ -63,7 +60,7 @@ if (cargo(['build', '--release', '-p', 'stylex_oxc'], { CARGO_TARGET_DIR: gen, R
 // Build scripts and proc macros wrote profiles too. Keep only the training run's.
 fs.rmSync(raw, { recursive: true, force: true });
 const instrumented = path.join(data, 'instrumented.node');
-fs.copyFileSync(path.join(gen, 'release', lib), instrumented);
+fs.copyFileSync(path.join(gen, 'release', ADDON_LIB), instrumented);
 
 // Train on the Babel plugin's own test inputs and the Flow fixtures, never on the benchmark
 // fixtures or example apps that the reported speed is measured on.
@@ -87,6 +84,6 @@ const use = `${base}-pgo-use`;
 if (cargo(['build', '--release', '-p', 'stylex_oxc'], { CARGO_TARGET_DIR: use, RUSTFLAGS: `-Cprofile-use=${merged}` }) !== 0) {
   fail('profile-guided build failed');
 }
-fs.copyFileSync(path.join(use, 'release', lib), path.join(root, 'js', 'stylex_oxc.node'));
+fs.copyFileSync(path.join(use, 'release', ADDON_LIB), path.join(root, 'js', 'stylex_oxc.node'));
 fs.rmSync(data, { recursive: true, force: true });
 console.log('built js/stylex_oxc.node (profile-guided)');

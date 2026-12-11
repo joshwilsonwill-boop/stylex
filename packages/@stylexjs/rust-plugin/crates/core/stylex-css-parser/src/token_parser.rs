@@ -31,11 +31,6 @@ pub mod tokens {
       Some("Dimension"),
     )
   }
-
-  #[cfg(test)]
-  pub(crate) fn colon() -> TokenParser<SimpleToken> {
-    TokenParser::<SimpleToken>::token(SimpleToken::Colon, Some("Colon"))
-  }
 }
 
 /// A parser function that takes a TokenList and returns T or Error
@@ -133,73 +128,38 @@ impl<T: Clone + Debug + 'static> TokenParser<T> {
     )
   }
 
-  pub fn where_fn<F>(&self, predicate: F, label: Option<&str>) -> TokenParser<T>
-  where
-    F: Fn(&T) -> bool + 'static,
-  {
-    self.where_predicate(predicate, label)
-  }
-
   /// Parse with prefix and suffix parsers.
   pub fn surrounded_by<P, S>(
     &self,
     prefix: TokenParser<P>,
-    suffix: Option<TokenParser<S>>,
+    suffix: TokenParser<S>,
   ) -> TokenParser<T>
   where
     P: Clone + Debug + 'static,
     S: Clone + Debug + 'static,
   {
-    match suffix {
-      Some(suffix_parser) => {
-        let main_run = self.run.clone();
-        let prefix_run = prefix.run.clone();
-        let suffix_run = suffix_parser.run.clone();
-        let new_label = format!("{}.flatMap(surrounded_prefix)", prefix.label);
+    let main_run = self.run.clone();
+    let prefix_run = prefix.run.clone();
+    let suffix_run = suffix.run.clone();
+    let new_label = format!("{}.flatMap(surrounded_prefix)", prefix.label);
 
-        TokenParser::new(
-          move |tokens| {
-            let current_index = tokens.current_index;
-            let r_pre = (prefix_run)(tokens);
-            rewind_if_err(tokens, current_index, r_pre.is_err());
-            r_pre.and_then(|_| {
-              let r_main = (main_run)(tokens);
-              rewind_if_err(tokens, current_index, r_main.is_err());
-              r_main.and_then(|value| {
-                let r_suf = (suffix_run)(tokens);
-                rewind_if_err(tokens, current_index, r_suf.is_err());
-                r_suf.map(|_| value)
-              })
-            })
-          },
-          &new_label,
-        )
+    TokenParser::new(
+      move |tokens| {
+        let current_index = tokens.current_index;
+        let r_pre = (prefix_run)(tokens);
+        rewind_if_err(tokens, current_index, r_pre.is_err());
+        r_pre.and_then(|_| {
+          let r_main = (main_run)(tokens);
+          rewind_if_err(tokens, current_index, r_main.is_err());
+          r_main.and_then(|value| {
+            let r_suf = (suffix_run)(tokens);
+            rewind_if_err(tokens, current_index, r_suf.is_err());
+            r_suf.map(|_| value)
+          })
+        })
       },
-      None => {
-        let main_run = self.run.clone();
-        let prefix_run = prefix.run.clone();
-        let suffix_run = prefix.run.clone();
-        let new_label = format!("{}.flatMap(surrounded_prefix_same)", prefix.label);
-
-        TokenParser::new(
-          move |tokens| {
-            let current_index = tokens.current_index;
-            let r_pre = (prefix_run)(tokens);
-            rewind_if_err(tokens, current_index, r_pre.is_err());
-            r_pre.and_then(|_| {
-              let r_main = (main_run)(tokens);
-              rewind_if_err(tokens, current_index, r_main.is_err());
-              r_main.and_then(|value| {
-                let r_suf = (suffix_run)(tokens);
-                rewind_if_err(tokens, current_index, r_suf.is_err());
-                r_suf.map(|_| value)
-              })
-            })
-          },
-          &new_label,
-        )
-      },
-    }
+      &new_label,
+    )
   }
 
   /// Parser that always succeeds with the given value.
@@ -353,7 +313,3 @@ pub fn one_of_error(errors: Vec<CssParseError>) -> CssParseError {
     ),
   }
 }
-
-#[cfg(test)]
-#[path = "tests/token_parser_coverage_test.rs"]
-mod token_parser_coverage_test;

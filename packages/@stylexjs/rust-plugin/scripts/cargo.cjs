@@ -16,12 +16,19 @@ const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const repository = path.resolve(root, '..', '..', '..');
 
+// Cargo's target directory for these scripts.
+function targetDir(env = process.env) {
+  return env.CARGO_TARGET_DIR ? path.resolve(env.CARGO_TARGET_DIR) : path.join(root, 'target');
+}
+
+// The addon's file name in a target directory's profile folder.
+const ADDON_LIB = { darwin: 'libstylex_oxc.dylib', win32: 'stylex_oxc.dll' }[process.platform] || 'libstylex_oxc.so';
+
 // Build-machine paths the addon would otherwise embed (panic locations of dependencies, build
 // script output). Exported for scripts/check-binary-paths.cjs.
 function buildPaths(env = process.env) {
   const cargoHome = env.CARGO_HOME || path.join(os.homedir(), '.cargo');
-  const target = env.CARGO_TARGET_DIR ? path.resolve(env.CARGO_TARGET_DIR) : path.join(root, 'target');
-  return { repository, target, cargoHome: path.resolve(cargoHome) };
+  return { repository, target: targetDir(env), cargoHome: path.resolve(cargoHome) };
 }
 
 // rustc flags that remap those paths. Every cargo run from these scripts passes the same flags, so
@@ -77,4 +84,4 @@ function skippedByWorkspaceFanOut(what) {
   return false;
 }
 
-module.exports = { buildPaths, cargo, cargoEnv, root, skippedByWorkspaceFanOut };
+module.exports = { ADDON_LIB, buildPaths, cargo, cargoEnv, root, skippedByWorkspaceFanOut, targetDir };
