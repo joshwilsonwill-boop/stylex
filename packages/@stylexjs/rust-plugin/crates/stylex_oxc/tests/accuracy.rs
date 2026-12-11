@@ -808,3 +808,18 @@ fn computed_dynamic_namespace_before_a_kept_namespace_keeps_nulls() {
     "{text}"
   );
 }
+
+// fuzz2 34a8bf71. Babel evaluates an arrow function to its `evaluatedFn` closure,
+// `(...args) => {...}`: its length is 0 and its name "evaluatedFn".
+#[test]
+fn evaluated_arrow_length_and_name() {
+  let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({ a: { content: typeof (() => 1).length, zIndex: ((a, b) => 1).length, fontFamily: ((a) => 1).name } });\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let css = format!("{}", out["metadata"]);
+  assert!(
+    css.contains("content:\\\\\\\"number\\\\\\\"") || css.contains("content:\\\"number\\\""),
+    "{css}"
+  );
+  assert!(css.contains("z-index:0"), "{css}");
+  assert!(css.contains("font-family:evaluatedFn"), "{css}");
+}

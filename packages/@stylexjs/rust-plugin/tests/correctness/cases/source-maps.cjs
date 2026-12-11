@@ -14,12 +14,15 @@ const oxsBabel = require(path.join(path.dirname(require.resolve(process.env.OXS 
 
 function mappings(which, code, options = {}) {
   const plugin = which === 'babel' ? real.default ?? real : oxsBabel;
-  const r = babel.transformSync(code, { filename: '/app/src/a.js', babelrc: false, configFile: false, sourceMaps: true, parserOpts: { plugins: ['jsx', 'flow'] }, plugins: [[plugin, options]] });
+  const r = babel.transformSync(code, { filename: '/app/src/a.js', babelrc: false, configFile: false, sourceMaps: true, parserOpts: { plugins: ['jsx', /^\s*type /m.test(code) ? 'typescript' : 'flow'] }, plugins: [[plugin, options]] });
   return { code: r.code, mappings: r.map.mappings };
 }
 
 const H = "import * as stylex from '@stylexjs/stylex';\n";
 const programs = {
+  'number-test-and-optional-key': H + "const styles = stylex.create({a: {color: 'red'}});\ntype P = {\n  big?: boolean;\n};\nexport const f = (volume: number) => stylex.props(volume === 11 && styles.a);\n",
+  'jsx-lines': H + "const styles = stylex.create({a: {color: 'red'}, b: {padding: 4}});\nexport function C() {\n  return (\n    <div {...stylex.props(styles.a)}>\n      <span {...stylex.props(styles.b)} />\n    </div>\n  );\n}\n",
+  'conditional-test-expression': H + "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const f = (color) => stylex.props(color === 'pink' && styles.a, color === 'blue' && styles.b);\n",
   'license-header': "/**\n * Copyright\n *\n * License text.\n */\n" + H + "const styles = stylex.create({a: {color: 'red'}});\nexport const p = stylex.props(styles.a);\n",
   'conditional-props': H + "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const f = (x) => stylex.props(x ? styles.a : styles.b);\n",
   'line-comments': H + "// first\nconst styles = stylex.create({a: {color: 'red'}}); // after\n/* block */ export const p = stylex.props(styles.a);\n",

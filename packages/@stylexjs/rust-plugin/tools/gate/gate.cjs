@@ -379,6 +379,25 @@ async function main() {
       },
     },
     {
+      // Two example apps built with the Babel plugin and with this compiler behind the same
+      // package name (tests/realworld/run.cjs), every emitted file compared by bytes. Report-only.
+      name: 'real-world builds (report-only)',
+      skip: !fs.existsSync(path.join(pkg, 'tests/realworld/run.cjs')) || !fs.existsSync(path.join(repo, 'examples/example-webpack/node_modules')),
+      run: () => node('realworld-builds', ['tests/realworld/run.cjs', '--apps', 'webpack,vite', '--modes', 'prod', '--build-deps', '--report', '--json', j('realworld-builds'), '--keep', path.join(scratch, 'realworld-builds')]),
+      ids: () => {
+        const w = readJson(j('realworld-builds'));
+        if (!w) return { ids: [], passed: 0, total: 0, note: 'no result' };
+        const apps = Object.entries(w.apps);
+        status.realworldBuilds = Object.fromEntries(apps.map(([k, t]) => [k, t.failed ? { failed: t.failed } : { files: t.files, same: t.same, differ: t.differ.length + t.onlyA.length + t.onlyB.length }]));
+        return {
+          ids: [],
+          passed: apps.reduce((n, [, t]) => n + (t.failed ? 0 : t.same), 0),
+          total: apps.reduce((n, [, t]) => n + (t.failed ? 1 : t.files + t.onlyB.length), 0),
+          note: apps.map(([k, t]) => (t.failed ? `${k} failed (${t.failed})` : `${k} ${t.same}/${t.files}`)).join('; '),
+        };
+      },
+    },
+    {
       // fuzz2 on the programs it gives runtime injection (an import added at the top of the file,
       // next to the file's own top comments and imports): 40,000 generated, about 12,700 compared.
       name: 'fuzz2 runtimeInjection smoke vs the Babel plugin',

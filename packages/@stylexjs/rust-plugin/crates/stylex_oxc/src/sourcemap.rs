@@ -334,7 +334,7 @@ pub(crate) struct SourceInfo<'c> {
   pub(crate) idents: Vec<(u32, u32)>,
   /// Comment spans, sorted. Copied comments get no segments, as in Babel's maps.
   pub(crate) comments: Vec<(u32, u32)>,
-  /// A segment at the end of each word and at each comment too (js/babel.js): the map becomes
+  /// A segment at the end of each token and at each comment too (js/babel.js): the map becomes
   /// Babel's input map, which its generator traces node ends and comments through, and a lookup
   /// inside a token would land on the token's start.
   pub(crate) word_ends: bool,
@@ -517,9 +517,21 @@ impl<'c> MapWriter<'c> {
       let b = code[i];
       let c = class(b);
       if c == Class::Space {
+        // The end of a token (`SourceInfo::word_ends`).
+        if self.info.word_ends && prev_class != Class::Space {
+          let (l, col) = (self.cur.line, self.cur.col);
+          self.segment(l, col, None);
+        }
         // Whitespace: only line breaks change more than the columns.
         if b == b'\n' || b == b'\r' {
           self.advance_out(i, i + 1);
+          // Babel's printer marks the start of each line a token spans (JSX text, template
+          // literals), so the input map gives each copied line a segment at its start.
+          if self.info.word_ends && b == b'\n' && i + 1 < end && class(code[i + 1]) == Class::Space
+          {
+            let (l, col) = (self.cur.line, self.cur.col);
+            self.segment(l, col, None);
+          }
         } else {
           self.cur.col += 1;
           self.cur.cr = false;
@@ -569,7 +581,14 @@ impl<'c> MapWriter<'c> {
       }
       let starts = match c {
         Class::Word => prev_class != Class::Word,
-        _ => prev_class != Class::Punct || lone_punct(b) || lone_punct(prev_byte),
+        // Every punctuator, for Babel's input map: its printer marks `?:` of an optional
+        // member's type at the colon.
+        _ => {
+          prev_class != Class::Punct
+            || lone_punct(b)
+            || lone_punct(prev_byte)
+            || self.info.word_ends
+        },
       };
       if starts {
         let name = if c == Class::Word {
@@ -611,10 +630,6 @@ impl<'c> MapWriter<'c> {
         prev_class = Class::Word;
         prev_byte = code[j - 1];
         i = j;
-        if self.info.word_ends && j < end && class(code[j]) == Class::Space {
-          let (l, col) = (self.cur.line, self.cur.col);
-          self.segment(l, col, None);
-        }
         continue;
       }
       // ASCII punctuation (class Punct is ASCII only).
@@ -671,7 +686,7 @@ impl<'c> MapWriter<'c> {
     self.seek(start);
     self.mark = self.cur;
     let mut index = std::mem::take(&mut self.index);
-    index.reset(&self.code[start..end]);
+    index.reset(&self.code[start..end], self.info.word_ends);
     let t = text.as_bytes();
     let mut anchor = start;
     let mut search_from = 0usize;
@@ -708,7 +723,9 @@ impl<'c> MapWriter<'c> {
       };
       let tok = &text[i..tok_end];
       let found = match c {
-        Class::Word if !b.is_ascii_digit() => index.find_tok(tok, false, search_from),
+        Class::Word if !b.is_ascii_digit() || self.info.word_ends => {
+          index.find_tok(tok, false, search_from)
+        },
         Class::Punct if b == b'"' || b == b'\'' => index.find_tok(
           &tok[1..tok.len().saturating_sub(1).max(1)],
           true,
@@ -736,12 +753,13 @@ impl<'c> MapWriter<'c> {
         let (l, col) = (self.cur.line, self.cur.col);
         self.segment(l, col, name);
         line_open = false;
-        // The anchored word's end, as in copied text (`SourceInfo::word_ends`).
-        if self.info.word_ends && found.is_some() && c == Class::Word {
+        // The anchored token's end, as in copied text (`SourceInfo::word_ends`).
+        if self.info.word_ends && found.is_some() {
+          let len = tok.len();
           out.push_str(tok);
           self.advance_gen(tok);
           chunk_start = tok_end;
-          self.seek(anchor + tok.len());
+          self.seek(anchor + len);
           let (l, col) = (self.cur.line, self.cur.col);
           self.segment(l, col, None);
         }
@@ -864,7 +882,8 @@ struct SpanIndex<'s> {
 const SCAN_AHEAD: usize = 24;
 
 /// Calls `f(start, end, is_string)` for each word and string-literal token of `src`.
-fn tokens(src: &str, mut f: impl FnMut(usize, usize, bool)) {
+/// `numbers`: number tokens too (`SourceInfo::word_ends`).
+fn tokens(src: &str, numbers: bool, mut f: impl FnMut(usize, usize, bool)) {
   let s = src.as_bytes();
   let mut i = 0;
   while i < s.len() {
@@ -883,7 +902,7 @@ fn tokens(src: &str, mut f: impl FnMut(usize, usize, bool)) {
       while j < s.len() && class(s[j]) == Class::Word {
         j += 1;
       }
-      if !b.is_ascii_digit() {
+      if numbers || !b.is_ascii_digit() {
         f(i, j, false);
       }
       i = j;
@@ -894,12 +913,12 @@ fn tokens(src: &str, mut f: impl FnMut(usize, usize, bool)) {
 }
 
 impl<'s> SpanIndex<'s> {
-  fn reset(&mut self, src: &'s str) {
+  fn reset(&mut self, src: &'s str, numbers: bool) {
     self.toks.clear();
     self.first.clear();
     self.first_built = false;
     let toks = &mut self.toks;
-    tokens(src, |a, b, is_str| {
+    tokens(src, numbers, |a, b, is_str| {
       if is_str {
         toks.push((&src[a + 1..b - 1], a, true));
       } else {

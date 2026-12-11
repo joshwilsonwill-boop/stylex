@@ -42,6 +42,7 @@ differ as `babel-bug`, not against oxs.
 
 | case | Babel | oxs |
 |---|---|---|
+| a preset that rewrites StyleX arguments before Babel's StyleX visitor reaches them (next/babel or @react-native/babel-preset turning a template literal in `defineVars({...})` into string concatenation) | `Only static values are allowed inside of a defineVars() call.` | compiles the file at StyleX's Program enter, before the preset's visitors run, as without the preset |
 | babel-plugin-istanbul in the same pass (coverage runs), `export const tokens = stylex.defineVars({...})` | istanbul instruments the whole program at its Program enter, before StyleX's visitors meet the calls, so the declaration's value sits in a counter sequence and StyleX throws `defineVars() calls must be bound to a bare variable.` (create() values gain counters too) | js/babel.js compiles every StyleX call at StyleX's Program enter, before istanbul runs, so the file compiles as it does without coverage. Kept: copying it would make coverage runs fail where builds pass. fuzz3 counts these under `istanbul-instruments-first` |
 
 ## Formatting that the fuzzer and apps treat as the same

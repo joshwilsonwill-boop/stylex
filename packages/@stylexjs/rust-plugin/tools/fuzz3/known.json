@@ -89,12 +89,21 @@
     "note": "babel-plugin-istanbul instruments the program at its Program enter, before Babel's StyleX visitors meet the calls (a defineVars() inside a counter sequence is no longer bound to a bare variable); the compiler has compiled them at StyleX's Program enter. DIFFERENCES.md",
     "pipelineOnly": true,
     "onlyKind": [
-      "css",
-      "dep-error",
-      "metadata",
       "babel-only-error",
-      "error-text",
+      "dep-error",
       "both-throw-diff"
+    ],
+    "dropPlugin": "babel-plugin-istanbul",
+    "assume": true
+  },
+  {
+    "id": "istanbul-instruments-first",
+    "note": "(same item) CSS and metadata from creates istanbul instrumented first",
+    "pipelineOnly": true,
+    "onlyKind": [
+      "css",
+      "metadata",
+      "error-text"
     ],
     "dropPlugin": "babel-plugin-istanbul"
   },
@@ -156,5 +165,31 @@
       "error-position"
     ],
     "dropPlugin": "next/babel"
+  },
+  {
+    "id": "import-order-plugin-helpers",
+    "note": "(same item) helpers of the JSX source and class properties transforms",
+    "pipelineOnly": true,
+    "onlyKind": [
+      "code",
+      "import-order"
+    ],
+    "dropPlugin": "@babel/plugin-transform-react-jsx-source"
+  },
+  {
+    "id": "type-import-stripped-sx-binding-hermes",
+    "note": "a type-only StyleX import that flow-strip-types removes, under a hermes reprint: Babel names the sx import stylex",
+    "pipelineOnly": true,
+    "syntax": [
+      "hermes"
+    ],
+    "withPlugin": [
+      "@babel/plugin-transform-flow-strip-types"
+    ],
+    "rewrite": [
+      "^import type [^;]*;",
+      "gm",
+      ""
+    ]
   }
 ]

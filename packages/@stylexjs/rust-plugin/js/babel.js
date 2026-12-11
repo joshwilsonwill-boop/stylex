@@ -360,8 +360,8 @@ function sourceText(path, state) {
   // The file's own text, with the stripped wrappers' type syntax blanked out: positions stay,
   // so source maps and lines hold, and nothing is reprinted.
   const elided = elidedImports(path, state);
-  const code = blankWrappers(file.code, program, strip, elided.map((st) => [st.start, st.end]));
-  return { code, program, samePositions: true, elided };
+  const { code, wrappers } = blankWrappers(file.code, program, strip, elided.map((st) => [st.start, st.end]));
+  return { code, program, samePositions: true, elided, wrappers };
 }
 
 // Imports a stripping plugin in the same pass removes before Babel's StyleX adds its own
@@ -406,9 +406,10 @@ function elidedImports(path, state) {
   return out;
 }
 
-// `code` with the type syntax of the wrappers in `types` replaced by spaces (line breaks kept).
+// `code` with the type syntax of the wrappers in `types` replaced by spaces (line breaks kept),
+// and the wrappers' ranges.
 function blankWrappers(code, program, types, extra = []) {
-  if (types.size === 0 && extra.length === 0) return code;
+  if (types.size === 0 && extra.length === 0) return { code, wrappers: [] };
   const ranges = [...extra];
   const keywordAt = (from, words) => {
     // After the expression: white space and closing parentheses, then the keyword.
@@ -423,22 +424,22 @@ function blankWrappers(code, program, types, extra = []) {
         case 'TSAsExpression':
         case 'TSSatisfiesExpression': {
           const k = keywordAt(e.end, node.type === 'TSAsExpression' ? ['as'] : ['satisfies']);
-          if (k >= 0) ranges.push([k, node.end]);
+          if (k >= 0) ranges.push([k, node.end, node.start]);
           break;
         }
         case 'TSNonNullExpression':
-          ranges.push([node.end - 1, node.end]);
+          ranges.push([node.end - 1, node.end, node.start]);
           break;
         case 'TSTypeAssertion':
-          ranges.push([node.start, e.extra && e.extra.parenthesized ? e.extra.parenStart : e.start]);
+          ranges.push([node.start, e.extra && e.extra.parenthesized ? e.extra.parenStart : e.start, node.end]);
           break;
         case 'TSInstantiationExpression': {
           const tp = node.typeParameters || node.typeArguments;
-          if (tp) ranges.push([tp.start, tp.end]);
+          if (tp) ranges.push([tp.start, tp.end, node.start]);
           break;
         }
         case 'TypeCastExpression':
-          if (node.typeAnnotation) ranges.push([node.typeAnnotation.start, node.typeAnnotation.end]);
+          if (node.typeAnnotation) ranges.push([node.typeAnnotation.start, node.typeAnnotation.end, node.start]);
           break;
       }
     }
@@ -459,12 +460,39 @@ function blankWrappers(code, program, types, extra = []) {
     if (types.has(n.type)) any = true;
   });
   if (any) visit(program);
-  if (ranges.length === 0) return code;
+  const wrappers = ranges.slice(extra.length);
+  if (ranges.length === 0) return { code, wrappers };
   const chars = code.split('');
   for (const [s, e] of ranges) {
     for (let i = s; i < e; i++) if (chars[i] !== '\n' && chars[i] !== '\r') chars[i] = ' ';
   }
-  return chars.join('');
+  return { code: chars.join(''), wrappers };
+}
+
+// The compiler read the file with the wrappers' types blanked. Where it copied such a wrapper
+// into its output whole (the type and its expression), the type goes back: the other plugins in the pass meet the cast, as
+// in Babel's file (preset-env names a temporary after `a[b as K]` without looking inside the
+// cast). Same length, so positions and the map hold. `copied` is in UTF-8 bytes.
+function restoreWrappers(out, copied, file, wrappers) {
+  if (wrappers.length === 0 || copied == null) return out;
+  const bytes = Buffer.from(out);
+  const src = Buffer.from(file);
+  const byteAt = (i) => Buffer.byteLength(file.slice(0, i));
+  for (const [s, e, other] of wrappers) {
+    const bs = byteAt(s);
+    const be = bs + Buffer.byteLength(file.slice(s, e));
+    // The wrapper's whole span: the type's range and the node's other end.
+    const ws = byteAt(Math.min(s, other));
+    const we = byteAt(Math.max(e, other));
+    for (let k = 0; k < copied.length; k += 3) {
+      const [o, from, n] = [copied[k], copied[k + 1], copied[k + 2]];
+      if (from <= ws && we <= from + n) {
+        src.copy(bytes, o + (bs - from), bs, be);
+        break;
+      }
+    }
+  }
+  return bytes.toString();
 }
 
 // ---------------------------------------------------------------- folded JSX props
@@ -673,9 +701,9 @@ function holdExitHoists(body) {
       continue;
     }
     st.declarations[0].init = st.declarations[0].init.arguments[0];
-    // Generated, so it prints without a location where the layout does not read one.
+    // Generated, so it prints without a location, as Babel's added declaration has none.
     babelDeps().types.traverseFast(st, (m) => {
-      if (!laysOut(m)) m.loc = null;
+      if (m === st || !laysOut(m)) m.loc = null;
     });
     // Comments above it are the next statement's, as in Babel's file before the hoist.
     if (st.leadingComments != null && st.leadingComments.length > 0 && rest[at] != null) {
@@ -1186,25 +1214,51 @@ function laysOut(node) {
 }
 
 //
-// An identifier the compiler copied into its replacement from the text it replaced keeps its
-// location too: Babel builds its replacement around the source's own node there (the test of
-// a conditional fold), and the compiler's map anchors the copy to that token.
-function unlocateGenerated(program, mapper, fileCode) {
+// An expression the compiler copied into its replacement from the text it replaced keeps its
+// location too, with everything inside it: Babel builds its replacement around the source's own
+// node there (the test of a conditional fold), and the compiler's map anchors the copy to that
+// text.
+const COPIED_TYPES = new Set(['Identifier', 'MemberExpression', 'OptionalMemberExpression', 'BinaryExpression', 'LogicalExpression', 'CallExpression', 'OptionalCallExpression', 'StringLiteral', 'TemplateLiteral', 'ConditionalExpression']);
+
+// Whether `text` contains `name` as a whole JS identifier (no identifier character next to it).
+function hasWord(text, name) {
+  const isIdent = (c) => c !== undefined && /[\w$]/.test(c);
+  for (let i = text.indexOf(name); i !== -1; i = text.indexOf(name, i + 1)) {
+    if (!isIdent(text[i - 1]) && !isIdent(text[i + name.length])) return true;
+  }
+  return false;
+}
+
+function unlocateGenerated(program, mapper, fileCode, compiled) {
   const { types: t } = babelDeps();
-  const copiedName = (n) => {
-    if (n.type !== 'Identifier') return false;
-    const r = mapper.replaced(n.start);
-    return r != null && new RegExp(`(^|[^\\w$])${n.name.replace(/\$/g, '\\$')}($|[^\\w$])`).test(fileCode.slice(r[0], r[1]));
-  };
   // Keys and member names are the compiler's own (`kMwMTN`, `className`).
   const keys = new Set();
   t.traverseFast(program, (n) => {
     if ((n.type === 'ObjectProperty' || n.type === 'ObjectMethod') && !n.computed) keys.add(n.key);
     if (n.type === 'MemberExpression' && !n.computed) keys.add(n.property);
   });
-  t.traverseFast(program, (n) => {
-    if (n !== program && n.start != null && n.loc != null && !laysOut(n) && mapper.span(n.start, n.end) == null && (keys.has(n) || !copiedName(n))) n.loc = null;
-  });
+  const copied = (n) => {
+    if (!COPIED_TYPES.has(n.type) || keys.has(n)) return false;
+    const r = mapper.replaced(n.start);
+    if (r == null) return false;
+    const replaced = fileCode.slice(r[0], r[1]);
+    if (n.type === 'Identifier') return hasWord(replaced, n.name);
+    const text = compiled.slice(n.start, n.end);
+    return text.length >= 3 && replaced.includes(text);
+  };
+  const visit = (n, kept) => {
+    if (n !== program && n.start != null && n.loc != null && !kept && !laysOut(n) && mapper.span(n.start, n.end) == null) {
+      if (copied(n)) kept = true;
+      else n.loc = null;
+    }
+    for (const k of t.VISITOR_KEYS[n.type] || []) {
+      const v = n[k];
+      if (Array.isArray(v)) {
+        for (const c of v) if (c != null) visit(c, kept);
+      } else if (v != null && typeof v.type === 'string') visit(v, kept);
+    }
+  };
+  visit(program, false);
 }
 
 // ---------------------------------------------------------------- file positions in the pass
@@ -1281,11 +1335,11 @@ function relocateNodes(program, mapper, others = []) {
     for (const [node, start, end, loc, span] of nodes) {
       // Only what nobody changed since.
       if (span == null) {
-        // Generated: back to the compiled text's position only where the layout reads it.
+        // Generated: back to the compiled text's position (unlocateGenerated then decides).
         if (node.loc === null && node.start === undefined) {
           node.start = start;
           node.end = end;
-          if (laysOut(node)) node.loc = loc;
+          node.loc = loc;
         }
       } else if (node.start === span[0] && node.end === span[1]) {
         node.start = start;
@@ -1426,6 +1480,7 @@ function stylexOxsPlugin(api, rawOptions) {
       if (restore == null) return;
       this.set(RESTORE, null);
       restore.undo(this.file.ast.program);
+      unlocateGenerated(this.file.ast.program, restore.mapper, this.file.code, restore.compiled);
       for (const f of restore.after) f();
     },
     visitor: {
@@ -1434,7 +1489,7 @@ function stylexOxsPlugin(api, rawOptions) {
           const file = state.file;
           // `code` and `printMap` change when a reprint has to be redone (below).
           // eslint-disable-next-line prefer-const
-          let { code, program: printedFrom, samePositions, printMap, elided } = sourceText(path, state);
+          let { code, program: printedFrom, samePositions, printMap, elided, wrappers } = sourceText(path, state);
           // With source maps on, oxs maps its output to the file (through Babel's input map,
           // if any) and becomes the file's input map. The nodes parsed below carry positions
           // in oxs's output. The generator traces every mark through its inputSourceMap, so
@@ -1448,8 +1503,6 @@ function stylexOxsPlugin(api, rawOptions) {
           // flow-strip-types or the TypeScript plugin in the same pass removes the types before
           // StyleX prunes unused styles, so names used in types keep nothing alive.
           if (strippedWrappers(state).size > 0) options.__oxsTypesStripped = true;
-          // React Compiler in the pass memoizes props() calls, which Babel folds only at
-          // Program exit: every fold waits for exit here too.
           // With other plugins in the pass, Babel's props() folds and the declarations a bailed
           // call hoists appear at Program exit, after the other plugins' visitors (React
           // Compiler memoizes the calls, block scoping keeps the declarations const, property
@@ -1525,6 +1578,7 @@ function stylexOxsPlugin(api, rawOptions) {
           const beforeComments = mayBeEdited(state) && Array.isArray(file.ast.comments) ? file.ast.comments : null;
           const beforeProgram = beforeComments != null ? { type: 'Program', body: path.node.body, directives: path.node.directives, leadingComments: path.node.leadingComments, innerComments: path.node.innerComments, trailingComments: path.node.trailingComments } : null;
           const namesBefore = otherPluginsInPass(state) ? localNames(path.node.body.filter((st) => !(elided || []).includes(st))) : null;
+          if (wrappers != null && result.copied != null) result.code = restoreWrappers(result.code, result.copied, file.code, wrappers);
           const parsed = parse(result.code, file, true);
           if (result.generated != null || result.copied != null) {
             unlocateCommentedRoots(parsed, result.code, result.generated || [], result.copied);
@@ -1561,10 +1615,10 @@ function stylexOxsPlugin(api, rawOptions) {
           const held = wasReferenced.length > 0 ? holdImports(path, wasReferenced, types) : null;
           if (held != null) state.set(HELD, held);
           path.scope.crawl();
-          if (toSource != null && !relocating) unlocateGenerated(path.node, toSource, file.code);
+          if (toSource != null && !relocating) unlocateGenerated(path.node, toSource, file.code, result.code);
           if (relocating) {
             const pendingNodes = state.get(PENDING) ? [...(state.get(PENDING).inject?.nodes ?? []), ...(state.get(PENDING).sx?.nodes ?? [])] : [];
-            state.set(RESTORE, { undo: relocateNodes(path.node, toSource, pendingNodes), after: [] });
+            state.set(RESTORE, { undo: relocateNodes(path.node, toSource, pendingNodes), after: [], mapper: toSource, compiled: result.code });
           }
         },
         exit(path, state) {

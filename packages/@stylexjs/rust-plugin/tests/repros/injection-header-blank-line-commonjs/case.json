@@ -1,0 +1,19 @@
+{
+  "note": "a file header comment, a blank line, then imports, with runtime injection and the CommonJS transform in the pass (Jest: preset-env for node): Babel prints the first statement after the header with no blank line, oxs keeps one. 66 of 127 repo files in the jest setup of tests/realworld/transforms.cjs",
+  "filename": "$ROOT/src/a.js",
+  "options": {
+    "runtimeInjection": true
+  },
+  "files": [],
+  "pipeline": {
+    "plugins": [
+      [
+        "@babel/plugin-transform-modules-commonjs",
+        {}
+      ]
+    ],
+    "presets": [],
+    "stylexAt": 0
+  },
+  "code": "/**\n * header\n */\n\nimport * as stylex from \"@stylexjs/stylex\";\nexport const s = stylex.create({ a: { color: \"red\" } });\n"
+}

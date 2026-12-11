@@ -37,7 +37,8 @@ const pkg = path.resolve(opt('--pkg', path.join(__dirname, '../..')));
 
 // tools/fuzz3/known.json: [{ id, rewrite?: [pattern, flags, replacement], dropPlugin?: name,
 // options?: {...}, sourceType?, pluginOptions?: {name: {...}}, pipelineOnly?, withPlugin?: [names],
-// syntax?: [names], onlyKind?: [kinds], whenOptions?: {...}, unless?: pattern, stylexAfter?: name }]. A difference
+// syntax?: [names], onlyKind?: [kinds], whenOptions?: {...}, unless?: pattern, stylexAfter?: name,
+// assume? }]. A difference
 // belongs to an open item when the program agrees after the item's change removes its trigger: a
 // rewrite of the files' code, StyleX or pipeline plugin options merged in, another sourceType, or
 // dropping a plugin from the pipeline. `syntax` and `whenOptions` limit the item to
@@ -77,12 +78,16 @@ function knownBy(cmp, program, r) {
       (!k.unless || !new RegExp(k.unless).test(program.files[0].code)) &&
       (k.rewrite ? program.files.some((f) => new RegExp(k.rewrite[0], k.rewrite[1].replace('g', '')).test(f.code)) : true) &&
       (k.dropPlugin ? Boolean(program.pipeline && [...program.pipeline.plugins, ...program.pipeline.presets].some(([n]) => n === k.dropPlugin)) : true) &&
-      (k.stylexAfter ? Boolean(program.pipeline) : true),
+      (k.stylexAfter ? Boolean(program.pipeline) : true) &&
+      (k.assume ? Boolean(program.pipeline && [...program.pipeline.plugins, ...program.pipeline.presets].some(([n]) => n === k.dropPlugin)) : true),
   );
   // a whole class of pipeline: StyleX listed after this plugin (low priority, not verified)
   for (const k of hits) {
     if (k.stylexAfter && program.pipeline.plugins.findIndex(([n]) => n === k.stylexAfter) >= 0 && program.pipeline.plugins.findIndex(([n]) => n === k.stylexAfter) < program.pipeline.stylexAt) return k.id;
   }
+  // `assume`: the item's plugin is in the pipeline and the kind fits, no change checked (Babel
+  // errors that stop the compile before other items could show)
+  for (const k of hits) if (k.assume) return k.id;
   // a whole kind of difference (`kind`): its own item
   for (const k of hits) if (k.kind && r && r.kind === k.kind) return k.id;
   for (const k of hits) if (!k.stylexAfter && !k.kind && agrees(change(program, k))) return k.id;

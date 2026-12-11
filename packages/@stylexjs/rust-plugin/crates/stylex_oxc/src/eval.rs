@@ -705,6 +705,12 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         },
       },
       Val::VarsProxy(p) => self.proxy_get(&p.0, &p.1, key),
+      // Babel's evaluated arrow is its `evaluatedFn` closure, `(...args) => {...}`.
+      Val::Closure(..) => match key {
+        "length" => Val::Num(0.0),
+        "name" => Val::Str("evaluatedFn".into()),
+        _ => Val::Undefined,
+      },
       // Host values are read live, as Babel reads them.
       Val::JsObj(id, _) | Val::JsFn(id) => host_op(&[
         Val::Str("get".into()),

@@ -14,13 +14,16 @@
 // sources of packages from npm that use StyleX (open-props, react-strict-dom, ...). The setups
 // are the configurations apps run:
 //   next-prod, next-dev   next/babel (dev: React Refresh, the JSX development transform)
-//   jest                  babel-preset-jest, preset-env for node, preset-react, TypeScript and
-//                         babel-plugin-istanbul (a coverage run)
+//   jest                  babel-preset-jest, preset-env for node, preset-react and TypeScript
+//   jest-coverage         the same with babel-plugin-istanbul (a coverage run)
 //   vite-dev              @vitejs/plugin-react's dev transform: React Refresh and JSX source
 //   storybook             preset-env, preset-react and preset-typescript
 //   hermes                babel-plugin-syntax-hermes-parser with Flow stripping and react-jsx
+//   rn                    @react-native/babel-preset (from --modules DIR, an npm install)
 //
-//   node tests/realworld/transforms.cjs [--repo DIR] [--setups a,b] [--npm DIR] [--json out] [--report]
+//   node tests/realworld/transforms.cjs [--repo DIR] [--setups a,b] [--npm DIR] [--modules DIR]
+//                                       [--json out] [--report]
+// --modules: a directory whose node_modules has presets the repo lacks (@react-native/babel-preset).
 //
 // Each implementation runs in its own process and every setup names the StyleX plugin itself
 // (the Babel plugin, or this package's js/babel.js), so nothing on disk changes. Exit code 1 when
@@ -36,6 +39,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
 const REPO = path.resolve(opt('--repo', path.resolve(PKG, '../../..')));
 const NPM = opt('--npm', null) ? path.resolve(opt('--npm', null)) : null;
+const MODULES = opt('--modules', null) ? path.resolve(opt('--modules', null)) : null;
 
 const SOURCE = /\.(m?js|jsx|ts|tsx)$/;
 function files(dir, out = []) {
@@ -73,13 +77,13 @@ function sources() {
   return out;
 }
 
-const SETUPS = ['next-prod', 'next-dev', 'jest', 'vite-dev', 'storybook', 'hermes'];
+const SETUPS = ['next-prod', 'next-dev', 'jest', 'jest-coverage', 'vite-dev', 'storybook', 'hermes', ...(MODULES ? ['rn'] : [])];
 
 // ---- child: one implementation, writes every output under --out ----
 if (args.includes('--child')) {
   const out = opt('--out');
   const setups = opt('--setups').split(',');
-  const need = (m) => require(require.resolve(m, { paths: [REPO, path.join(REPO, 'packages/@stylexjs/babel-plugin'), path.join(REPO, 'examples/example-nextjs'), path.join(REPO, 'examples/example-vite-react'), ...(NPM ? fs.readdirSync(NPM).map((d) => path.join(NPM, d, 'package')) : [])] }));
+  const need = (m) => require(require.resolve(m, { paths: [...(MODULES ? [MODULES] : []), REPO, path.join(REPO, 'packages/@stylexjs/babel-plugin'), path.join(REPO, 'examples/example-nextjs'), path.join(REPO, 'examples/example-vite-react'), ...(NPM ? fs.readdirSync(NPM).map((d) => path.join(NPM, d, 'package')) : [])] }));
   const babel = need('@babel/core');
   const stylex = process.env.STYLEX_REALWORLD_IMPL === 'rust' ? path.join(PKG, 'js/babel.js') : path.join(REPO, 'packages/@stylexjs/babel-plugin');
   const ts = (f) => /\.tsx?$/.test(f);
@@ -105,16 +109,20 @@ if (args.includes('--child')) {
           config.caller = { name: 'next-babel-turbo-loader', supportsStaticESM: true, supportsDynamicImport: true, isServer: false, isDev: setup === 'next-dev', hasJsxRuntime: true };
           config.presets.push(need('next/babel'));
           config.plugins.push([stylex, { ...options, runtimeInjection: false, enableInlinedConditionalMerge: true, treeshakeCompensation: true }]);
-        } else if (setup === 'jest') {
+        } else if (setup === 'jest' || setup === 'jest-coverage') {
           config.presets.push(need('babel-preset-jest'), [need('@babel/preset-env'), { targets: { node: 'current' } }], [need('@babel/preset-react'), { runtime: 'automatic' }]);
           if (ts(file)) config.presets.push([need('@babel/preset-typescript'), { isTSX: true, allExtensions: true }]);
-          config.plugins.push([stylex, { ...options, runtimeInjection: true }], [need('babel-plugin-istanbul'), { cwd: root, exclude: [] }]);
+          config.plugins.push([stylex, { ...options, runtimeInjection: true }]);
+          if (setup === 'jest-coverage') config.plugins.push([need('babel-plugin-istanbul'), { cwd: root, exclude: [] }]);
         } else if (setup === 'vite-dev') {
           config.parserOpts = { plugins: ts(file) ? ['jsx', 'typescript'] : ['jsx'] };
           config.plugins.push([stylex, options], [need('react-refresh/babel'), { skipEnvCheck: true }], need('@babel/plugin-transform-react-jsx-self'), need('@babel/plugin-transform-react-jsx-source'));
         } else if (setup === 'storybook') {
           config.presets.push([need('@babel/preset-env'), { targets: 'defaults' }], [need('@babel/preset-react'), { runtime: 'automatic' }]);
           if (ts(file)) config.presets.push([need('@babel/preset-typescript'), { isTSX: true, allExtensions: true }]);
+          config.plugins.push([stylex, options]);
+        } else if (setup === 'rn') {
+          config.presets.push([need('@react-native/babel-preset'), {}]);
           config.plugins.push([stylex, options]);
         } else if (setup === 'hermes') {
           if (ts(file)) continue;
@@ -144,7 +152,7 @@ const runs = {};
   for (const impl of ['babel', 'rust']) {
     const out = path.join(keep, impl);
     fs.rmSync(out, { recursive: true, force: true });
-    const r = spawnSync(process.execPath, [__filename, '--child', '--out', out, '--setups', setups.join(','), '--repo', REPO, ...(NPM ? ['--npm', NPM] : [])], {
+    const r = spawnSync(process.execPath, [__filename, '--child', '--out', out, '--setups', setups.join(','), '--repo', REPO, ...(NPM ? ['--npm', NPM] : []), ...(MODULES ? ['--modules', MODULES] : [])], {
       encoding: 'utf8',
       env: { ...process.env, STYLEX_REALWORLD_IMPL: impl, NODE_ENV: 'production', BROWSERSLIST_IGNORE_OLD_DATA: '1' },
       maxBuffer: 1 << 28,

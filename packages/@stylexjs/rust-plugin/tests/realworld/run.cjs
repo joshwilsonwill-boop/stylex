@@ -20,6 +20,8 @@
 //           be built (packages/@stylexjs/babel-plugin/lib) and so must the unplugin.
 // --twice   build each side twice, to find files that differ between two identical builds
 //           (timestamps, ids, render timing); those are reported apart as unstable.
+// --build-deps  build the StyleX packages the examples load (the unplugin) when their lib/ is
+//           missing, as in a fresh checkout.
 // --keep    where the outputs are copied (default: a temp directory), as
 //           <app>-<mode>-<babel|rust|babel2|rust2>/.
 // The rust builds preload tests/realworld/hook.cjs and hook.mjs, which resolve every load of
@@ -38,6 +40,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
 const REPO = path.resolve(opt('--repo', path.resolve(PKG, '../../..')));
 const keep = path.resolve(opt('--keep', fs.mkdtempSync(path.join(os.tmpdir(), 'oxs-realworld-'))));
+fs.mkdirSync(keep, { recursive: true });
 
 // app: example directory, and per mode the command and the directories it writes.
 const APPS = {
@@ -197,6 +200,18 @@ function compare(a, b, idA = null, idB = null) {
   return res;
 }
 
+if (args.includes('--build-deps')) {
+  for (const dep of ['unplugin']) {
+    const dir = path.join(REPO, 'packages/@stylexjs', dep);
+    if (fs.existsSync(path.join(dir, 'lib'))) continue;
+    const r = spawnSync('yarn', ['-s', 'build'], { cwd: dir, encoding: 'utf8', timeout: 600000 });
+    if (r.status !== 0) {
+      console.error(`building @stylexjs/${dep} failed:\n${(r.stderr || r.stdout || '').slice(-2000)}`);
+      process.exit(2);
+    }
+  }
+}
+
 const apps = (opt('--apps', null) || Object.keys(APPS).join(',')).split(',');
 const modes = (opt('--modes', 'prod,dev')).split(',');
 const twice = args.includes('--twice');
@@ -244,4 +259,5 @@ let bad = 0;
 const json = opt('--json', null);
 if (json) fs.writeFileSync(json, JSON.stringify(summary, null, 1));
 console.log(`outputs in ${keep}`);
-process.exit(bad ? 1 : 0);
+// --report: counts only, exit 0 (the gate's report-only step)
+process.exit(bad && !args.includes('--report') ? 1 : 0);

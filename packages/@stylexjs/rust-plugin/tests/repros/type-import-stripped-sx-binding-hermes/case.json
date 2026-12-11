@@ -1,0 +1,18 @@
+{
+  "note": "type-import-stripped-sx-binding under hermes-parser with component syntax (js/babel.js compiles a reprint): flow-strip-types removes the type-only StyleX import, Babel names the sx import stylex, oxs _stylex",
+  "filename": "$ROOT/src/App.js",
+  "syntax": "hermes",
+  "options": {},
+  "files": [],
+  "pipeline": {
+    "plugins": [
+      [
+        "@babel/plugin-transform-flow-strip-types",
+        {}
+      ]
+    ],
+    "presets": [],
+    "stylexAt": 0
+  },
+  "code": "import type { StyleXStyles } from \"@stylexjs/stylex\";\nexport component C(...props: Props) {\n  return <div sx={props.s} />;\n}\n"
+}

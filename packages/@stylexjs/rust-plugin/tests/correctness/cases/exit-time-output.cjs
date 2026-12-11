@@ -28,3 +28,9 @@ module.exports = {
   'block-scoping-hoisted-const': (_c, { which }) => run(which, H + 'export const f = (s) => stylex.props(s, stylex.defaultMarker());\n', [], [need('@babel/plugin-transform-block-scoping')]),
   'property-literals-folded-class': (_c, { which }) => run(which, H + 'export const a = stylex.attrs(styles.a);\n', [], [need('@babel/plugin-transform-property-literals')]),
 };
+// The other plugins meet the file's own casts where the compiler copied them: preset-env names
+// the temporary of `a[b as K] ?? 1` without looking inside the cast.
+module.exports['typescript-cast-temp-name'] = (_c, { which }) => run(which, 'import * as stylex from "@stylexjs/stylex";\nexport const s = stylex.create({ a: { color: "red" } });\nexport function f(hit: any, t: string) {\n  return hit.h[t as keyof typeof hit.h] ?? 1;\n}\n', [[need('@babel/preset-typescript'), { isTSX: true, allExtensions: true }], [need('@babel/preset-env'), { targets: 'ie 11' }]]);
+// A hoisted declaration added at exit has no location, so no blank line opens between it and a
+// comment above.
+module.exports['exit-hoist-after-header-comment'] = (_c, { which }) => run(which, '/**\n * License.\n */\n\nimport * as stylex from "@stylexjs/stylex";\nexport function H(p: any) {\n  return <h1 {...stylex.props(p.s, stylex.defaultMarker())} />;\n}\n', [[need('@babel/preset-env'), { targets: 'defaults' }], [need('@babel/preset-react'), { runtime: 'automatic' }], [need('@babel/preset-typescript'), { isTSX: true, allExtensions: true }]]);
