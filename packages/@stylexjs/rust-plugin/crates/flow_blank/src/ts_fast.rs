@@ -440,10 +440,9 @@ impl<'a, 's> Visit<'a> for Fast<'s> {
             | TSType::TSTypeOperatorType(_)
             | TSType::TSTypePredicate(_)
             | TSType::TSIntrinsicKeyword(_)
-            // Names Flow may read as identifiers or as different keywords.
-            | TSType::TSUnknownKeyword(_)
-            | TSType::TSNeverKeyword(_)
-            | TSType::TSUndefinedKeyword(_)
+            // Names Flow may read as identifiers or as different keywords. `unknown`, `never` and
+            // `undefined` are Flow primitives too (Flow's `TUnknownType`, `TNeverType` and
+            // `TUndefinedType`): the same span, and no type reference in either tree.
             | TSType::TSObjectKeyword(_)
             | TSType::JSDocNullableType(_)
             | TSType::JSDocNonNullableType(_)

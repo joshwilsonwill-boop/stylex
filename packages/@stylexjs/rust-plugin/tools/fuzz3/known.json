@@ -9,38 +9,10 @@
     ]
   },
   {
-    "id": "typescript-preset-same-pass",
-    "note": "a type-stripping plugin in the same Babel pass removes Flow casts and TS wrappers (as, as const, satisfies) before StyleX visits, so Babel folds or rejects what oxs (which compiles the source text) treats as wrapped",
-    "pipelineOnly": true,
-    "rewrite": [
-      "\\((\\s*[\\w$.\\[\\]'\\\"-]+(?:\\([^()]*\\))?)\\s*(?::\\s*[\\w$]+|\\s+as\\s+[\\w$]+)\\s*\\)|([\\w$.]+(?:\\[[^\\]]+\\])?)\\s+as\\s+any\\b|\\s+as\\s+const\\b|\\s+satisfies\\s+[\\w$]+",
-      "g",
-      "$1$2"
-    ]
-  },
-  {
-    "id": "import-after-plugin-helpers",
-    "note": "no StyleX import, sx, and a plugin that adds helpers in the same pass: the added import goes below the helpers",
-    "pipelineOnly": true,
-    "dropPlugin": "@babel/plugin-transform-object-rest-spread"
-  },
-  {
     "id": "react-compiler-same-pass",
     "note": "babel-plugin-react-compiler in the same pass: Babel's sx and props handling sees the compiled components",
     "pipelineOnly": true,
     "dropPlugin": "babel-plugin-react-compiler"
-  },
-  {
-    "id": "typescript-preset-same-pass",
-    "note": "(same item) the difference goes away without the Flow type-stripping plugin",
-    "pipelineOnly": true,
-    "dropPlugin": "@babel/plugin-transform-flow-strip-types"
-  },
-  {
-    "id": "typescript-preset-same-pass",
-    "note": "(same item) the difference goes away without the TypeScript plugin",
-    "pipelineOnly": true,
-    "dropPlugin": "@babel/plugin-transform-typescript"
   },
   {
     "id": "commonjs-before-stylex",
@@ -49,9 +21,29 @@
     "dropPlugin": "@babel/plugin-transform-modules-commonjs"
   },
   {
-    "id": "import-after-plugin-helpers",
-    "note": "(same item) helpers from preset-env",
+    "id": "commonjs-before-stylex",
+    "note": "(same item) any difference when StyleX is listed after the CommonJS transform",
     "pipelineOnly": true,
-    "dropPlugin": "@babel/preset-env"
+    "stylexAfter": "@babel/plugin-transform-modules-commonjs"
+  },
+  {
+    "id": "import-order-plugin-helpers",
+    "note": "where the import StyleX adds goes among other plugins' helpers (two variants left)",
+    "pipelineOnly": true,
+    "kind": "import-order"
+  },
+  {
+    "id": "type-import-stripped-sx-binding",
+    "note": "a type-only StyleX import removed by a type-stripping plugin: Babel names the added sx import stylex",
+    "pipelineOnly": true,
+    "withPlugin": [
+      "@babel/plugin-transform-typescript",
+      "@babel/plugin-transform-flow-strip-types"
+    ],
+    "rewrite": [
+      "^import type [^;]*;",
+      "gm",
+      ""
+    ]
   }
 ]

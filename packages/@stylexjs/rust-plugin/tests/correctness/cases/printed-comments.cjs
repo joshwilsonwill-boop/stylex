@@ -60,6 +60,11 @@ const programs = {
   'spread-comment-pure': "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const C = ({x}) => <div {/*#__PURE__*/ ...stylex.props(x && styles.a, styles.b)} />;",
   'spread-comment-own-line': "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const C = ({x}) => <div {/* c */\n  ...stylex.props(x ? styles.a : styles.b)} />;",
   'spread-two-comments': "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const C = ({x}) => <div {/* a */ /* b */ ...stylex.props(x ? styles.a : styles.b)} />;",
+  'spread-comment-then-line-comment': "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const C = ({x}) => <div {/** doc */ ...stylex.props(x ? styles.a : styles.b)} // note\n  onClick={x} />;",
+  'spread-comment-then-block-comment': "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const C = ({x}) => <div {/* a */ ...stylex.props(x ? styles.a : styles.b) /* b */} /* c */ id=\"i\" />;",
+  // A comment after an sx prop belongs to the spread that replaces it, which has no location.
+  'sx-then-multiline-comment': "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const C = ({x}) => <span sx={[styles.a, x && styles.b]} /*\n * multi\n * line\n */ onClick={x} />;",
+  'sx-then-line-comment': "const styles = stylex.create({a: {color: 'red'}});\nexport const C = ({x}) => <span sx={styles.a} // note\n  onClick={x} />;",
   // Comments between the parentheses of a props() call with no arguments stay in the object.
   'empty-props-two-blocks': 'export const C = () => <span {...stylex.props(/* a */ /* b */)} />;',
   'empty-props-block': 'export const x = stylex.props(/* a */);',

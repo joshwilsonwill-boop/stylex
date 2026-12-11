@@ -105,7 +105,11 @@ Notes on the table:
   equal to Flow's parser on all of them, and `fuzz-types` on 665 generated ones. On the 240
   private files oj can compile (214 of them on this path), per-file interleaved runs had oj
   about 1.27x faster than oxs before this change: oxs parses such a file up to three times
-  (a failing plain parse, the TSX parse, the blanked text) where oj parses it once.
+  (a failing plain parse, the TSX parse, the blanked text) where oj parses it once. The fast
+  path now also takes `unknown`, `never` and `undefined` types, which Flow's parser reads as
+  primitives with the same spans (245 private files take it, all equal to Flow's parser; 1,080
+  of 5,000 `fuzz-types` programs). With both, oj is about 1.1 to 1.2x faster on those 240 files
+  (oj/oxs geomean 0.78 before, 0.82 and 0.90 in two runs after).
 - **Less time around each call.** Three small changes, each checked with the output check.
   The JS thread now spins up to 1 ms for its transform's result instead of 50 µs while it is
   the only JS thread compiling (parking and waking cost 10 µs or more per call, more under

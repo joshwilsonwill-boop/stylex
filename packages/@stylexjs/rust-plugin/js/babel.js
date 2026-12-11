@@ -338,17 +338,25 @@ function finishFoldedProps(path, t, sourceLine) {
       const n = p.node;
       if (n.callee.type !== 'Identifier' || n.callee.name !== FOLD || n.arguments.length !== 1) return;
       const value = n.arguments[0];
-      // `{/* c */ ...props(x)}`: Babel prints the spread's inner comments with a line break
-      // after them when the spread ends on a later line of the file. Its end line in the
-      // compiled text counts the lines of the printed object, so it takes the file's spacing.
+      // `{/* c */ ...props(x)} // d`: Babel spaces the spread's inner comments by the file's
+      // lines between them, the spread's start and its end. In the compiled text the end comes
+      // after the printed object, lines later, while what follows (`// d`) is placed from that
+      // end. So the start and the inner comments move down to keep the file's distances to the
+      // end.
       let up = p.parentPath;
       while (up != null && up.isMemberExpression()) up = up.parentPath;
       const spread = up != null ? up.node : null;
       if (sourceLine != null && spread != null && spread.type === 'JSXSpreadAttribute' && spread.loc != null && spread.innerComments != null && spread.innerComments.length > 0) {
-        const last = spread.innerComments[spread.innerComments.length - 1];
-        const a = last.loc != null ? sourceLine(last.end) : null;
-        const b = spread.end != null ? sourceLine(spread.end) : null;
-        if (a != null && b != null) spread.loc = { ...spread.loc, end: { ...spread.loc.end, line: last.loc.end.line + (b - a) } };
+        const end = spread.end != null ? sourceLine(spread.end) : null;
+        const start = spread.start != null ? sourceLine(spread.start + 1) : null;
+        const lines = spread.innerComments.map((c) => (c.loc == null ? null : [sourceLine(c.start + 1), sourceLine(c.end)]));
+        if (end != null && start != null && lines.every((l) => l != null && l[0] != null && l[1] != null)) {
+          const out = spread.loc.end.line;
+          spread.loc = { ...spread.loc, start: { ...spread.loc.start, line: out - (end - start) } };
+          spread.innerComments.forEach((c, i) => {
+            c.loc = { ...c.loc, start: { ...c.loc.start, line: out - (end - lines[i][0]) }, end: { ...c.loc.end, line: out - (end - lines[i][1]) } };
+          });
+        }
       }
       // Still a JSX spread (no JSX transform ran): Babel turns a simple object into attributes.
       if (
@@ -556,6 +564,17 @@ function unlocateCommentedRoots(ast, code, ranges, copied) {
     }
     return lo < idx.length / 2 && idx[2 * lo] <= pos ? idx[2 * lo] : -1;
   };
+  // The end of the range holding `pos`, or -1.
+  const rangeEnd = (pos) => {
+    let lo = 0;
+    let hi = idx.length / 2;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (idx[2 * mid + 1] <= pos) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < idx.length / 2 && idx[2 * lo] <= pos ? idx[2 * lo + 1] : -1;
+  };
   const { types } = babelDeps();
   const moved = new Map();
   types.traverseFast(ast.program, (node) => {
@@ -569,10 +588,14 @@ function unlocateCommentedRoots(ast, code, ranges, copied) {
     const list = Array.isArray(node.body) ? node.body : node.type === 'SwitchCase' ? node.consequent : null;
     // A statement Babel inserts before another (a hoisted `_temp`, `_inject2(...)`) has no
     // comments either: those before it are the next statement's, and the previous one's.
+    // Statements added above the file's first one (the imports) keep the comments above them,
+    // which stay at the top of the file in Babel too.
     if (list != null && copiedIdx != null) {
+      let seenOriginal = false;
       for (let i = 0; i < list.length; i++) {
         const st = list[i];
-        if (st.leadingComments == null || st.start == null || isCopied(st.start)) continue;
+        if (st.start != null && isCopied(st.start)) seenOriginal = true;
+        if (!seenOriginal || st.leadingComments == null || st.start == null || isCopied(st.start)) continue;
         let j = i + 1;
         while (j < list.length && (list[j].start == null || !isCopied(list[j].start))) j++;
         if (j === list.length) continue;
@@ -597,6 +620,13 @@ function unlocateCommentedRoots(ast, code, ranges, copied) {
     // decides how its printer lays out inner comments.
     if (node.innerComments != null && node.innerComments.length > 0 && node.start != null && inRange(node.start) >= 0) {
       node.loc = null;
+    }
+    // A replacement Babel makes (`replaceWith`) has no location and inherits the replaced
+    // node's comments: a comment after the replaced text prints as the new node's.
+    const trail = node.trailingComments;
+    if (trail != null && trail.length > 0 && node.start != null && node.loc != null) {
+      const end = rangeEnd(node.start);
+      if (end >= 0 && node.end === end && trail.every((c) => c.start >= end)) node.loc = null;
     }
     const lead = node.leadingComments;
     if (lead == null || lead.length === 0 || node.start == null) return;

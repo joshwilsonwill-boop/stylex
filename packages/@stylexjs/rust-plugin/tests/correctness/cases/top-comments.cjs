@@ -1,0 +1,47 @@
+// Comments above the file's first statement when the compiler adds imports at the top
+// (runtime injection), and when the injection import merges into one the file has.
+// Only the Babel output's layout is compared, so the transformSync form runs through the
+// package's Babel plugin too.
+
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '../../..');
+const SM = process.env.STYLEX_MAIN || path.resolve(ROOT, '../../..');
+const babel = require(require.resolve('@babel/core', { paths: [SM] }));
+const oxsBabel = require(path.join(path.dirname(require.resolve(process.env.OXS || path.join(ROOT, 'js/index.js'))), 'babel.js'));
+
+const body = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {color: 'red'}});\n";
+
+function printed(compile, which, code, options) {
+  const opts = { filename: '/app/src/a.js', ...options };
+  try {
+    if (which !== 'oxs') return compile(code, opts).code;
+    return babel.transformSync(code, {
+      filename: opts.filename,
+      babelrc: false,
+      configFile: false,
+      parserOpts: { plugins: ['jsx', 'flow'] },
+      plugins: [[oxsBabel, options]],
+    }).code;
+  } catch (e) {
+    return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
+  }
+}
+
+const tops = {
+  'flow-block': '/* @flow strict */',
+  'flow-line': '// @flow',
+  'docblock': '/**\n * Header\n * @flow\n */',
+  'two-comments': '// a\n\n// b',
+};
+
+const cases = {};
+for (const [name, top] of Object.entries(tops)) {
+  cases[`${name}-inject`] = (compile, { which }) => printed(compile, which, `${top}\n${body}`, { runtimeInjection: true });
+  // Two comments with a blank line between them above a merged import lose the blank line
+  // (comment placement, DIFFERENCES.md).
+  if (name === 'two-comments') continue;
+  cases[`${name}-inject-merged`] = (compile, { which }) =>
+    printed(compile, which, `${top}\nimport "@stylexjs/stylex/lib/stylex-inject";\n${body}`, { runtimeInjection: true });
+}
+module.exports = cases;

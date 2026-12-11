@@ -1,0 +1,24 @@
+{
+  "note": "StyleX first with the automatic JSX transform and object rest spread: Babel puts the added stylex import below the rest-spread helpers (_objectSpread and friends), oxs above them",
+  "filename": "$ROOT/src/App.tsx",
+  "syntax": "typescript",
+  "options": {},
+  "files": [],
+  "code": "import {create} from '@stylexjs/stylex';\nexport const styles=create ( { '0':{  },\ntitle :{  \n}});\nexport function Comp0() {\n  return (\n    <><div   sx={active ? styles.title : styles['0']}/></>\n  );\n}",
+  "pipeline": {
+    "plugins": [
+      [
+        "@babel/plugin-transform-react-jsx",
+        {
+          "runtime": "automatic"
+        }
+      ],
+      [
+        "@babel/plugin-transform-object-rest-spread",
+        {}
+      ]
+    ],
+    "presets": [],
+    "stylexAt": 0
+  }
+}

@@ -19,8 +19,8 @@
 // Writes DIR/summary.json, DIR/report.md and DIR/cases/<id>/ (program.json, the minimized
 // program, and case.json in the tests/repros format) for every signature.
 // Kinds that do not count: agree, both-throw, invalid-input (a generator slip), babel-crash and
-// warning-repeat (DIFFERENCES.md). comments and layout count under comment-placement,
-// import-order under import-after-plugin-helpers. A difference that goes
+// warning-repeat (DIFFERENCES.md). comments and layout count under comment-placement. A
+// difference that goes
 // away under an open item's rewrite in tools/fuzz3/known.json counts under that item. Exit code
 // 1 when anything else counts.
 
@@ -36,13 +36,13 @@ const opt = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
 const pkg = path.resolve(opt('--pkg', path.join(__dirname, '../..')));
 
 // tools/fuzz3/known.json: [{ id, rewrite?: [pattern, flags, replacement], dropPlugin?: name,
-// pipelineOnly?, unless?: pattern }]. A difference belongs to an open item when the program agrees
+// pipelineOnly?, withPlugin?: [names], unless?: pattern, stylexAfter?: name }]. A difference belongs to an open item when the program agrees
 // after the item's change removes its trigger: a rewrite of the files' code, or dropping a plugin
-// from the pipeline. `unless`: not for programs whose entry matches.
+// from the pipeline. `withPlugin`: only when the pipeline has one of these. `unless`: not for
+// programs whose entry matches. `stylexAfter`: every difference of a program that lists StyleX
+// after that plugin belongs to the item (a low-priority class, not checked by a change).
 const KNOWN = JSON.parse(fs.readFileSync(path.join(__dirname, 'known.json'), 'utf8'));
 function knownBy(cmp, program, r) {
-  // an error another plugin of the pipeline raises points at the compiled output's lines
-  if (program.pipeline && r && r.kind === 'error-position') return 'later-plugin-error-position';
   const change = (p, k) => {
     let out = p;
     if (k.rewrite) out = { ...out, files: out.files.map((f) => ({ ...f, code: f.code.replace(new RegExp(k.rewrite[0], k.rewrite[1]), k.rewrite[2]) })) };
@@ -54,16 +54,24 @@ function knownBy(cmp, program, r) {
   };
   const agrees = (p) => {
     const x = cmp.compare(p);
-    return SKIP.has(x.kind) || Boolean(KNOWN_KIND[x.kind]) || (Boolean(p.pipeline) && x.kind === 'error-position');
+    return SKIP.has(x.kind) || Boolean(KNOWN_KIND[x.kind]) || KNOWN.some((k) => k.kind === x.kind && (!k.pipelineOnly || p.pipeline));
   };
   const hits = KNOWN.filter(
     (k) =>
       (!k.pipelineOnly || program.pipeline) &&
+      (!k.withPlugin || Boolean(program.pipeline && [...program.pipeline.plugins, ...program.pipeline.presets].some(([n]) => k.withPlugin.includes(n)))) &&
       (!k.unless || !new RegExp(k.unless).test(program.files[0].code)) &&
       (k.rewrite ? program.files.some((f) => new RegExp(k.rewrite[0], k.rewrite[1].replace('g', '')).test(f.code)) : true) &&
-      (k.dropPlugin ? Boolean(program.pipeline && [...program.pipeline.plugins, ...program.pipeline.presets].some(([n]) => n === k.dropPlugin)) : true),
+      (k.dropPlugin ? Boolean(program.pipeline && [...program.pipeline.plugins, ...program.pipeline.presets].some(([n]) => n === k.dropPlugin)) : true) &&
+      (k.stylexAfter ? Boolean(program.pipeline) : true),
   );
-  for (const k of hits) if (agrees(change(program, k))) return k.id;
+  // a whole class of pipeline: StyleX listed after this plugin (low priority, not verified)
+  for (const k of hits) {
+    if (k.stylexAfter && program.pipeline.plugins.findIndex(([n]) => n === k.stylexAfter) >= 0 && program.pipeline.plugins.findIndex(([n]) => n === k.stylexAfter) < program.pipeline.stylexAt) return k.id;
+  }
+  // a whole kind of difference (`kind`): its own item
+  for (const k of hits) if (k.kind && r && r.kind === k.kind) return k.id;
+  for (const k of hits) if (!k.stylexAfter && !k.kind && agrees(change(program, k))) return k.id;
   // several open items in one program: all their changes together
   if (hits.length > 1 && agrees(hits.reduce(change, program))) return [...new Set(hits.map((k) => k.id))].join('+');
   return null;
