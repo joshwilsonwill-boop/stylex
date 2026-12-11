@@ -540,12 +540,13 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     Ok((r?, d))
   }
 
+  /// A vars group's class name: the prefix and the hash of `file//export`.
   fn proxy_hash(&self, file: &str, export: &str) -> String {
-    format!(
-      "{}{}",
-      self.opts.prefix,
-      create_hash(&format!("{file}//{export}"))
-    )
+    [
+      self.opts.prefix.as_str(),
+      &create_hash(&[file, "//", export].concat()),
+    ]
+    .concat()
   }
 
   fn js_str(&self, v: &Val) -> String {
@@ -597,13 +598,12 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       return Val::Bool(true);
     }
     if key.starts_with("--") {
-      return Val::Str(format!("var({key})"));
+      return Val::Str(["var(", key, ")"].concat());
     }
-    let export_id = format!("{file}//{export}");
-    Val::Str(format!(
-      "var(--{})",
-      crate::api::vars::var_name_hash(&self.opts.prefix, &export_id, key)
-    ))
+    let export_id = [file, "//", export].concat();
+    let name =
+      stylex_utils::hash::create_authored_or_hashed_key(&self.opts.prefix, &export_id, key);
+    Val::Str(["var(--", &name, ")"].concat())
   }
 
   /// `object[key]` for objects, arrays and proxies. `None` for other values.
@@ -1062,11 +1062,16 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           return Ok(Some(v.clone()));
         }
         let side = self.side.len();
+        let failed = self.failed.len();
         self.resolving.push(key);
         let r = self.eval(init);
         self.resolving.pop();
+        // A value whose evaluation met a failure (the skipped side of `||` reading an
+        // unsupported name) is not cached: evaluating it again records that failure in Babel's
+        // `seen` map, which a later read of the failed name reports as "Currently evaluating".
         if cacheable
           && self.side.len() == side
+          && self.failed.len() == failed
           && let Ok(Some(v)) = &r
           && !contains_closure(v)
         {
@@ -1544,16 +1549,14 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   fn builtin_static(&mut self, obj: &str, method: Option<&str>, args: Vec<Val>) -> Res<Val> {
     let me: *mut Self = self;
     let mut call = |f: &Val, a: Vec<Val>| unsafe { (*me).call_value(f, a) };
-    let prefix = self.opts.prefix.clone();
-    let ps = move |f: &str, e: &str| format!("{prefix}{}", create_hash(&format!("{f}//{e}")));
+    let ps = |f: &str, e: &str| unsafe { (*me).proxy_hash(f, e) };
     builtins::call_static(obj, method, &args, &mut call, &ps)
   }
 
   fn builtin_method(&mut self, this: &Val, name: &str, args: Vec<Val>) -> Res<Val> {
     let me: *mut Self = self;
     let mut call = |f: &Val, a: Vec<Val>| unsafe { (*me).call_value(f, a) };
-    let prefix = self.opts.prefix.clone();
-    let ps = move |f: &str, e: &str| format!("{prefix}{}", create_hash(&format!("{f}//{e}")));
+    let ps = |f: &str, e: &str| unsafe { (*me).proxy_hash(f, e) };
     builtins::call_method(this, name, &args, &mut call, &ps)
   }
 

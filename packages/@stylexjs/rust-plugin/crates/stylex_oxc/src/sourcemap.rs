@@ -334,6 +334,10 @@ pub(crate) struct SourceInfo<'c> {
   pub(crate) idents: Vec<(u32, u32)>,
   /// Comment spans, sorted. Copied comments get no segments, as in Babel's maps.
   pub(crate) comments: Vec<(u32, u32)>,
+  /// A segment at the end of each word and at each comment too (js/babel.js): the map becomes
+  /// Babel's input map, which its generator traces node ends and comments through, and a lookup
+  /// inside a token would land on the token's start.
+  pub(crate) word_ends: bool,
 }
 
 /// Builds a source map while the output is spliced together.
@@ -537,8 +541,27 @@ impl<'c> MapWriter<'c> {
         if let Some(&(s, e)) = cs.get(k)
           && s as usize == i
         {
+          // Babel's printer marks a comment's start, which the input map must resolve.
+          if self.info.word_ends {
+            let (l, col) = (self.cur.line, self.cur.col);
+            self.segment(l, col, None);
+          }
           let stop = (e as usize).min(end);
-          self.advance_out(i, stop);
+          if self.info.word_ends {
+            // And the start of each line of the comment, where Babel's printer marks too.
+            let mut from = i;
+            while let Some(nl) = self.code[from..stop].find('\n') {
+              self.advance_out(from, from + nl + 1);
+              from += nl + 1;
+              if from < stop {
+                let (l, col) = (self.cur.line, self.cur.col);
+                self.segment(l, col, None);
+              }
+            }
+            self.advance_out(from, stop);
+          } else {
+            self.advance_out(i, stop);
+          }
           prev_class = Class::Space;
           i = stop;
           continue;
@@ -588,6 +611,10 @@ impl<'c> MapWriter<'c> {
         prev_class = Class::Word;
         prev_byte = code[j - 1];
         i = j;
+        if self.info.word_ends && j < end && class(code[j]) == Class::Space {
+          let (l, col) = (self.cur.line, self.cur.col);
+          self.segment(l, col, None);
+        }
         continue;
       }
       // ASCII punctuation (class Punct is ASCII only).
@@ -709,6 +736,15 @@ impl<'c> MapWriter<'c> {
         let (l, col) = (self.cur.line, self.cur.col);
         self.segment(l, col, name);
         line_open = false;
+        // The anchored word's end, as in copied text (`SourceInfo::word_ends`).
+        if self.info.word_ends && found.is_some() && c == Class::Word {
+          out.push_str(tok);
+          self.advance_gen(tok);
+          chunk_start = tok_end;
+          self.seek(anchor + tok.len());
+          let (l, col) = (self.cur.line, self.cur.col);
+          self.segment(l, col, None);
+        }
       }
       i = tok_end;
     }

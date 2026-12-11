@@ -10,8 +10,10 @@
 
 // The private corpus (tests/private/run.cjs) through a Babel pipeline like an app's:
 //   [babel-plugin-syntax-hermes-parser, StyleX, flow-strip-types, react-jsx (automatic)]
-// with StyleX as the Babel plugin on one side and as js/babel.js on the other. Prints counts
-// only; per-file kinds go to <dir>/pipeline-details.json.
+// with StyleX as the Babel plugin on one side and as js/babel.js on the other, with the prod and
+// dev plugin options, and a dev build's pipeline (react-jsx-development instead of react-jsx)
+// with the prod options as set `jsxdev`. Prints counts only; per-file kinds go to
+// <dir>/pipeline-details.json.
 //
 //   node tests/private/pipeline.cjs [--dir D] [--jobs N] [--json out.json]
 //
@@ -60,6 +62,7 @@ if (args.includes('--worker')) {
   const hermes = need('babel-plugin-syntax-hermes-parser');
   const strip = need('@babel/plugin-transform-flow-strip-types');
   const jsx = need('@babel/plugin-transform-react-jsx');
+  const jsxDev = need('@babel/plugin-transform-react-jsx-development');
   const libKey = crypto.createHash('sha256').update(fs.readFileSync(path.join(pluginRoot, 'lib/index.js'))).digest('hex').slice(0, 16);
   const cacheDir = path.join(dir, '.babel-cache-pipeline');
 
@@ -73,7 +76,7 @@ if (args.includes('--worker')) {
         configFile: false,
         compact: false,
         sourceType: 'unambiguous',
-        plugins: [hermes, [plugin, SETS[set]], strip, [jsx, { runtime: 'automatic' }]],
+        plugins: set === 'jsxdev' ? [hermes, [plugin, SETS.prod], strip, jsxDev] : [hermes, [plugin, SETS[set]], strip, [jsx, { runtime: 'automatic' }]],
       });
       return { code: r.code, meta: JSON.stringify(r.metadata.stylex ?? []) };
     } catch (e) {
@@ -104,8 +107,11 @@ if (args.includes('--worker')) {
   process.on('message', ({ items, set }) => {
     const out = items.map((m) => {
       const code = fs.readFileSync(path.join(dir, m.local), 'utf8');
-      const a = runBabel(code, m.path, set);
-      const b = run(adapter, code, m.path, set);
+      // An absolute name: plugins that embed it (the JSX development transform's _jsxFileName)
+      // would resolve a relative one against the cwd, which the Babel cache does not key on.
+      const filename = path.join('/', m.path);
+      const a = runBabel(code, filename, set);
+      const b = run(adapter, code, filename, set);
       if (a.error && b.error) return { i: m.i, k: a.error === b.error ? 'bothErrorSame' : 'bothErrorDiff' };
       if (a.error) return { i: m.i, k: 'babelErrorOnly', e: a.error };
       if (b.error) return { i: m.i, k: 'oxsErrorOnly', e: b.error };
@@ -138,7 +144,7 @@ const KINDS = ['same', 'layout', 'semantic', 'oxsErrorOnly', 'babelErrorOnly', '
 (async () => {
   const sets = {};
   const details = {};
-  for (const set of ['prod', 'dev']) {
+  for (const set of ['prod', 'dev', 'jsxdev']) {
     const chunks = Array.from({ length: Math.min(jobs, items.length) }, (_, j) => items.filter((_, i) => i % jobs === j));
     const results = (
       await Promise.all(

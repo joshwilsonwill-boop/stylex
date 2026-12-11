@@ -360,6 +360,25 @@ async function main() {
       },
     },
     {
+      // The repo's StyleX sources through real Babel setups (tests/realworld/transforms.cjs),
+      // report-only: counts go to status.json, no ids yet.
+      name: 'real-world Babel setups (report-only)',
+      skip: !fs.existsSync(path.join(pkg, 'tests/realworld/transforms.cjs')),
+      run: () => node('realworld', ['tests/realworld/transforms.cjs', '--setups', 'next-prod,vite-dev,storybook', '--report', '--json', j('realworld'), '--keep', path.join(scratch, 'realworld')]),
+      ids: () => {
+        const w = readJson(j('realworld'));
+        if (!w) return { ids: [], passed: 0, total: 0, note: 'no result' };
+        const sets = Object.entries(w.setups);
+        status.realworld = Object.fromEntries(sets.map(([k, t]) => [k, { files: t.files, same: t.same, mapOnly: t.mapOnly.length, differ: t.differCount }]));
+        return {
+          ids: [],
+          passed: sets.reduce((n, [, t]) => n + t.files - t.differCount, 0),
+          total: sets.reduce((n, [, t]) => n + t.files, 0),
+          note: sets.map(([k, t]) => `${k} ${t.files - t.differCount}/${t.files} same code (${t.mapOnly.length} map only)`).join('; '),
+        };
+      },
+    },
+    {
       // fuzz2 on the programs it gives runtime injection (an import added at the top of the file,
       // next to the file's own top comments and imports): 40,000 generated, about 12,700 compared.
       name: 'fuzz2 runtimeInjection smoke vs the Babel plugin',
@@ -432,7 +451,14 @@ async function main() {
           const w = readJson(j('private-pipeline'));
           if (!w) return { ids: [], passed: 0, total: 0, note: 'no corpus' };
           const sets = Object.entries(w.sets);
-          status.privatePipeline = { files: w.files, sets: Object.fromEntries(sets.map(([k, t]) => [k, { same: t.same, oxsErrorOnly: t.oxsErrorOnly, semantic: t.semantic }])) };
+          // Sets in REPORT_ONLY are recorded but land.sh does not compare them yet.
+          const REPORT_ONLY = new Set([]);
+          const counts = ([k, t]) => [k, { same: t.same, oxsErrorOnly: t.oxsErrorOnly, semantic: t.semantic }];
+          status.privatePipeline = {
+            files: w.files,
+            sets: Object.fromEntries(sets.filter(([k]) => !REPORT_ONLY.has(k)).map(counts)),
+            reportOnly: Object.fromEntries(sets.filter(([k]) => REPORT_ONLY.has(k)).map(counts)),
+          };
           return {
             ids: [],
             passed: sets.reduce((n, [, t]) => n + t.same, 0),

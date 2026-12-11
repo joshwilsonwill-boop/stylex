@@ -147,7 +147,7 @@ function createComparer({ pkg, scratch }) {
             babelrc: false,
             configFile: false,
             highlightCode: false,
-            sourceType: 'module',
+            sourceType: program.sourceType || 'module',
             parserOpts: { plugins: parserPlugins(program.syntax, f.path) },
             plugins: pluginList(program, [plugin, options]),
             presets: (program.pipeline ? program.pipeline.presets : []).map(([name, o]) => [need(name), o]),
@@ -178,7 +178,14 @@ function createComparer({ pkg, scratch }) {
 
   function reprint(code, syntax, file, comments, jsxText = true, hoistImports = false) {
     try {
-      const ast = parse(code, syntax, file);
+      // Outputs read as Flow throughout: an import added above the @flow comment must not turn
+      // `f<T>(x)` into comparisons on one side only.
+      const ast =
+        syntax === 'flow'
+          ? parser.parse(code, { sourceType: 'module', plugins: ['jsx', ['flow', { all: true }]] })
+          : syntax === 'hermes'
+            ? hermesParser.parse(code, { babel: true, sourceType: 'module', flow: 'all' })
+            : parse(code, syntax, file);
       // drop positions so the printer cannot copy the input's line breaks
       const stack = [ast];
       while (stack.length) {
@@ -315,8 +322,9 @@ function createComparer({ pkg, scratch }) {
         add(set(wa) === set(wb) ? 'warning-repeat' : 'warnings', { babel: wa.slice(0, 3), oxs: wb.slice(0, 3) });
       }
       // js/index.js on the entry: the same program, spliced. Not for hermes (Babel's output has the
-      // syntax plugin's lowering of components) or with other Babel plugins in the pipeline.
-      if (program.syntax === 'hermes' || program.pipeline) return finish(ea, null);
+      // syntax plugin's lowering of components), with other Babel plugins in the pipeline, or for a
+      // sourceType other than module (the direct API has no sourceType; it compiles a module).
+      if (program.syntax === 'hermes' || program.pipeline || (program.sourceType && program.sourceType !== 'module')) return finish(ea, null);
       const direct = withConsole(
         () => native.transformSync(program.files[0].code, { ...withRoot(program.options, root), filename: path.join(root, program.entry), __parserPlugins: parserPlugins(program.syntax, program.entry) }),
         root,

@@ -64,7 +64,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           },
           Ok(Ok(args)) if self.cx.opts.jsx_fold_marker => {
             format!(
-              "{{...{JSX_FOLD_MARKER}{}}}",
+              "{{...{JSX_FOLD_MARKER}({})}}",
               make_expression("props", &args)
             )
           },
@@ -166,8 +166,9 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         Err(e) => self.error = Some(e),
         Ok(Ok(args)) if self.cx.opts.jsx_fold_marker => {
           // Only the call: comments inside the braces stay, as Babel replaces the argument.
+          // The marker wraps the whole folded expression (a conditional is an indexed object).
           let text = format!(
-            "{JSX_FOLD_MARKER}{}",
+            "{JSX_FOLD_MARKER}({})",
             self.keep_inner_comments(c, make_expression(&kind, &args))
           );
           self.cx.edits.replace(c.span, text);
@@ -245,6 +246,13 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         Err(e) => self.error = Some(e),
         Ok(Ok(args)) => {
           let text = self.keep_inner_comments(c, make_expression(&kind, &args));
+          // React Compiler in Babel's pass memoizes the call Babel folds only at Program exit,
+          // so the adapter folds it then too (`js/babel.js`, Opts::fold_marker_all).
+          let text = if self.cx.opts.fold_marker_all {
+            format!("{JSX_FOLD_MARKER}({text})")
+          } else {
+            text
+          };
           self.cx.edits.replace(c.span, text);
           return true;
         },

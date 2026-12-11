@@ -1,7 +1,6 @@
 // Math functions fold as the running Node computes them, whatever its build: Babel's
 // evaluation calls Node's Math. A child process gives Math.asin and Math.cos a value of its own
-// at one input outside any probe list, and reports the folded rule. The addon's probe check is
-// made to pass, as on a Node whose build only differs on other inputs.
+// at one input outside any probe list, and reports the folded rule.
 
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -22,8 +21,6 @@ if (which === 'babel') {
   const plugin = require(${JSON.stringify(path.join(SM, 'packages/@stylexjs/babel-plugin/lib/index.js'))});
   rules = babel.transformSync(code, { filename: '/app/a.js', babelrc: false, configFile: false, plugins: [[plugin.default ?? plugin, {}]] }).metadata.stylex;
 } else {
-  const addon = require(require('node:path').join(require('node:path').dirname(${JSON.stringify(OXS)}), 'stylex_oxc.node'));
-  addon.mathResultsMatch = () => true;
   rules = require(${JSON.stringify(OXS)}).transformSync(code, { filename: '/app/a.js' }).metadata.stylex;
 }
 process.stdout.write(JSON.stringify(rules.map((r) => r[1].ltr)));

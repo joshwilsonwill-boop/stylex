@@ -39,7 +39,8 @@ try {
   const plain = run(path.join(JS, 'index.js'), { NODE_DISABLE_COMPILE_CACHE: '1' });
   assert.deepStrictEqual(files(), [], 'NODE_DISABLE_COMPILE_CACHE=1 writes no cache');
 
-  // First process writes the cache, the next one reads it and leaves it alone.
+  // First process writes the cache. The next three that compile add what they compiled, and
+  // after that a process reads it and leaves it alone.
   assert.strictEqual(run(path.join(JS, 'index.js')), plain);
   const written = files();
   assert.strictEqual(written.length, 1, `one cache file, got ${written}`);
@@ -48,16 +49,21 @@ try {
     assert.strictEqual(fs.statSync(cacheDir).mode & 0o777, 0o700);
     assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
   }
+  for (let i = 0; i < 3; i++) {
+    fs.utimesSync(file, new Date(0), new Date(0));
+    assert.strictEqual(run(path.join(JS, 'index.js')), plain);
+    assert.notStrictEqual(fs.statSync(file).mtimeMs, 0, `compiling process ${i + 2} writes the cache`);
+  }
   fs.utimesSync(file, new Date(0), new Date(0));
   assert.strictEqual(run(path.join(JS, 'index.js')), plain);
-  assert.strictEqual(fs.statSync(file).mtimeMs, 0, 'a usable cache is not rewritten');
+  assert.strictEqual(fs.statSync(file).mtimeMs, 0, 'a cache written by four compiling processes is not rewritten');
   // Another `-e` script uses the same cache.
   assert.strictEqual(run(path.join(JS, 'index.js'), {}, `${CHILD}\n// another script`), plain);
   assert.deepStrictEqual(files(), written, 'the code of -e is not part of the key');
   assert.strictEqual(fs.statSync(file).mtimeMs, 0);
 
-  // A cache from a process that only loaded the package is replaced by the next process that
-  // compiles a file, and that one stays.
+  // A cache from a process that only loaded the package does not count: four compiling
+  // processes still write it.
   fs.rmSync(file);
   run(path.join(JS, 'index.js'), {}, 'require(process.argv[1])');
   assert.deepStrictEqual(files(), written, 'a load-only process writes the cache');
@@ -67,6 +73,7 @@ try {
   assert.strictEqual(fs.statSync(file).mtimeMs, 0, 'another load-only process leaves it');
   assert.strictEqual(run(path.join(JS, 'index.js')), plain);
   assert.ok(fs.readFileSync(file).length > loadOnly.length, 'a compiling process replaces it');
+  for (let i = 0; i < 3; i++) assert.strictEqual(run(path.join(JS, 'index.js')), plain);
   fs.utimesSync(file, new Date(0), new Date(0));
   assert.strictEqual(run(path.join(JS, 'index.js')), plain);
   assert.strictEqual(fs.statSync(file).mtimeMs, 0, 'a complete cache is not rewritten');

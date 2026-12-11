@@ -192,7 +192,13 @@ function parse(code, file, readBack = false) {
   try {
     return parser.parse(code, parseOptions(file, parserOpts));
   } catch (error) {
-    if (names.includes('typescript')) throw error;
+    if (names.includes('typescript')) {
+      // A .tsx file always has JSX. The parser options can lose `jsx` after Babel parsed the
+      // file: a caller that shares one parserOpts between transforms (the StyleX PostCSS plugin)
+      // has preset-typescript remove `jsx` from that array for every .ts file.
+      if (!names.includes('jsx') && /\.tsx$/.test(file.opts.filename || '')) return parser.parse(code, parseOptions(file, parserOpts, ['jsx']));
+      throw error;
+    }
     const extra = ['jsx', 'flow'].filter((p) => !names.includes(p));
     if (!extra.length) throw error;
     return parser.parse(code, parseOptions(file, parserOpts, extra));
@@ -312,6 +318,25 @@ function withoutWrappers(program, types) {
   return copy;
 }
 
+// Babel's parser reads `<a>x</a>.toString()`, and its generator prints a JSX element that is the
+// object of a member expression that way, but the compiler's parser wants it in parentheses. A
+// copy of `program` gets them, or `program` itself when it has no such element.
+function parenthesizedJsxObjects(program) {
+  const { types: t } = babelDeps();
+  const isJsx = (n) => n != null && (n.type === 'JSXElement' || n.type === 'JSXFragment');
+  const holds = (n) => (n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression') && isJsx(n.object);
+  let found = false;
+  t.traverseFast(program, (n) => {
+    if (holds(n)) found = true;
+  });
+  if (!found) return program;
+  const copy = t.cloneNode(program, true);
+  t.traverseFast(copy, (n) => {
+    if (holds(n)) n.object = t.parenthesizedExpression(n.object);
+  });
+  return copy;
+}
+
 // The text to compile, and the program it was printed from when it is not the file's own
 // text: the file's text when the program still matches it.
 function sourceText(path, state) {
@@ -325,6 +350,7 @@ function sourceText(path, state) {
     } catch {}
     if (original == null || !sameTree(original, path.node)) {
       program = withoutWrappers(program, strip) || program;
+      program = parenthesizedJsxObjects(program);
       // Keep input lines, which debug data (`file:line`) reads. The mappings lead an error
       // position in the reprint back to the file.
       const printed = babelDeps().generate(program, { comments: true, retainLines: true, sourceMaps: true, sourceFileName: 'source' }, file.code);
@@ -333,27 +359,63 @@ function sourceText(path, state) {
   }
   // The file's own text, with the stripped wrappers' type syntax blanked out: positions stay,
   // so source maps and lines hold, and nothing is reprinted.
-  const code = blankWrappers(file.code, program, strip);
-  return { code, program, samePositions: true };
+  const elided = elidedImports(path, state);
+  const code = blankWrappers(file.code, program, strip, elided.map((st) => [st.start, st.end]));
+  return { code, program, samePositions: true, elided };
+}
+
+// Imports a stripping plugin in the same pass removes before Babel's StyleX adds its own
+// imports, so StyleX names its namespace `stylex`, not `_stylex`, and keeps its import:
+// - `import type` and `import typeof` (flow-strip-types and TypeScript);
+// - an import of type specifiers only (flow-strip-types; TypeScript unless onlyRemoveTypeImports,
+//   which keeps `import 'm'`);
+// - a StyleX import nothing references (TypeScript elides it at its Program enter, unless
+//   onlyRemoveTypeImports), which only an sx prop would have used.
+// The compiled text leaves them out.
+function elidedImports(path, state) {
+  const pass = passesOf(state.file.opts).find((plugins) => plugins.some((p) => p.key === state.key)) || [];
+  const key = (p) => String(p.key || '');
+  const ts = pass.find((p) => /(^|[/-])transform-typescript$/.test(key(p)));
+  const flow = pass.some((p) => /(^|[/-])(transform-)?flow-strip-types$/.test(key(p)));
+  if (ts == null && !flow) return [];
+  const tsElides = ts != null && !(ts.options != null && ts.options.onlyRemoveTypeImports === true);
+  const opts = state.opts ?? {};
+  const list = Array.isArray(opts.importSources) ? opts.importSources : ['@stylexjs/stylex', 'stylex'];
+  const sources = list.map((s) => (typeof s === 'string' ? s : s && s.from));
+  const isType = (k) => k === 'type' || k === 'typeof';
+  const out = [];
+  for (const st of path.node.body) {
+    if (st.type !== 'ImportDeclaration') continue;
+    if (isType(st.importKind)) {
+      out.push(st);
+      continue;
+    }
+    if (st.specifiers.length === 0) continue;
+    if ((flow || tsElides) && st.specifiers.every((sp) => isType(sp.importKind))) {
+      out.push(st);
+      continue;
+    }
+    if (tsElides && sources.includes(st.source.value)) {
+      const unused = st.specifiers.every((sp) => {
+        const b = path.scope.getBinding(sp.local.name);
+        return b != null && !b.referenced;
+      });
+      if (unused) out.push(st);
+    }
+  }
+  return out;
 }
 
 // `code` with the type syntax of the wrappers in `types` replaced by spaces (line breaks kept).
-function blankWrappers(code, program, types) {
-  if (types.size === 0) return code;
-  const ranges = [];
+function blankWrappers(code, program, types, extra = []) {
+  if (types.size === 0 && extra.length === 0) return code;
+  const ranges = [...extra];
   const keywordAt = (from, words) => {
     // After the expression: white space and closing parentheses, then the keyword.
     let i = from;
     while (i < code.length && /[\s)]/.test(code[i])) i++;
     return words.some((w) => code.startsWith(w, i)) ? i : -1;
   };
-  // A type-only import is gone before Babel's StyleX adds its own imports (it names the sx
-  // namespace `stylex` then, not `_stylex`).
-  // Only `import type` and `import typeof` as a whole: `import { type A } from 'm'` may stay as
-  // `import 'm'` (TypeScript's onlyRemoveTypeImports).
-  for (const st of program.body) {
-    if (st.type === 'ImportDeclaration' && (st.importKind === 'type' || st.importKind === 'typeof')) ranges.push([st.start, st.end]);
-  }
   const visit = (node) => {
     if (types.has(node.type)) {
       const e = node.expression;
@@ -417,7 +479,49 @@ const FOLD = '__oxs_folded_props__';
 
 const SOURCE_LINE = '__oxs_source_line__';
 
-function finishFoldedProps(path, t, sourceLine) {
+// Folded values that are plain data wait outside the program during the traversal,
+// `__oxs_folded_props__(0)` in their place, so the other plugins' visitors do not meet them, as
+// with Babel's. A value that reads a variable stays: React Compiler tracks it as a dependency.
+function holdFolds(program) {
+  const { types: t } = babelDeps();
+  const held = [];
+  const plain = (value) => {
+    const keys = new Set();
+    t.traverseFast(value, (n) => {
+      if (n.type === 'ObjectProperty' && !n.computed) keys.add(n.key);
+    });
+    let reads = false;
+    t.traverseFast(value, (n) => {
+      if ((n.type === 'Identifier' && !keys.has(n)) || n.type === 'ThisExpression') reads = true;
+    });
+    return !reads;
+  };
+  t.traverseFast(program, (n) => {
+    if (n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === FOLD && n.arguments.length === 1 && plain(n.arguments[0])) {
+      // Generated, so it prints without a location (unlocateGenerated).
+      t.traverseFast(n.arguments[0], (m) => {
+        if (!laysOut(m)) m.loc = null;
+      });
+      held.push(n.arguments[0]);
+      n.arguments[0] = t.numericLiteral(held.length - 1);
+    }
+  });
+  return held;
+}
+
+function releaseFolds(program, held) {
+  if (held.length === 0) return;
+  const { types: t } = babelDeps();
+  t.traverseFast(program, (n) => {
+    if (n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === FOLD && n.arguments.length === 1 && n.arguments[0].type === 'NumericLiteral') {
+      n.arguments[0] = held[n.arguments[0].value];
+    }
+  });
+}
+
+// `relocated`: the nodes carry the file's positions now (relocateNodes); the spacing below then
+// waits for `after`, which runs once the compiled text's positions are back.
+function finishFoldedProps(path, t, sourceLine, relocated = false, after = null) {
   path.traverse({
     CallExpression(p) {
       const n = p.node;
@@ -432,15 +536,20 @@ function finishFoldedProps(path, t, sourceLine) {
       while (up != null && up.isMemberExpression()) up = up.parentPath;
       const spread = up != null ? up.node : null;
       if (sourceLine != null && spread != null && spread.type === 'JSXSpreadAttribute' && spread.loc != null && spread.innerComments != null && spread.innerComments.length > 0) {
-        const end = spread.end != null ? sourceLine(spread.end) : null;
-        const start = spread.start != null ? sourceLine(spread.start + 1) : null;
+        // Comments keep the compiled text's positions either way.
+        const end = relocated ? spread.loc.end.line : spread.end != null ? sourceLine(spread.end) : null;
+        const start = relocated ? spread.loc.start.line : spread.start != null ? sourceLine(spread.start + 1) : null;
         const lines = spread.innerComments.map((c) => (c.loc == null ? null : [sourceLine(c.start + 1), sourceLine(c.end)]));
         if (end != null && start != null && lines.every((l) => l != null && l[0] != null && l[1] != null)) {
-          const out = spread.loc.end.line;
-          spread.loc = { ...spread.loc, start: { ...spread.loc.start, line: out - (end - start) } };
-          spread.innerComments.forEach((c, i) => {
-            c.loc = { ...c.loc, start: { ...c.loc.start, line: out - (end - lines[i][0]) }, end: { ...c.loc.end, line: out - (end - lines[i][1]) } };
-          });
+          const space = () => {
+            const out = spread.loc.end.line;
+            spread.loc = { ...spread.loc, start: { ...spread.loc.start, line: out - (end - start) } };
+            spread.innerComments.forEach((c, i) => {
+              c.loc = { ...c.loc, start: { ...c.loc.start, line: out - (end - lines[i][0]) }, end: { ...c.loc.end, line: out - (end - lines[i][1]) } };
+            });
+          };
+          if (relocated && after != null) after.push(space);
+          else space();
         }
       }
       // Still a JSX spread (no JSX transform ran): Babel turns a simple object into attributes.
@@ -480,10 +589,29 @@ function referencedImports(path) {
     if (stmt.type !== 'ImportDeclaration') continue;
     for (const spec of stmt.specifiers) {
       const binding = path.scope.getBinding(spec.local.name);
-      if (binding != null && binding.referencePaths.length > 0) names.push(spec.local.name);
+      // References in types do not count: TypeScript elides an import used only there.
+      if (binding != null && binding.referencePaths.some((ref) => !isInType(ref))) names.push(spec.local.name);
     }
   }
   return names;
+}
+
+// @babel/plugin-transform-typescript's test for a reference its import elision ignores.
+function isInType(ref) {
+  switch (ref.parent.type) {
+    case 'TSTypeReference':
+    case 'TSExpressionWithTypeArguments':
+    case 'TSInterfaceHeritage':
+    case 'TSClassImplements':
+    case 'TSTypeQuery':
+      return true;
+    case 'TSQualifiedName':
+      return ref.parentPath.findParent((p) => p.type !== 'TSQualifiedName').type !== 'TSImportEqualsDeclaration';
+    case 'ExportSpecifier':
+      return ref.parent.exportKind === 'type' || ref.parentPath.parent.exportKind === 'type';
+    default:
+      return false;
+  }
 }
 
 function holdImports(path, names, t) {
@@ -522,6 +650,57 @@ function releaseImports(programPath, stmt) {
 // or below them by that timing. With other plugins in the pass, the adapter takes the added
 // imports out of the compiled program and unshifts them at the same moments.
 const PENDING = '__oxs_pending_imports__';
+
+function passHas(state, re) {
+  const pass = passesOf(state.file.opts).find((plugins) => plugins.some((p) => p.key === state.key)) || [];
+  return pass.some((p) => re.test(String(p.key || '')));
+}
+
+// `const _temp = __oxs_exit_hoist__({...});`: held out of the program until Program exit.
+const EXIT_HOIST = '__oxs_exit_hoist__';
+
+function holdExitHoists(body) {
+  const isHoist = (st) => {
+    const init = st.type === 'VariableDeclaration' && st.declarations.length === 1 ? st.declarations[0].init : null;
+    return init != null && init.type === 'CallExpression' && init.callee.type === 'Identifier' && init.callee.name === EXIT_HOIST;
+  };
+  const rest = body.filter((st) => !isHoist(st));
+  const held = [];
+  let at = 0;
+  for (const st of body) {
+    if (!isHoist(st)) {
+      at++;
+      continue;
+    }
+    st.declarations[0].init = st.declarations[0].init.arguments[0];
+    // Generated, so it prints without a location where the layout does not read one.
+    babelDeps().types.traverseFast(st, (m) => {
+      if (!laysOut(m)) m.loc = null;
+    });
+    // Comments above it are the next statement's, as in Babel's file before the hoist.
+    if (st.leadingComments != null && st.leadingComments.length > 0 && rest[at] != null) {
+      rest[at].leadingComments = [...st.leadingComments, ...(rest[at].leadingComments || [])];
+      st.leadingComments = null;
+    }
+    // The statements it went before; the first still in the program at exit takes it.
+    held.push({ node: st, after: rest.slice(at) });
+  }
+  body.splice(0, body.length, ...rest);
+  return held;
+}
+
+// Babel inserts them from a traversal of its own at Program exit, so the other plugins' visitors
+// never meet them: splice them in without queueing them in this traversal.
+function addExitHoists(path, held) {
+  const body = path.node.body;
+  for (const { node, after } of held) {
+    const present = new Set(body);
+    const before = after.find((st) => present.has(st));
+    const at = before == null ? body.length : body.indexOf(before);
+    body.splice(at, 0, node);
+    path.scope.registerDeclaration(path.get(`body.${at}`));
+  }
+}
 
 function otherPluginsInPass(state) {
   const pass = passesOf(state.file.opts).find((plugins) => plugins.some((p) => p.key === state.key)) || [];
@@ -821,16 +1000,13 @@ function restoreJsxText(before, after) {
   }
 }
 
-// ---------------------------------------------------------------- error positions
+// ---------------------------------------------------------------- file positions
 
-// Nodes parsed from the compiled text carry positions in that text, which the printer and the
-// maps read. An error another plugin raises on such a node (`path.buildCodeFrameError`) gets
-// the file's position instead, as with Babel's own AST: text the compiler copied maps back to
-// the file. `copied`: [output start, source start, length, ...] in UTF-8 bytes.
-//
+// Nodes parsed from the compiled text carry positions in that text. Text the compiler copied
+// maps back to the file. `copied`: [output start, source start, length, ...] in UTF-8 bytes.
 // `source` is the text the compiler read: the file's own, or a reprint of an AST an earlier
 // plugin edited, whose `printMap` (the generator's raw mappings) leads back to the file.
-function mapErrorPositions(file, code, copied, source, printMap) {
+function sourceMapper(file, code, copied, source, printMap) {
   const n = copied.length / 3;
   const outOffsets = [];
   const srcOffsets = [];
@@ -866,15 +1042,31 @@ function mapErrorPositions(file, code, copied, source, printMap) {
   };
   const fileStarts = lineStartsOf(file.code);
   const sourceStarts = source === file.code ? fileStarts : lineStartsOf(source);
+  // The reprint's mappings by printed line, in column order.
+  let byLine = null;
+  if (printMap != null) {
+    byLine = [];
+    for (const m of printMap) {
+      if (m.original == null) continue;
+      (byLine[m.generated.line] ??= []).push(m);
+    }
+  }
   // A position in `source` as an index into the file.
   const toFile = (index) => {
-    if (printMap == null) return index;
+    if (byLine == null) return index;
     const line = lineOf(sourceStarts, index) + 1;
     const column = index - sourceStarts[line - 1];
+    const list = byLine[line];
+    if (list == null) return null;
+    let lo = 0;
+    let hi = list.length - 1;
     let best = null;
-    for (const m of printMap) {
-      if (m.generated.line > line) break;
-      if (m.generated.line === line && m.generated.column <= column && m.original != null) best = m;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid].generated.column <= column) {
+        best = list[mid];
+        lo = mid + 1;
+      } else hi = mid - 1;
     }
     if (best == null || best.original.line > fileStarts.length) return null;
     return fileStarts[best.original.line - 1] + best.original.column;
@@ -898,23 +1090,22 @@ function mapErrorPositions(file, code, copied, source, printMap) {
     }
     return null;
   };
-  const relocated = (node) => {
-    if (node == null || node.loc == null || node.start == null || node.end == null) return node;
-    const ms = map(node.start, false);
-    const me = map(node.end, true);
-    const s = ms == null ? null : toFile(ms);
-    const e = me == null ? null : toFile(me);
-    if (s == null || e == null || e < s) return node;
-    return { ...node, start: s, end: e, loc: { ...node.loc, start: position(s), end: position(e) } };
+  // An end right after generated text (a node that ends with a replacement) is the end of the
+  // replaced span: the start of the next copied run.
+  const mapEnd = (pos) => {
+    const m = map(pos, true);
+    if (m != null) return m;
+    let lo = 0;
+    let hi = n - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const a = outIdx[2 * mid];
+      if (pos < a) hi = mid - 1;
+      else if (pos > a) lo = mid + 1;
+      else return srcIdx[2 * mid];
+    }
+    return null;
   };
-  const build = file.buildCodeFrameError;
-  file.buildCodeFrameError = function (node, msg, Error) {
-    return build.call(this, relocated(node), msg, Error);
-  };
-  if (file.hub != null && typeof file.hub.buildError === 'function') {
-    const hubBuild = file.hub.buildError;
-    file.hub.buildError = (node, msg, Error) => hubBuild(relocated(node), msg, Error);
-  }
   // The file's index and line of a compiled-text position, or null in generated text.
   const index = (i) => {
     const m = map(i, true);
@@ -926,6 +1117,181 @@ function mapErrorPositions(file, code, copied, source, printMap) {
       const f = index(i);
       return f == null ? null : position(f).line;
     },
+    // A file position (line, column) as one in the compiled text, or null outside the copied
+    // runs or for a reprint.
+    toCompiled: (() => {
+      let outStarts = null;
+      return (line, column) => {
+        if (byLine != null || !(line >= 1 && line <= fileStarts.length)) return null;
+        const f = fileStarts[line - 1] + column;
+        let lo = 0;
+        let hi = n - 1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          const a = srcIdx[2 * mid];
+          const b = srcIdx[2 * mid + 1];
+          if (f < a) hi = mid - 1;
+          else if (f > b) lo = mid + 1;
+          else {
+            const o = outIdx[2 * mid] + (f - a);
+            outStarts ??= lineStartsOf(code);
+            const l = lineOf(outStarts, o);
+            return { line: l + 1, column: o - outStarts[l], index: o };
+          }
+        }
+        return null;
+      };
+    })(),
+    // The file text a generated position replaced: between the copied runs around it (file
+    // indices), or null for a reprint.
+    replaced: (pos) => {
+      if (byLine != null) return null;
+      let lo = 0;
+      let hi = n - 1;
+      let prev = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (outIdx[2 * mid + 1] <= pos) {
+          prev = mid;
+          lo = mid + 1;
+        } else hi = mid - 1;
+      }
+      const from = prev >= 0 ? srcIdx[2 * prev + 1] : 0;
+      const to = prev + 1 < n ? srcIdx[2 * (prev + 1)] : file.code.length;
+      return [from, to];
+    },
+    // A node's start and end in the file, or null when generated text holds either.
+    span: (start, end) => {
+      const ms = map(start, false);
+      const me = mapEnd(end);
+      if (ms == null || me == null) return null;
+      const fs = toFile(ms);
+      const fe = toFile(me);
+      if (fs == null) return null;
+      // A reprint's mappings mark token starts, so an end can land on an earlier mark (lines
+      // retainLines merged): the node then ends where it starts.
+      return [fs, fe == null || fe < fs ? fs : fe];
+    },
+    position,
+  };
+}
+
+// Generated nodes print without a location, as Babel's replacement nodes have none: the printer
+// then marks nothing for them in the source map. Nodes the layout reads a location from keep
+// theirs: statements (blank lines around comments) and nodes with comments.
+function laysOut(node) {
+  const { types: t } = babelDeps();
+  const has = (k) => node[k] != null && node[k].length > 0;
+  return has('leadingComments') || has('trailingComments') || has('innerComments') || t.isStatement(node);
+}
+
+//
+// An identifier the compiler copied into its replacement from the text it replaced keeps its
+// location too: Babel builds its replacement around the source's own node there (the test of
+// a conditional fold), and the compiler's map anchors the copy to that token.
+function unlocateGenerated(program, mapper, fileCode) {
+  const { types: t } = babelDeps();
+  const copiedName = (n) => {
+    if (n.type !== 'Identifier') return false;
+    const r = mapper.replaced(n.start);
+    return r != null && new RegExp(`(^|[^\\w$])${n.name.replace(/\$/g, '\\$')}($|[^\\w$])`).test(fileCode.slice(r[0], r[1]));
+  };
+  // Keys and member names are the compiler's own (`kMwMTN`, `className`).
+  const keys = new Set();
+  t.traverseFast(program, (n) => {
+    if ((n.type === 'ObjectProperty' || n.type === 'ObjectMethod') && !n.computed) keys.add(n.key);
+    if (n.type === 'MemberExpression' && !n.computed) keys.add(n.property);
+  });
+  t.traverseFast(program, (n) => {
+    if (n !== program && n.start != null && n.loc != null && !laysOut(n) && mapper.span(n.start, n.end) == null && (keys.has(n) || !copiedName(n))) n.loc = null;
+  });
+}
+
+// ---------------------------------------------------------------- file positions in the pass
+
+// Other plugins in the pass read node positions: the JSX development transform's `__source`,
+// react-refresh's hook signatures (source slices), istanbul's coverage maps. During the
+// traversal the adapter's nodes carry the file's positions (`start`, `end`, `loc`), as Babel's
+// own do; text the compiler generated has none, as Babel's replacement nodes have none. The
+// printer and source maps read the compiled text's positions, so the plugin's `post` puts them
+// back. Position objects are shared between nodes (and with nodes other plugins copy them
+// to), so they change in place, once each.
+const RESTORE = '__oxs_restore_positions__';
+
+// `others`: nodes kept out of the program for now (the imports added later), which keep the
+// compiled text's positions.
+function relocateNodes(program, mapper, others = []) {
+  const { types: t } = babelDeps();
+  const nodes = [];
+  const positions = new Map();
+  const asIs = new Set();
+  for (const root of others) t.traverseFast(root, (n) => asIs.add(n));
+  const move = (pos, index) => {
+    if (pos == null || positions.has(pos)) return;
+    positions.set(pos, { line: pos.line, column: pos.column, index: pos.index });
+    const p = mapper.position(index);
+    pos.line = p.line;
+    pos.column = p.column;
+    if ('index' in pos) pos.index = index;
+  };
+  t.traverseFast(program, (node) => {
+    if (node === program || node.start == null || node.end == null) return;
+    const loc = node.loc;
+    const span = mapper.span(node.start, node.end);
+    nodes.push([node, node.start, node.end, loc, span]);
+    if (span == null) {
+      node.loc = null;
+      node.start = undefined;
+      node.end = undefined;
+      return;
+    }
+    node.start = span[0];
+    node.end = span[1];
+    if (loc != null) {
+      move(loc.start, span[0]);
+      move(loc.end, span[1]);
+    }
+  });
+  return (root) => {
+    for (const [pos, old] of positions) {
+      pos.line = old.line;
+      pos.column = old.column;
+      if ('index' in pos) pos.index = old.index;
+    }
+    // Nodes other plugins made during the traversal with a copy of a location they read (not
+    // the shared objects above) hold the file's positions: they move to the compiled text's,
+    // where the maps expect them.
+    const known = new Set(nodes.map((e) => e[0]));
+    for (const n of asIs) known.add(n);
+    const moved = new Set();
+    const back = (pos) => {
+      if (pos == null || positions.has(pos) || moved.has(pos)) return;
+      moved.add(pos);
+      const p = mapper.toCompiled(pos.line, pos.column);
+      if (p == null) return;
+      pos.line = p.line;
+      pos.column = p.column;
+      if ('index' in pos) pos.index = p.index;
+    };
+    t.traverseFast(root, (node) => {
+      if (known.has(node) || node.loc == null) return;
+      back(node.loc.start);
+      back(node.loc.end);
+    });
+    for (const [node, start, end, loc, span] of nodes) {
+      // Only what nobody changed since.
+      if (span == null) {
+        // Generated: back to the compiled text's position only where the layout reads it.
+        if (node.loc === null && node.start === undefined) {
+          node.start = start;
+          node.end = end;
+          if (laysOut(node)) node.loc = loc;
+        }
+      } else if (node.start === span[0] && node.end === span[1]) {
+        node.start = start;
+        node.end = end;
+      }
+    }
   };
 }
 
@@ -1019,7 +1385,7 @@ function errorOnReprint(error, file, program, printed) {
   try {
     const start = offsetOf(printed, error.loc);
     const end = error.endLoc ? offsetOf(printed, error.endLoc) : start;
-    const keys = pathToSpan(parse(printed, file).program, start, end) ?? [];
+    const keys = pathToSpan(parse(printed, file, true).program, start, end) ?? [];
     node = program;
     for (const k of keys) {
       const next = node[k];
@@ -1040,15 +1406,35 @@ function logError(line) {
   else console.error(line);
 }
 
+function hermesParsesAllFlow(opts) {
+  for (const plugins of passesOf(opts)) {
+    for (const p of plugins) {
+      if (p.key === 'syntax-hermes-parser') return !(p.options != null && p.options.parseLangTypes === 'flow');
+    }
+  }
+  return false;
+}
+
 function stylexOxsPlugin(api, rawOptions) {
   const types = api.types;
   return {
     name: 'stylex',
+    // After every visitor of the pass: the printer and the maps read the compiled text's
+    // positions (relocateNodes).
+    post() {
+      const restore = this.get(RESTORE);
+      if (restore == null) return;
+      this.set(RESTORE, null);
+      restore.undo(this.file.ast.program);
+      for (const f of restore.after) f();
+    },
     visitor: {
       Program: {
         enter(path, state) {
           const file = state.file;
-          const { code, program: printedFrom, samePositions, printMap } = sourceText(path, state);
+          // `code` and `printMap` change when a reprint has to be redone (below).
+          // eslint-disable-next-line prefer-const
+          let { code, program: printedFrom, samePositions, printMap, elided } = sourceText(path, state);
           // With source maps on, oxs maps its output to the file (through Babel's input map,
           // if any) and becomes the file's input map. The nodes parsed below carry positions
           // in oxs's output. The generator traces every mark through its inputSourceMap, so
@@ -1059,14 +1445,59 @@ function stylexOxsPlugin(api, rawOptions) {
           // Babel reads the plugin options for every file, so changes made in place count.
           // The compiler cache finds the compiler for options with these contents.
           const options = { ...(state.opts ?? rawOptions ?? {}), __oxsJsxFoldMarker: true };
+          // flow-strip-types or the TypeScript plugin in the same pass removes the types before
+          // StyleX prunes unused styles, so names used in types keep nothing alive.
+          if (strippedWrappers(state).size > 0) options.__oxsTypesStripped = true;
+          // React Compiler in the pass memoizes props() calls, which Babel folds only at
+          // Program exit: every fold waits for exit here too.
+          // With other plugins in the pass, Babel's props() folds and the declarations a bailed
+          // call hoists appear at Program exit, after the other plugins' visitors (React
+          // Compiler memoizes the calls, block scoping keeps the declarations const, property
+          // literals leave `class:` alone): the adapter holds both back until then.
+          if (otherPluginsInPass(state)) {
+            options.__oxsFoldMarkerAll = true;
+            options.__oxsExitHoists = true;
+          }
           // A file Babel parsed as a script (sourceType 'script', or 'unambiguous' without
           // import/export) allows legacy octal literals and `with`: parse it as a script too.
           if (path.node.sourceType === 'script') options.__oxsScript = true;
-          const compilerOptions = wantMap ? { ...options, sourceMaps: true } : options;
+          let compilerOptions = wantMap ? { ...options, sourceMaps: true } : options;
           let result;
           try {
             const input = wantMap && file.inputMap != null ? file.inputMap.toObject() : undefined;
-            result = transformInBabel(compilerOptions, code, file.opts.filename, (file.opts.parserOpts || {}).plugins, input, lineMapOf(printMap, compilerOptions));
+            const compile = () => transformInBabel(compilerOptions, code, file.opts.filename, (file.opts.parserOpts || {}).plugins, input, lineMapOf(printMap, compilerOptions));
+            try {
+              result = compile();
+            } catch (first) {
+              // A reprint that fails to compile gets two more tries, as Babel's own parse of the
+              // file succeeded. hermes-parser parses Flow types in every file (unless its
+              // parseLangTypes is 'flow'), so the reprint may have them without a pragma. And
+              // retainLines can print invalid code (`implements X<Y> ({ ... })` for a class body
+              // it moves down), so the reprint prints again without it; debug lines and error
+              // positions go through the mappings either way.
+              if (printMap == null || first instanceof HostThrow) throw first;
+              const saved = [code, printMap, compilerOptions];
+              const flowAll = options.flow == null && hermesParsesAllFlow(file.opts);
+              const plain = () => {
+                const again = babelDeps().generate(printedFrom, { comments: true, sourceMaps: true, sourceFileName: 'source' }, file.code);
+                [code, printMap] = [again.code, again.rawMappings];
+              };
+              const tries = [
+                ...(flowAll ? [() => (compilerOptions = { ...compilerOptions, flow: 'all' })] : []),
+                plain,
+              ];
+              for (const change of tries) {
+                change();
+                try {
+                  result = compile();
+                  break;
+                } catch {}
+              }
+              if (result == null) {
+                [code, printMap, compilerOptions] = saved;
+                throw first;
+              }
+            }
           } catch (error) {
             // Babel logs its option diagnostics before it visits the file, so they show even
             // when the file then throws.
@@ -1093,17 +1524,26 @@ function stylexOxsPlugin(api, rawOptions) {
           // the @flow pragma); the parsed-back comments take those edits.
           const beforeComments = mayBeEdited(state) && Array.isArray(file.ast.comments) ? file.ast.comments : null;
           const beforeProgram = beforeComments != null ? { type: 'Program', body: path.node.body, directives: path.node.directives, leadingComments: path.node.leadingComments, innerComments: path.node.innerComments, trailingComments: path.node.trailingComments } : null;
-          const namesBefore = otherPluginsInPass(state) ? localNames(path.node.body) : null;
+          const namesBefore = otherPluginsInPass(state) ? localNames(path.node.body.filter((st) => !(elided || []).includes(st))) : null;
           const parsed = parse(result.code, file, true);
           if (result.generated != null || result.copied != null) {
             unlocateCommentedRoots(parsed, result.code, result.generated || [], result.copied);
           }
+          // Other plugins in the pass read positions: the nodes carry the file's during the
+          // traversal (relocateNodes), so frames need no mapping then.
+          const relocating = result.copied != null && otherPluginsInPass(state);
+          let toSource = null;
           if (result.copied != null) {
-            const toSource = mapErrorPositions(file, result.code, result.copied, code, printMap);
+            toSource = sourceMapper(file, result.code, result.copied, code, printMap);
             state.set(SOURCE_LINE, toSource.line);
             if (beforeComments != null) keepCommentEdits(beforeComments, beforeProgram, parsed, toSource.index);
           }
           if (code !== file.code && samePositions !== true) restoreJsxText(printedFrom, parsed.program);
+          // The helper a script's default injection import needs prints compact, as Babel's
+          // helpers do.
+          for (const st of parsed.program.body) {
+            if (st.type === 'FunctionDeclaration' && st.id != null && /^_interopRequireDefault\d*$/.test(st.id.name) && (toSource == null || toSource.span(st.start, st.end) == null)) st._compact = true;
+          }
           const program = parsed.program;
           path.node.body = program.body;
           path.node.directives = program.directives;
@@ -1112,7 +1552,8 @@ function stylexOxsPlugin(api, rawOptions) {
           path.node.leadingComments = program.leadingComments;
           path.node.trailingComments = program.trailingComments;
           file.ast.comments = parsed.comments;
-          if (result.code.includes(FOLD)) state.set(FOLD, true);
+          if (result.code.includes(FOLD)) state.set(FOLD, otherPluginsInPass(state) ? holdFolds(path.node) : []);
+          if (result.code.includes(EXIT_HOIST)) state.set(EXIT_HOIST, holdExitHoists(path.node.body));
           if (namesBefore != null) {
             const pending = takeAddedImports(path.node.body, namesBefore);
             if (pending != null) state.set(PENDING, pending);
@@ -1120,8 +1561,17 @@ function stylexOxsPlugin(api, rawOptions) {
           const held = wasReferenced.length > 0 ? holdImports(path, wasReferenced, types) : null;
           if (held != null) state.set(HELD, held);
           path.scope.crawl();
+          if (toSource != null && !relocating) unlocateGenerated(path.node, toSource, file.code);
+          if (relocating) {
+            const pendingNodes = state.get(PENDING) ? [...(state.get(PENDING).inject?.nodes ?? []), ...(state.get(PENDING).sx?.nodes ?? [])] : [];
+            state.set(RESTORE, { undo: relocateNodes(path.node, toSource, pendingNodes), after: [] });
+          }
         },
         exit(path, state) {
+          if (state.get(EXIT_HOIST)) {
+            addExitHoists(path, state.get(EXIT_HOIST));
+            state.set(EXIT_HOIST, null);
+          }
           const pending = state.get(PENDING);
           if (pending != null) {
             // Not met during the traversal: Babel added them by now.
@@ -1133,7 +1583,11 @@ function stylexOxsPlugin(api, rawOptions) {
             releaseImports(path, state.get(HELD));
             state.set(HELD, null);
           }
-          if (state.get(FOLD)) finishFoldedProps(path, types, state.get(SOURCE_LINE));
+          const restore = state.get(RESTORE);
+          if (state.get(FOLD)) {
+            releaseFolds(path.node, state.get(FOLD));
+            finishFoldedProps(path, types, state.get(SOURCE_LINE), restore != null, restore && restore.after);
+          }
         },
       },
       ExpressionStatement(path, state) {
@@ -1150,9 +1604,16 @@ function stylexOxsPlugin(api, rawOptions) {
         const pending = state.get(PENDING);
         if (pending == null || pending.sx == null) return;
         const ns = pending.sx.name;
+        // Babel's sx prop works on intrinsic elements only (a lowercase plain name).
+        const name = path.node.name;
+        if (name.type !== 'JSXIdentifier' || name.name[0] !== name.name[0].toLowerCase()) return;
         const hit = path.node.attributes.some((a) => {
-          if (a.type !== 'JSXSpreadAttribute' || a.argument.type !== 'CallExpression') return false;
-          const c = a.argument.callee;
+          if (a.type !== 'JSXSpreadAttribute') return false;
+          // A folded conditional is `__oxs_folded_props__({...})[!!x << 0]`.
+          let arg = a.argument;
+          while (arg.type === 'MemberExpression') arg = arg.object;
+          if (arg.type !== 'CallExpression') return false;
+          const c = arg.callee;
           return (c.type === 'Identifier' && c.name === FOLD) || (c.type === 'MemberExpression' && c.object.type === 'Identifier' && c.object.name === ns);
         });
         if (hit) {

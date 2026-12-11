@@ -33,17 +33,128 @@
     "kind": "import-order"
   },
   {
-    "id": "type-only-reference-under-strip",
-    "note": "a create() referenced elsewhere only from types: Babel removes it once a type-stripping plugin in the pass has removed the types",
+    "id": "import-order-plugin-helpers",
+    "note": "(same item) the injection var among rest-spread helpers",
     "pipelineOnly": true,
-    "withPlugin": [
-      "@babel/plugin-transform-typescript",
-      "@babel/plugin-transform-flow-strip-types"
-    ],
+    "dropPlugin": "@babel/plugin-transform-object-rest-spread"
+  },
+  {
+    "id": "error-order-other-plugin-first",
+    "note": "two errors in one file, another plugin's earlier in the file: Babel reports the first the traversal meets, js/babel.js the compiler's",
+    "pipelineOnly": true,
+    "dropPlugin": "@babel/plugin-transform-react-jsx",
+    "onlyKind": [
+      "error-text",
+      "error-position"
+    ]
+  },
+  {
+    "id": "error-order-unbound-create-first",
+    "note": "an unbound create() above a create() that fails: Babel reports the unbound one first",
     "rewrite": [
-      "^(export )?type \\w+Ref\\d+ = \\{ s: typeof [\\w$.]+ \\};",
+      "^[\\w$.]+\\(\\{ unused: \\{ color: 'red' \\} \\}\\);$",
       "gm",
       ""
     ]
+  },
+  {
+    "id": "typescript-elides-added-import",
+    "note": "transform-typescript in the same pass elides the import the compiler adds when nothing uses it",
+    "pipelineOnly": true,
+    "dropPlugin": "@babel/plugin-transform-typescript"
+  },
+  {
+    "id": "script-runtime-injection",
+    "note": "a script file with runtime injection: Babel requires the injection, oxs imports it",
+    "sourceType": "module"
+  },
+  {
+    "id": "error-order-other-plugin-first",
+    "note": "(same item) the JSX transform from preset-react",
+    "pipelineOnly": true,
+    "onlyKind": [
+      "error-text",
+      "error-position"
+    ],
+    "dropPlugin": "@babel/preset-react"
+  },
+  {
+    "id": "react-refresh-signatures",
+    "note": "react-refresh/babel hashes hook call source slices, read through js/babel.js's parsed-back positions",
+    "pipelineOnly": true,
+    "dropPlugin": "react-refresh/babel"
+  },
+  {
+    "id": "istanbul-instruments-first",
+    "note": "babel-plugin-istanbul instruments the program at its Program enter, before Babel's StyleX visitors meet the calls (a defineVars() inside a counter sequence is no longer bound to a bare variable); the compiler has compiled them at StyleX's Program enter. DIFFERENCES.md",
+    "pipelineOnly": true,
+    "onlyKind": [
+      "css",
+      "dep-error",
+      "metadata",
+      "babel-only-error",
+      "error-text",
+      "both-throw-diff"
+    ],
+    "dropPlugin": "babel-plugin-istanbul"
+  },
+  {
+    "id": "istanbul-coverage-positions",
+    "note": "babel-plugin-istanbul builds its coverage map (and hash) from js/babel.js's parsed-back positions",
+    "pipelineOnly": true,
+    "dropPlugin": "babel-plugin-istanbul"
+  },
+  {
+    "id": "import-order-plugin-helpers",
+    "note": "(same item) the JSX development transform's _jsxFileName among rest-spread helpers",
+    "pipelineOnly": true,
+    "onlyKind": [
+      "code",
+      "import-order"
+    ],
+    "dropPlugin": "@babel/plugin-transform-react-jsx-development"
+  },
+  {
+    "id": "import-order-plugin-helpers",
+    "note": "(same item) preset-react development's _jsxFileName among helpers",
+    "pipelineOnly": true,
+    "onlyKind": [
+      "code",
+      "import-order"
+    ],
+    "pluginOptions": {
+      "@babel/preset-react": {
+        "development": false
+      }
+    }
+  },
+  {
+    "id": "next-babel-ts-wrapper-temp-names",
+    "note": "temp names from js/babel.js's early-blanked TS casts",
+    "pipelineOnly": true,
+    "rewrite": [
+      " as [^)\\]};,]+(?=[)\\]])",
+      "g",
+      ""
+    ]
+  },
+  {
+    "id": "early-output-transformed",
+    "note": "what js/babel.js adds at Program enter meets other plugins' visitors (block scoping makes _temp var, property literals quote class), Babel's StyleX output comes after them",
+    "pipelineOnly": true,
+    "onlyKind": [
+      "code"
+    ],
+    "dropPlugin": "next/babel"
+  },
+  {
+    "id": "error-order-other-plugin-first",
+    "note": "(same item) the JSX transform from next/babel",
+    "pipelineOnly": true,
+    "onlyKind": [
+      "error-text",
+      "error-position"
+    ],
+    "dropPlugin": "next/babel"
   }
 ]

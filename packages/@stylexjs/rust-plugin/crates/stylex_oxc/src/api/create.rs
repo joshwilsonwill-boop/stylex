@@ -129,17 +129,6 @@ fn minified_key(key: &str, debug: bool) -> String {
 
 /// `styleXCreateSet`. Class paths are only recorded for the namespaces in `dynamic` (only
 /// dynamic styles read them).
-pub fn stylex_create_set(
-  namespaces: &Obj,
-  opts: &Opts,
-) -> Res<(
-  IndexMap<String, Compiled>,
-  IndexMap<String, Injectable>,
-  ClassPaths,
-)> {
-  stylex_create_set_with(namespaces, opts, &|_| true)
-}
-
 pub fn stylex_create_set_with(
   namespaces: &Obj,
   opts: &Opts,

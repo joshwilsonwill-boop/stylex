@@ -22,7 +22,7 @@ function run(which, code, kind, stylexFirst = true) {
   if (kind === 'tsonly') kind = 'ts';
   const plugins = stylexFirst ? [[plugin, {}], strip] : [strip, [plugin, {}]];
   try {
-    const r = babel.transformSync(code.startsWith('import type') ? code : H + code, {
+    const r = babel.transformSync(code.startsWith('import ') ? code : H + code, {
       filename: kind === 'ts' ? '/app/src/a.ts' : '/app/src/a.js',
       babelrc: false,
       configFile: false,
@@ -51,6 +51,14 @@ const programs = {
   'ts-type-import-with-sx': ['ts', "import type { StyleXStyles } from '@stylexjs/stylex';\nexport const C = (p: {s: StyleXStyles}) => <div sx={p.s} />;"],
   // `import { type A } from 'm'` stays as `import 'm'` with onlyRemoveTypeImports.
   'ts-type-specifier-only-remove-type-imports': ['tsonly', "import { type Foo } from './types';\nexport const x = stylex.props(styles.a as any);"],
+  // Names in types keep a style object whole, unless a stripping plugin removes the types first.
+  'ts-typeof-in-types': ['ts', 'function g(x: boolean): typeof styles.a { return styles.a; }\ntype T = typeof styles;\nexport const p = stylex.props(styles.b);\nexport const q = stylex.props(g(true));'],
+  'flow-typeof-in-types': ['flow', '// @flow\nfunction g(x: boolean): typeof styles.a { return styles.a; }\nexport const p = stylex.props(styles.b);\nexport const q = stylex.props(g(true));'],
+  'ts-typeof-stylex-after': ['ts', 'function g(x: boolean): typeof styles.a { return styles.a; }\nexport const p = stylex.props(styles.b);\nexport const q = stylex.props(g(true));', false],
+  // TypeScript drops an import nothing references before StyleX adds its own for sx.
+  'ts-unused-stylex-import-with-sx': ['ts', "import * as stylex from 'stylex';\nexport function C() { return <span sx={undefined}></span>; }"],
+  'ts-unused-stylex-import-with-bailed-sx': ['ts', "import * as stylex from 'stylex';\nexport function C(p: any) { return <span sx={p.s}></span>; }"],
+  'ts-used-stylex-import-with-sx': ['ts', "import * as stylex from 'stylex';\nconst s = stylex.create({a: {color: 'red'}});\nexport function C() { return <span sx={s.a}></span>; }"],
   'flow-type-import-stylex-after': ['flow', "import type { StyleXStyles } from '@stylexjs/stylex';\nexport const C = (p: {s: StyleXStyles}) => <div sx={p.s} />;", false],
   'flow-cast-array': ['flow', 'export const x = stylex.props([(styles.a: any), styles.b]);'],
 };

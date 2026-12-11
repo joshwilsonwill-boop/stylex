@@ -363,10 +363,6 @@ fn caches() -> &'static Mutex<Caches> {
   C.get_or_init(Default::default)
 }
 
-pub fn clear_caches() {
-  *caches().lock().unwrap() = Caches::default();
-}
-
 /// The cached value for `key` while its file-system facts hold, else `compute(&key)`, cached.
 fn fresh<K: std::hash::Hash + Eq, V: Clone>(
   map: fn(&mut Caches) -> &mut FreshMap<K, V>,

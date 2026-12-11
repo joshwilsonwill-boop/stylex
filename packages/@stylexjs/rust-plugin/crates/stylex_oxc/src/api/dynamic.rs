@@ -462,7 +462,7 @@ pub fn build_fn(
   // output. These are marked here and filled in, in output order, at the end.
   let originals: std::cell::RefCell<Vec<(u32, u32)>> = Default::default();
   // A file that holds the mark character itself keeps every comment.
-  let marks = !code.contains(ORIG_MARK);
+  let marks = memchr::memchr(ORIG_MARK as u8, code.as_bytes()).is_none();
   let original = |e: &Expression| {
     if !marks {
       return text(e);

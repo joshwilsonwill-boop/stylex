@@ -566,6 +566,7 @@ function generate(seed, index) {
   body.push(...ctx.localThemes);
 
   // creates
+  const createsStart = body.length;
   const nCreates = R.choose([[5, 1], [3, 2], [1, 3]]);
   let exportedDefault = false;
   for (let k = 0; k < nCreates; k++) {
@@ -606,6 +607,26 @@ function generate(seed, index) {
     ctx.tags.push('create:unused');
   }
 
+  // Flow and TS statements a component body may hold that read differently without types:
+  // call type arguments (`f<T>(x)` is also `f < T > x`), and in hermes files annotated catch
+  // parameters and a parenthesized JSX element as a member object.
+  const bodyExtras = () => {
+    const out = [];
+    // a hook call, which Fast Refresh signs from its source
+    if (R.p(0.15)) out.push('  const [n0, setN0] = useState(0);');
+    if (syntax === 'js') {
+      if (out.length) ctx.tags.push('body:hook');
+      return out.length ? out.join('\n') + '\n' : '';
+    }
+    if (R.p(0.15)) out.push(syntax === 'flow' ? '  const [v0, setV0] = useState<?string>(null);' : '  const [v0, setV0] = useState<string | null>(null);');
+    if (R.p(0.08)) out.push('  const m0 = new Map<string, number>();');
+    if (ctx.hermes && R.p(0.08)) out.push('  try {\n    f0();\n  } catch (e: mixed) {\n    g0(e);\n  }');
+    if (ctx.hermes && R.p(0.02)) out.push('  const t0 = (<b>x</b>).type;');
+    if (out.length) ctx.tags.push('body:typed-extras');
+    return out.length ? out.join('\n') + '\n' : '';
+  };
+  const createsEnd = body.length;
+
   // uses
   const fnParams = syntax === 'flow' ? '{ active, isDark, size, label, ...rest }: Props' : syntax === 'ts' || syntax === 'tsx' ? '{ active, isDark, size, label, ...rest }: any' : '{ active, isDark, size, label, ...rest }';
   if (syntax === 'flow' && !body.some((b) => b.startsWith('type Props'))) body.unshift('type Props = any;');
@@ -619,13 +640,20 @@ function generate(seed, index) {
       if (ctx.hermes && R.p(0.6)) {
         // component syntax: the props are parameters
         const params = R.pick(['active?: boolean, isDark?: boolean, size?: number, label?: string, ...rest: Props', 'active: boolean = false, isDark?: boolean, size: number = 4, label?: string', '...props: Props']);
-        const pre = params.startsWith('...') ? '  const { active, isDark, size, label, ...rest } = props;\n' : params.includes('...rest') ? '' : '  const rest = {};\n';
+        const pre = (params.startsWith('...') ? '  const { active, isDark, size, label, ...rest } = props;\n' : params.includes('...rest') ? '' : '  const rest = {};\n') + bodyExtras();
         body.push(`${R.p(0.7) ? 'export ' : ''}component Comp${k}(${params}) ${R.p(0.2) ? 'renders Foo ' : ''}{\n${pre}  return (\n    ${ret}\n  );\n}`);
         ctx.tags.push('hermes:component');
         continue;
       }
+      if (R.p(0.1)) {
+        // a class component, with a class field
+        const field = syntax === 'js' ? '  state = { on: false };' : syntax === 'flow' ? '  state: { on: boolean } = { on: false };' : '  state: { on: boolean } = { on: false };';
+        body.push(`export class CompC${k} extends React.Component${syntax === 'js' ? '' : '<any>'} {\n${field}\n  static displayName = 'CompC${k}';\n  render()${syntax !== 'js' && R.p(0.3) ? ': React.Node' : ''} {\n    const props = this.props;\n    const { active, isDark, size, label, ...rest } = props;\n    return (\n      ${ret}\n    );\n  }\n}`);
+        ctx.tags.push('class-component');
+        continue;
+      }
       const head = R.choose([[4, `export function Comp${k}(${props})`], [2, `export const Comp${k} = (${props})${syntax !== 'js' && R.p(0.2) ? ': React.Node' : ''} =>`], [1, `function Comp${k}(${props})`]]);
-      const pre = `  const { active, isDark, size, label, ...rest } = props;\n`;
+      const pre = `  const { active, isDark, size, label, ...rest } = props;\n` + bodyExtras();
       if (head.endsWith('=>')) body.push(`${head} {\n${pre}  return (\n    ${ret}\n  );\n};`);
       else body.push(`${head} {\n${pre}  return (\n    ${ret}\n  );\n}`);
     }
@@ -636,8 +664,14 @@ function generate(seed, index) {
     body.push(`${R.p(0.5) ? 'export ' : ''}hook useStyles(active: boolean, isDark?: boolean, size?: number) {\n  const props = { style: null, w: size };\n  return ${ctx.api('props')}(${styleArgs(R, ctx)});\n}`);
     ctx.tags.push('hermes:hook');
   }
-  if (R.p(0.2)) body.push(`export const top = ${ctx.api(R.p(0.8) ? 'props' : 'attrs')}(${styleArg(R, ctx).replace(/active|isDark|props\.\w+|size/g, 'true')});`);
+  const top = R.p(0.2);
+  if (top) body.push(`export const top = ${ctx.api(R.p(0.8) ? 'props' : 'attrs')}(${styleArg(R, ctx).replace(/active|isDark|props\.\w+|size/g, 'true')});`);
   if (R.p(0.15)) body.push(`export { ${ctx.creates[0].name} as ${R.pick(['named', 'S'])} };`);
+  // the creates after the components that use them (debug source lines after lowered components)
+  if (jsx && !top && R.p(0.15)) {
+    body.push(...body.splice(createsStart, createsEnd - createsStart));
+    ctx.tags.push('create:after-uses');
+  }
 
   // header, imports, body
   const head = [];
@@ -665,13 +699,28 @@ function generate(seed, index) {
     if (R.p(0.3)) plugins.push(['@babel/plugin-transform-object-rest-spread', {}]);
     if (R.p(0.2)) plugins.push(['@babel/plugin-transform-modules-commonjs', {}]);
     if (jsx && R.p(0.05)) plugins.push(['babel-plugin-react-compiler', {}]);
+    if (jsx && R.p(0.04)) plugins.push(['@babel/plugin-transform-react-jsx-development', {}]);
+    if (R.p(0.06)) plugins.push(['@babel/plugin-transform-class-properties', {}]);
+    // plugins that read node positions: Fast Refresh signatures, coverage, JSX source
+    if (jsx && R.p(0.05)) plugins.push(['react-refresh/babel', { skipEnvCheck: true }]);
+    if (R.p(0.03)) plugins.push(['babel-plugin-istanbul', { cwd: '/', exclude: [], useInlineSourceMaps: false }]);
+    if (jsx && R.p(0.03)) plugins.push(['@babel/plugin-transform-react-jsx-source', {}]);
     const presets = R.p(0.05) ? [['@babel/preset-env', { targets: 'defaults' }]] : [];
+    // the preset forms apps configure instead of the plugins
+    if ((syntax === 'ts' || syntax === 'tsx') && R.p(0.15)) presets.push(['@babel/preset-typescript', { isTSX: syntax === 'tsx', allExtensions: true }]);
+    if (syntax === 'flow' && R.p(0.1)) presets.push(['@babel/preset-flow', {}]);
+    if (jsx && R.p(0.1)) presets.push(['@babel/preset-react', { runtime: R.pick(['automatic', 'classic']), development: R.p(0.3) }]);
+    // Next.js's preset (preset-env, preset-react, preset-typescript and its own plugins)
+    if (syntax !== 'flow' && R.p(0.06)) presets.push(['next/babel', {}]);
     if (plugins.length || presets.length) {
       pipeline = { plugins, presets, stylexAt: R.p(0.8) ? 0 : plugins.length };
       ctx.tags.push('pipeline', ...plugins.map((x) => `pipeline:${x[0].replace(/^.*\//, '')}`));
     }
   }
-  return { syntax: picked, entry, files, options, tags: ctx.tags, ...(pipeline ? { pipeline } : {}) };
+  // Babel's sourceType: 'unambiguous' (a file without import/export is a script) now and then
+  const sourceType = R.p(0.1) ? 'unambiguous' : undefined;
+  if (sourceType) ctx.tags.push('sourceType:unambiguous');
+  return { syntax: picked, entry, files, options, tags: ctx.tags, ...(pipeline ? { pipeline } : {}), ...(sourceType ? { sourceType } : {}) };
 }
 
 module.exports = { generate, relative };

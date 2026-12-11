@@ -36,9 +36,12 @@ const opt = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
 const pkg = path.resolve(opt('--pkg', path.join(__dirname, '../..')));
 
 // tools/fuzz3/known.json: [{ id, rewrite?: [pattern, flags, replacement], dropPlugin?: name,
-// pipelineOnly?, withPlugin?: [names], unless?: pattern, stylexAfter?: name }]. A difference belongs to an open item when the program agrees
-// after the item's change removes its trigger: a rewrite of the files' code, or dropping a plugin
-// from the pipeline. `withPlugin`: only when the pipeline has one of these. `unless`: not for
+// options?: {...}, sourceType?, pluginOptions?: {name: {...}}, pipelineOnly?, withPlugin?: [names],
+// syntax?: [names], onlyKind?: [kinds], whenOptions?: {...}, unless?: pattern, stylexAfter?: name }]. A difference
+// belongs to an open item when the program agrees after the item's change removes its trigger: a
+// rewrite of the files' code, StyleX or pipeline plugin options merged in, another sourceType, or
+// dropping a plugin from the pipeline. `syntax` and `whenOptions` limit the item to
+// such programs. `withPlugin`: only when the pipeline has one of these. `unless`: not for
 // programs whose entry matches. `stylexAfter`: every difference of a program that lists StyleX
 // after that plugin belongs to the item (a low-priority class, not checked by a change).
 const KNOWN = JSON.parse(fs.readFileSync(path.join(__dirname, 'known.json'), 'utf8'));
@@ -46,6 +49,12 @@ function knownBy(cmp, program, r) {
   const change = (p, k) => {
     let out = p;
     if (k.rewrite) out = { ...out, files: out.files.map((f) => ({ ...f, code: f.code.replace(new RegExp(k.rewrite[0], k.rewrite[1]), k.rewrite[2]) })) };
+    if (k.options) out = { ...out, options: { ...out.options, ...k.options } };
+    if (k.sourceType) out = { ...out, sourceType: k.sourceType };
+    if (k.pluginOptions && out.pipeline) {
+      const patch = ([n, o]) => (k.pluginOptions[n] ? [n, { ...o, ...k.pluginOptions[n] }] : [n, o]);
+      out = { ...out, pipeline: { ...out.pipeline, plugins: out.pipeline.plugins.map(patch), presets: out.pipeline.presets.map(patch) } };
+    }
     if (k.dropPlugin) {
       const keep = ([n]) => n !== k.dropPlugin;
       out = { ...out, pipeline: { ...out.pipeline, plugins: out.pipeline.plugins.filter(keep), presets: out.pipeline.presets.filter(keep) } };
@@ -59,6 +68,11 @@ function knownBy(cmp, program, r) {
   const hits = KNOWN.filter(
     (k) =>
       (!k.pipelineOnly || program.pipeline) &&
+      (!k.syntax || k.syntax.includes(program.syntax)) &&
+      (!k.onlyKind || Boolean(r && k.onlyKind.includes(r.kind))) &&
+      (!k.sourceType || (program.sourceType && program.sourceType !== k.sourceType)) &&
+      (!k.pluginOptions || Boolean(program.pipeline && [...program.pipeline.plugins, ...program.pipeline.presets].some(([n]) => k.pluginOptions[n]))) &&
+      (!k.whenOptions || Object.entries(k.whenOptions).every(([o, v]) => program.options[o] === v)) &&
       (!k.withPlugin || Boolean(program.pipeline && [...program.pipeline.plugins, ...program.pipeline.presets].some(([n]) => k.withPlugin.includes(n)))) &&
       (!k.unless || !new RegExp(k.unless).test(program.files[0].code)) &&
       (k.rewrite ? program.files.some((f) => new RegExp(k.rewrite[0], k.rewrite[1].replace('g', '')).test(f.code)) : true) &&

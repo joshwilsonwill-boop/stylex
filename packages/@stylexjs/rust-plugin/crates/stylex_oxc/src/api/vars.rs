@@ -11,6 +11,7 @@ use crate::options::Opts;
 use crate::transform::Cx;
 use crate::value::{Obj, Val, to_js};
 use stylex_css::utils::compare_strings::{compare_strings_with_default_first, sort_strings};
+use stylex_utils::hash::create_authored_or_hashed_key;
 use stylex_utils::hash::create_hash;
 
 pub(crate) const SPLIT: &str = "__$$__";
@@ -70,14 +71,6 @@ pub(crate) fn priority_for_at_rule(at_rule: &str) -> f64 {
   }
 }
 
-pub fn var_name_hash(prefix: &str, export_id: &str, key: &str) -> String {
-  if let Some(stripped) = key.strip_prefix("--") {
-    stripped.to_string()
-  } else {
-    format!("{prefix}{}", create_hash(&format!("{export_id}.{key}")))
-  }
-}
-
 /// Returns the vars object and the injected rules.
 pub fn stylex_define_vars(vars: &Obj, export_id: &str, opts: &Opts) -> Res<(Obj, Vec<Rule>)> {
   let group = format!("{}{}", opts.prefix, create_hash(export_id));
@@ -85,7 +78,7 @@ pub fn stylex_define_vars(vars: &Obj, export_id: &str, opts: &Opts) -> Res<(Obj,
   let mut by_at: IndexMap<String, Vec<String>> = IndexMap::default();
   let mut rules = vec![];
   for (key, value) in vars {
-    let nh = var_name_hash(&opts.prefix, export_id, key);
+    let nh = create_authored_or_hashed_key(&opts.prefix, export_id, key);
     out.insert(key.clone(), Val::Str(format!("var(--{nh})")));
     let value = match as_typed(value) {
       Some((syntax, v)) => {

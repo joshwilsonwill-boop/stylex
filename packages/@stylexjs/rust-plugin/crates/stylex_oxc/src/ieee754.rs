@@ -1473,8 +1473,8 @@ mod tests {
       return;
     };
     // A Node compiled with fused multiply-adds (its macOS arm64 build, or a GCC build with FMA)
-    // rounds the last digit differently now and then. js/index.js sees that on
-    // `builtins::MATH_PROBES` and folds Math calls with that Node instead of these ports.
+    // rounds the last digit differently now and then (js/main.js folds Math calls with the
+    // running Node). `builtins::MATH_PROBES` tells such a Node apart.
     let probes: Vec<String> = crate::builtins::MATH_PROBES
       .iter()
       .map(|&(f, x, y)| {

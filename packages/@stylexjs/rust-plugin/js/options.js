@@ -528,6 +528,12 @@ function normalizeOptions(input) {
   if (options.__oxsJsxFoldMarker === true) native.jsxFoldMarker = true;
   // oxs only, set by babel.js: Babel parsed the file as a script (Opts::script).
   if (options.__oxsScript === true) native.script = true;
+  // oxs only, set by babel.js: a type-stripping plugin shares the pass (Opts::types_stripped).
+  if (options.__oxsTypesStripped === true) native.typesStripped = true;
+  // oxs only, set by babel.js: React Compiler shares the pass (Opts::fold_marker_all).
+  if (options.__oxsFoldMarkerAll === true) native.foldMarkerAll = true;
+  // oxs only, set by babel.js: other plugins share the pass (Opts::exit_hoist_marker).
+  if (options.__oxsExitHoists === true) native.exitHoistMarker = true;
   // Babel's own `sourceMaps` (true, 'inline' or 'both') asks for a map (emit). Off by default.
   if (options.sourceMaps === true || options.sourceMaps === 'inline' || options.sourceMaps === 'both') native.sourceMaps = true;
   return { native, errors, fns, aliases };

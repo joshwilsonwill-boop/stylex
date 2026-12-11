@@ -451,7 +451,12 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       .injects
       .entry(self.stmt_start)
       .or_default()
-      .push_str(&format!("const {name} = {text};\n"));
+      .push_str(&if self.cx.opts.exit_hoist_marker {
+        // js/babel.js holds the declaration back until Program exit, where Babel adds it.
+        format!("const {name} = __oxs_exit_hoist__({text});\n")
+      } else {
+        format!("const {name} = {text};\n")
+      });
     name
   }
 

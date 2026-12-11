@@ -19,6 +19,8 @@ const native = require(ADDON);
 
 const FILES = ['options.js', 'main.js'];
 const WRAP = '(function (exports, require, module, __filename, __dirname) {\n';
+// Processes that compiled a file and wrote the cache, after which it stays as it is.
+const WRITERS = 4;
 
 // Node's flags, which V8's cached data must match, without the code of `-e` or `-p` (every eval
 // script would get its own cache file).
@@ -43,7 +45,7 @@ function loadCached() {
   const vm = require('node:vm');
   const files = FILES.map((f) => path.join(__dirname, f));
   const sources = files.map((f) => fs.readFileSync(f, 'utf8'));
-  const key = ['2', process.version, process.arch, process.platform, nodeFlags(), process.env.NODE_OPTIONS || '', ...sources].join('\0');
+  const key = ['3', process.version, process.arch, process.platform, nodeFlags(), process.env.NODE_OPTIONS || '', ...sources].join('\0');
   const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
   const dir = path.join(os.tmpdir(), uid === undefined ? 'stylex-rust-plugin' : `stylex-rust-plugin-${uid}`);
   let blobs;
@@ -54,10 +56,13 @@ function loadCached() {
   const exportsOf = {};
   const req = (id) => (id === './options.js' ? exportsOf['options.js'] : require(id));
   req.resolve = require.resolve;
-  // The first blob is one byte: 1 when the process that wrote the cache had compiled a file,
-  // so the cache holds the functions a transform needs, 0 when it only loaded the package.
+  // The first blob is one byte: how many processes that compiled a file wrote the cache. A
+  // process writes the functions it loaded from the cache plus those it compiled since, so the
+  // first few such processes together cover the paths a transform takes (one process may only
+  // have compiled a small file, with other options).
   if (blobs != null && blobs.length !== files.length + 1) blobs = null;
-  const complete = blobs != null && blobs[0][0] === 1;
+  const writers = blobs != null ? blobs[0][0] : 0;
+  const complete = writers >= WRITERS;
   for (let i = 0; i < files.length; i++) {
     const cachedData = blobs != null ? blobs[i + 1] : undefined;
     const script = new vm.Script(WRAP + sources[i] + '\n})', { filename: files[i], lineOffset: -1, cachedData });
@@ -71,13 +76,13 @@ function loadCached() {
   const api = exportsOf['main.js'];
   const usable = blobs != null && !scripts.some((s) => s.cachedDataRejected);
   if (!usable || !complete) {
-    // At exit the scripts' cached data also holds the functions compiled since load. A cache
-    // written by a process that compiled nothing is replaced by the next one that does.
+    // At exit the scripts' cached data also holds the functions compiled since load.
     process.once('exit', () => {
       const compiled = api.transformCount() > 0;
       if (usable && !compiled) return;
+      const n = usable ? writers + (compiled ? 1 : 0) : compiled ? 1 : 0;
       try {
-        native.codeCacheWrite(dir, uid, key, [Buffer.from([compiled ? 1 : 0]), ...scripts.map((s) => s.createCachedData())]);
+        native.codeCacheWrite(dir, uid, key, [Buffer.from([n]), ...scripts.map((s) => s.createCachedData())]);
       } catch {}
     });
   }

@@ -14,7 +14,7 @@ const oxsBabel = require(path.join(path.dirname(require.resolve(process.env.OXS 
 const rest = require.resolve('@babel/plugin-transform-object-rest-spread', { paths: [SM] });
 const jsx = require.resolve('@babel/plugin-transform-react-jsx', { paths: [SM] });
 
-function run(which, code, options, others) {
+function run(which, code, options, others, stylexAt = 0) {
   const plugin = which === 'babel' ? real.default ?? real : oxsBabel;
   try {
     return babel.transformSync(code, {
@@ -22,7 +22,7 @@ function run(which, code, options, others) {
       babelrc: false,
       configFile: false,
       parserOpts: { plugins: ['jsx', 'flow'] },
-      plugins: [[plugin, options], ...others],
+      plugins: [...others.slice(0, stylexAt), [plugin, options], ...others.slice(stylexAt)],
     }).code;
   } catch (e) {
     return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
@@ -39,8 +39,21 @@ const programs = {
   'inject-and-sx': [S + 'export const C = (p) => { const {...r} = p; return <div sx={styles.a} />; };', { runtimeInjection: true, sxPropName: 'sx' }, [rest]],
 };
 
+// A conditional sx value folds to an indexed object; StyleX after the classic JSX transform,
+// with a component's own props() spread before the sx element.
+programs['sx-conditional-automatic-jsx-rest'] = [
+  "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport function C({x}) { return <><div sx={x ? styles.a : styles.b} /></>; }".replace(/^/, "import {create} from '@stylexjs/stylex';\n").replace('stylex.create', 'create'),
+  { sxPropName: 'sx' },
+  [[jsx, { runtime: 'automatic' }], rest],
+];
+programs['sx-after-classic-jsx-with-component-spread'] = [
+  "import { props } from '@stylexjs/stylex';\nexport function C() { return <><Foo.Bar {...props()} key=\"k\" /><div sx={[]} /></>; }",
+  { sxPropName: 'sx' },
+  [[jsx, { runtime: 'classic' }]],
+  1,
+];
 const cases = {};
-for (const [name, [code, options, others]] of Object.entries(programs)) {
-  cases[name] = (_compile, { which }) => run(which, code, options, others);
+for (const [name, [code, options, others, at]] of Object.entries(programs)) {
+  cases[name] = (_compile, { which }) => run(which, code, options, others, at);
 }
 module.exports = cases;

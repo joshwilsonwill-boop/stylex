@@ -1,0 +1,18 @@
+{
+  "note": "next/babel (preset-env: block scoping, property literals) and StyleX output js/babel.js adds at Program enter: block scoping turns the hoisted const _temp into var _temp, and property literals quote an attrs() key (\"class\"). Babel`s StyleX adds them at Program exit, after those visitors, and keeps const _temp and class:",
+  "filename": "$ROOT/src/C.tsx",
+  "syntax": "typescript",
+  "options": {},
+  "files": [],
+  "pipeline": {
+    "plugins": [],
+    "presets": [
+      [
+        "next/babel",
+        {}
+      ]
+    ],
+    "stylexAt": 0
+  },
+  "code": "import * as stylex from \"@stylexjs/stylex\";\nconst styles = stylex.create({ a: { color: \"red\" } });\nexport function C(props: any) {\n  return <div {...stylex.props(props.s, stylex.defaultMarker())} />;\n}\nexport const attrs = stylex.attrs(styles.a);\n"
+}

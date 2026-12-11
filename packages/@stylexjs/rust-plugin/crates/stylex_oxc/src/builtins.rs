@@ -142,8 +142,8 @@ fn callee_methods(callee: &str) -> &'static [&'static str] {
 
 /// The `Math` functions V8 computes with its fdlibm ports (`crate::ieee754`). Their last digit
 /// depends on how the host Node was compiled: Node's macOS arm64 build contracts multiplies and
-/// adds into fused ones, and so does a GCC build with FMA. js/index.js runs `MATH_PROBES` at
-/// load (`set_math_results`), and when the ports give other answers, folding asks that Node.
+/// adds into fused ones, and so does a GCC build with FMA. js/main.js has folding ask that Node
+/// (`set_math_via_host`); the ports serve Rust-only callers.
 pub const HOST_MATH_FNS: [&str; 20] = [
   "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "cos", "cosh", "exp",
   "expm1", "log", "log10", "log1p", "log2", "sin", "sinh", "tan", "tanh",
@@ -152,7 +152,8 @@ pub const HOST_MATH_FNS: [&str; 20] = [
 static MATH_VIA_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Inputs where fused builds of V8's fdlibm round differently from plain ones (seen on macOS
-/// arm64 and on a GCC build with FMA contraction).
+/// arm64 and on a GCC build with FMA contraction). The ieee754 tests use them to tell such a
+/// Node apart.
 pub const MATH_PROBES: [(&str, f64, f64); 11] = [
   ("cos", 432.4793961414104, 0.0),
   ("tan", -0.5405037078377901, 0.0),

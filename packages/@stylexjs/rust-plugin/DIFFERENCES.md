@@ -20,6 +20,7 @@ when oxs matches.
 | case | Babel | oxs |
 |---|---|---|
 | a style key named after an `Object.prototype` method, `{toString: 4}` or `{...{hasOwnProperty: 4}}` (fuzz2 34a8bf71) | its lookups find the prototype function and emit a broken rule such as `.x6zr4hv[{[:}` | compiles the key as written (`to-string:4px`). oxs does not copy the broken rule |
+| `@babel/plugin-transform-modules-commonjs` listed before StyleX in the same pass (fuzz3 `commonjs-before-stylex`) | its Program exit rewrites the imports before StyleX's runs: an exported `create()` declaration is dropped while `exports.S` stays `void 0` (the export is lost), and props()/attrs() on a default or named import stay runtime calls (`_styles.default.attrs()`) | compiles as with StyleX first: the declaration stays exported and the calls fold |
 | an integer-like style property, `{ boxShadow: 255, [s]: ' ' }` where `s` is `'1000255256'` (fuzz2 60ea58d1) | puts integer-like keys first and emits a broken rule such as `.x165mman{2000510512: }` in place of the real property (a string-literal key crashes it) | compiles the properties as written. fuzz2 counts these as `babel-bug` |
 
 oxs does copy one such quirk because it gives a clean error: a namespace or a condition object
@@ -34,6 +35,14 @@ differ as `babel-bug`, not against oxs.
 |---|---|---|
 | an `env` object's `Object.prototype` methods, `stylex.env.inst.__defineGetter__('x', f)` (corpus2008 cf965c230463) | calls them on the caller's live object, which plants a getter on the options | plain `env` objects cross as data, so the call is `Unsupported expression: CallExpression`. Kept on purpose: reading every `env` object live would cost a host round trip per property read, and a getter planted this way also leaks into later files that share the options |
 | an arrow function from the file that an `env` function keeps and calls after the transform returns | still evaluates its body | throws `A function from a StyleX file can only be called while the file compiles.` The syntax tree is gone by then |
+| babel-plugin-react-compiler in the same Babel pass | folds props() at Program exit, after the compiler moved arguments into memoized temporaries, so some calls stay as runtime `stylex.props(t7)` and the memo cache is sized around them | folds the calls it can resolve in the source; the compiler then memoizes the folded objects (the same classes at runtime, a different cache size) |
+| a plugin in the same Babel pass that walks the whole file at its Program enter, such as babel-plugin-istanbul, with a create() in the file | meets the create() call before StyleX compiles it, so coverage counts that statement | js/babel.js compiles at Program enter, so the plugin meets the compiled object, which has no source location as Babel's replacement nodes have none. Positions elsewhere are the file's |
+
+## Other plugins in the same pass
+
+| case | Babel | oxs |
+|---|---|---|
+| babel-plugin-istanbul in the same pass (coverage runs), `export const tokens = stylex.defineVars({...})` | istanbul instruments the whole program at its Program enter, before StyleX's visitors meet the calls, so the declaration's value sits in a counter sequence and StyleX throws `defineVars() calls must be bound to a bare variable.` (create() values gain counters too) | js/babel.js compiles every StyleX call at StyleX's Program enter, before istanbul runs, so the file compiles as it does without coverage. Kept: copying it would make coverage runs fail where builds pass. fuzz3 counts these under `istanbul-instruments-first` |
 
 ## Formatting that the fuzzer and apps treat as the same
 

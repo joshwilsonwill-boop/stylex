@@ -25,8 +25,7 @@ function addon() {
 // ask this Node: builds with fused multiply-adds (macOS arm64, some GCC builds) round the last
 // digit of V8's fdlibm differently on inputs no probe list covers. Built-ins this Node lacks
 // (String.prototype.isWellFormed on Node 18, Math.f16round before Node 24) deopt, as Babel's
-// evaluation does here.
-let HOST_FOLDS = false;
+// evaluation does here. Every compiler gets a callback for these folds (`makeCallJs`).
 {
   // OXS_FOLD_WITH_NODE=1 asks Node for every fold it can (tests use it to run the Windows and
   // macOS paths anywhere).
@@ -39,7 +38,6 @@ let HOST_FOLDS = false;
   const powViaHost = force || variant === 2 || (variant === 3 && process.platform === 'win32');
   native.setPowViaHost(powViaHost);
   native.setMathViaHost(true);
-  HOST_FOLDS = true;
   const missing = native.builtinNames().filter((name) => {
     let v = globalThis;
     for (const part of name.split('.')) v = v == null ? undefined : v[part];
@@ -102,8 +100,6 @@ function mockedModuleResolve() {
 const NO_THROW = Symbol('no throw');
 // The callJs id of a request on a host value (crate::eval::HOST_OP).
 const HOST_OP = 0xffffffff;
-// The error of a transform that needed a host callback it did not have (crate::host::NEEDS_HOST).
-const NEEDS_HOST = '\u0000needs-host';
 function makeCallJs(fns, state) {
   // A function from the compiled file, passed to a callback. Calling it runs it on the waiting
   // compiler thread, as Babel's evaluated functions run. A callback it calls that throws throws
@@ -252,7 +248,6 @@ function cacheKey(options, skip) {
 }
 
 const byKey = new Map();
-const byObject = new WeakMap();
 const MAX_COMPILERS = 256;
 
 function build(options) {
@@ -272,7 +267,7 @@ function build(options) {
     errors,
     host,
     fns,
-    callJs: fns.length > 0 || HOST_FOLDS ? makeCallJs(fns, host) : undefined,
+    callJs: makeCallJs(fns, host),
   };
 }
 
@@ -343,145 +338,76 @@ function matchValue(v, snap, i, depth) {
   return snap[i] === CLOSE ? i + 1 : -1;
 }
 
-function matches(snap, opts) {
+// Options that differ only in a string `classNamePrefix` share one compiler, and the prefix
+// goes with each transform (the compiler thread swaps it in). A string prefix is always valid,
+// so the option diagnostics are the same. A prefix with surrogates is part of the key instead
+// (options.js encodes lone ones).
+// It runs for every file: a loop, since V8 compiles a regex to machine code on its second use.
+function sharedPrefix(opts) {
+  const prefix = opts.classNamePrefix;
+  if (typeof prefix !== 'string') return undefined;
+  for (let i = 0; i < prefix.length; i++) {
+    const c = prefix.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdfff) return undefined;
+  }
+  return prefix;
+}
+
+// `matches` for a snapshot: true when `opts` has the same contents. With `shared`, the
+// snapshot's string prefix may differ from another string prefix that can be shared.
+function matches(snap, opts, shared) {
   let i = 0;
   for (const k in opts) {
     if (SKIP_KEYS.has(k)) continue;
     if (snap[i] !== k) return false;
+    if (shared && k === 'classNamePrefix') {
+      if (sharedPrefix(opts) === undefined) return false;
+      i += 2;
+      continue;
+    }
     i = matchValue(opts[k], snap, i + 1, 1);
     if (i < 0) return false;
   }
   return i === snap.length;
 }
 
-// The last few option sets seen. Callers that spread one base options object per file
-// (`{...base, filename}`) hit this without building a key. A few slots cover a tool that
-// alternates between a handful of option sets (dev and prod builds, several plugins).
+// The last few option sets seen. Callers that pass one options object for every file, or
+// spread one per file (`{...base, filename}`), hit this without building a key. A few slots
+// cover a tool that alternates between a handful of option sets (dev and prod builds, several
+// plugins).
 const RECENT_SLOTS = 4;
 const recent = [];
-function recentEntry(opts) {
+
+function entryFor(options) {
+  const opts = options || {};
   for (let i = 0; i < recent.length; i++) {
     const slot = recent[i];
-    const m = matchesBesidesPrefix(slot.snap, opts);
-    if (m === false) continue;
-    // Only the prefix differs (a build that sets one per file): the entry for that prefix,
-    // without building the options' key.
-    const entry = m === true ? slot.entry : prefixEntry(slot.entry, m);
-    if (entry == null) continue;
+    if (!matches(slot.snap, opts, slot.entry.shared)) continue;
     if (i > 0) {
       recent.splice(i, 1);
       recent.unshift(slot);
     }
-    return entry;
+    return slot.entry;
   }
-  return null;
-}
-
-// `matches`, except that a string `classNamePrefix` may differ from the snapshot's string
-// prefix. Returns true, false, or the new prefix when only it differs.
-function matchesBesidesPrefix(snap, opts) {
-  let i = 0;
-  let prefix = null;
-  for (const k in opts) {
-    if (SKIP_KEYS.has(k)) continue;
-    if (snap[i] !== k) return false;
-    const v = opts[k];
-    if (k === 'classNamePrefix' && typeof v === 'string' && typeof snap[i + 1] === 'string' && snap[i + 1] !== v) {
-      prefix = v;
-      i += 2;
-      continue;
-    }
-    i = matchValue(v, snap, i + 1, 1);
-    if (i < 0) return false;
-  }
-  if (i !== snap.length) return false;
-  return prefix ?? true;
-}
-function remember(snap, entry) {
-  recent.unshift({ snap, entry });
-  if (recent.length > RECENT_SLOTS) recent.pop();
-}
-
-function entryFor(options) {
-  const opts = options || {};
-  const own = byObject.get(opts);
-  if (own != null && matches(own.snap, opts)) return own.entry;
-  let entry = recentEntry(opts);
-  let snap = null;
-  if (entry == null) {
-    entry = keyed(opts);
-    snap = snapshot(opts);
-    remember(snap, entry);
-  }
-  // Reuse by identity only for objects without per-file data, after a fresh check above.
-  if (opts.filename === undefined && opts.__parserPlugins === undefined) {
-    byObject.set(opts, { snap: snap ?? snapshot(opts), entry });
-  }
-  return entry;
-}
-
-// Options that differ only in a string `classNamePrefix` share one compiler: the entry for a
-// new prefix reuses the validated options and native compiler, and passes the prefix with each
-// transform (the compiler thread swaps it in). A string prefix is always valid, so the option
-// diagnostics are the same. A prefix with surrogates takes the full path (options.js encodes
-// lone ones).
-const byBase = new Map();
-const SURROGATE = /[\uD800-\uDFFF]/;
-
-function keyed(opts) {
-  const prefix = opts.classNamePrefix;
-  const shared = typeof prefix === 'string' && !SURROGATE.test(prefix);
-  const baseKey = shared ? cacheKey(opts, 'classNamePrefix') : null;
-  // Shared keys end in the prefix's JSON string; full keys end in `}`.
-  const key = shared ? baseKey + JSON.stringify(prefix) : cacheKey(opts);
+  const shared = sharedPrefix(opts) !== undefined;
+  // Shared keys skip the prefix and start with `p`; full keys start with `{`.
+  const key = shared ? `p${cacheKey(opts, 'classNamePrefix')}` : cacheKey(opts);
   let entry = byKey.get(key);
   if (entry == null) {
     // Evict the oldest compiler. Maps iterate in insertion order.
     if (byKey.size >= MAX_COMPILERS) byKey.delete(byKey.keys().next().value);
-    const base = shared ? byBase.get(baseKey) : undefined;
-    if (base != null) {
-      entry = withPrefix(base, prefix);
-    } else {
-      entry = build(opts);
-      if (shared) {
-        if (byBase.size >= MAX_COMPILERS) byBase.delete(byBase.keys().next().value);
-        byBase.set(baseKey, entry);
-        entry.baseKey = baseKey;
-      }
-    }
+    entry = build(opts);
+    entry.shared = shared;
     byKey.set(key, entry);
   }
+  recent.unshift({ snap: snapshot(opts), entry });
+  if (recent.length > RECENT_SLOTS) recent.pop();
   return entry;
 }
 
-// The entry for options that differ from `base`'s only in a string `prefix`.
-function withPrefix(base, prefix) {
-  const host = { thrown: NO_THROW };
-  return {
-    compiler: base.compiler,
-    prefix,
-    errors: base.errors,
-    host,
-    fns: base.fns,
-    callJs: base.fns.length > 0 || HOST_FOLDS ? makeCallJs(base.fns, host) : undefined,
-    baseKey: base.baseKey,
-  };
-}
-
-// `keyed` for options whose key is `entry`'s with another string prefix, from the key `entry`
-// was made with. Null when that entry has no shared key or its base is gone.
-function prefixEntry(entry, prefix) {
-  if (entry.baseKey === undefined || SURROGATE.test(prefix)) return null;
-  const key = entry.baseKey + JSON.stringify(prefix);
-  let found = byKey.get(key);
-  if (found == null) {
-    const base = byBase.get(entry.baseKey);
-    if (base == null) return null;
-    if (byKey.size >= MAX_COMPILERS) byKey.delete(byKey.keys().next().value);
-    found = withPrefix(base, prefix);
-    byKey.set(key, found);
-  }
-  return found;
+// The prefix to pass with a transform of `opts` with `entry`'s compiler.
+function prefixFor(entry, opts) {
+  return entry.shared ? opts.classNamePrefix : undefined;
 }
 
 // V8's limits surface as RangeError in Babel, so they do here too.
@@ -535,10 +461,20 @@ function untag(_key, v) {
   return v;
 }
 // The packed form (host.rs rules_packed): \u0002, then class \0 ltr \0 rtl \0 priority per
-// rule, joined by \0, with \u0001 for a null rtl. Reading it is about 3x faster than JSON.parse,
-// and reading field by field is faster than one split, whose array of every field is garbage
-// (lotsOfStyles.js: about 30 against 48 ms).
+// rule, joined by \0, with \u0001 for a null rtl. Splitting is about 3x faster than JSON.parse.
+// One split is fastest before the JIT warms up (a first call); on large rule sets its array of
+// every field is garbage the collector promotes, so those are read field by field.
 function unpackRules(text) {
+  if (text.length > 1 << 20) return unpackLargeRules(text);
+  const f = text.slice(1).split('\u0000');
+  const out = new Array(f.length / 4);
+  for (let i = 0, j = 0; i < f.length; i += 4, j++) {
+    const rtl = f[i + 2];
+    out[j] = [f[i], { ltr: f[i + 1], rtl: rtl === '\u0001' ? null : rtl }, +f[i + 3]];
+  }
+  return out;
+}
+function unpackLargeRules(text) {
   const out = [];
   const n = text.length;
   let p = 1;
@@ -577,7 +513,10 @@ function verifyOutput(text, filename, syntaxHint) {
   const ts = /\.[cm]?tsx?$/.test(name);
   const plugins = ts ? (name.endsWith('x') ? ['jsx', 'typescript'] : ['typescript']) : ['jsx', 'flow'];
   let first;
-  for (const [sourceType, p] of [['module', plugins], ['script', plugins], ['module', ['jsx', 'typescript']]]) {
+  // Flow with `all`: compiled text can lose the leading @flow comment (an added import goes
+  // above it) that makes Babel's flow plugin read `f<T>(x)` as type arguments.
+  const flowAll = ts ? [] : [['module', ['jsx', ['flow', { all: true }]]]];
+  for (const [sourceType, p] of [['module', plugins], ['script', plugins], ...flowAll, ['module', ['jsx', 'typescript']]]) {
     try {
       verifyParser.parse(text, { sourceType, plugins: p, errorRecovery: false });
       return;
@@ -585,8 +524,9 @@ function verifyOutput(text, filename, syntaxHint) {
       first ??= e;
     }
   }
-  // Flow runtime syntax (match, component, hook, ...) needs hermes-parser: not checked here.
-  if (/\b(match|component|hook|renders|enum|declare)\b/.test(text) && !ts) return;
+  // Flow runtime syntax (match, component, hook, ...) and annotated catch parameters need
+  // hermes-parser: not checked here.
+  if ((/\b(match|component|hook|renders|enum|declare)\b/.test(text) || /\bcatch\s*\([^)]*:/.test(text)) && !ts) return;
   throw new Error(`oxs output does not parse (OXS_VERIFY_OUTPUT): ${first.message}`);
 }
 
@@ -595,7 +535,7 @@ let transforms = 0;
 
 // `lineMap` (js/babel.js, a reprint): [printed line, printed column, original line, ...] for
 // debug data lines (Opts::line_map).
-function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows = true, lineMap = undefined) {
+function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHostThrows = true, lineMap = undefined) {
   transforms++;
   let out;
   let failure = null;
@@ -612,7 +552,7 @@ function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows
       entry.callJs,
       filename == null ? syntaxHint : undefined,
       inputMapText(inputSourceMap),
-      entry.prefix,
+      prefix,
       lineMap,
     );
   } catch (e) {
@@ -623,12 +563,6 @@ function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows
   if (thrown !== NO_THROW) {
     if (prefixHostThrows) babelRethrow(thrown, filename);
     throw new HostThrow(thrown);
-  }
-  if (failure !== null && entry.callJs === undefined && String(failure.message) === NEEDS_HOST) {
-    // A string method needed the host (normalize() or localeCompare() beyond ASCII): compile
-    // again with a callback. The entry keeps it for later files.
-    entry.callJs = makeCallJs(entry.fns, host);
-    return run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows, lineMap);
   }
   if (failure !== null) throw toError(failure);
   if (out.lone) unmapLone(out);
@@ -666,8 +600,11 @@ function parserPlugins(options) {
  * `errors` are Babel's option diagnostics (it logs them with console.error for every file).
  */
 function transformSync(code, options = {}) {
+  const opts = withParserPlugins(options, options && options.__parserPlugins) || {};
+  const entry = entryFor(opts);
   return run(
-    entryFor(withParserPlugins(options, options && options.__parserPlugins)),
+    entry,
+    prefixFor(entry, opts),
     code,
     options && options.filename,
     syntaxHint(parserPlugins(options)),
@@ -709,9 +646,10 @@ function createCompiler(options = {}) {
 
 function transformWith(options, code, filename, plugins, inputSourceMap, prefixHostThrows, lineMap) {
   // Options are re-checked per file (cheap), so changes made in place take effect.
-  const e = options.flow == null && flowAll(plugins) ? entryFor(withParserPlugins(options, plugins)) : entryFor(options);
+  const opts = (options.flow == null && flowAll(plugins) ? withParserPlugins(options, plugins) : options) || {};
+  const e = entryFor(opts);
   const hint = plugins ? syntaxHint(plugins.map((p) => (Array.isArray(p) ? p[0] : p))) : undefined;
-  return run(e, code, filename, hint, inputSourceMap, prefixHostThrows, lineMap);
+  return run(e, prefixFor(e, opts), code, filename, hint, inputSourceMap, prefixHostThrows, lineMap);
 }
 
 /** processStylexRules(rules, config) -> css. Same contract as the Babel plugin's. */

@@ -83,6 +83,16 @@ pub struct Opts {
   pub jsx_fold_marker: bool,
   /// The host parsed the file as a script (`js/babel.js` with sourceType `script`).
   pub script: bool,
+  /// oxs only, set by babel.js: a type-stripping plugin shares Babel's pass, so names in type
+  /// positions are gone before StyleX prunes unused styles.
+  pub types_stripped: bool,
+  /// oxs only, set by babel.js: every folded props()/attrs() call gets the fold marker, which
+  /// the adapter unwraps at Program exit (React Compiler in the pass sees the calls).
+  pub fold_marker_all: bool,
+  /// oxs only, set by babel.js when other plugins share the pass: the declarations a bailed
+  /// props() call hoists carry a marker, so the adapter can add them at Program exit as Babel
+  /// does, after the other plugins' visitors.
+  pub exit_hoist_marker: bool,
 }
 
 fn b(o: &J, k: &str, d: bool) -> bool {
@@ -261,6 +271,9 @@ impl Opts {
       flow: crate::parse::FlowOptions::from_json(o),
       jsx_fold_marker: b(o, "jsxFoldMarker", false),
       script: b(o, "script", false),
+      types_stripped: b(o, "typesStripped", false),
+      fold_marker_all: b(o, "foldMarkerAll", false),
+      exit_hoist_marker: b(o, "exitHoistMarker", false),
     }
   }
 }

@@ -594,6 +594,7 @@ pub(crate) fn map_spec<'s>(
       lowering: lowering.map(|(o, s)| crate::sourcemap::Lowering::new(o, s)),
       idents: idents.unwrap_or_default(),
       comments,
+      word_ends: opts.jsx_fold_marker,
     },
     input,
   })
@@ -973,27 +974,43 @@ impl<'c> Cx<'c> {
       // imported name, or `inject`): `_inject` and `_inject2` unless the file has them.
       let taken = |n: &str| scope.declared.contains(n) || scope.consts.contains_key(n);
       let imp = self.uid("inject", &taken);
-      let var = self.uid(ri.as_.as_deref().unwrap_or("inject"), &taken);
+      // A script (js/babel.js, Babel's sourceType): @babel/helper-module-imports requires the
+      // module into the one variable the calls use.
+      let var = if self.opts.script {
+        imp.clone()
+      } else {
+        self.uid(ri.as_.as_deref().unwrap_or("inject"), &taken)
+      };
       for (_, _, text) in edits.list.iter_mut() {
         if text.contains(INJECT_VAR) {
           *text = text.replace(INJECT_VAR, &var);
         }
       }
-      match merge_inject_import(program, self.code, &ri.from, ri.as_.as_deref(), &imp) {
-        // Babel's addDefault/addNamed added the specifier to the file's first value import of
-        // that module; the variable follows the import its loop stops at.
-        Some((spec_edit, var_after)) => {
-          edits.list.push(spec_edit);
-          edits.insert(var_after, format!("\nvar {var} = {imp};"));
-        },
-        None => {
-          header = match &ri.as_ {
-            Some(a) => format!("import {{ {a} as {imp} }} from {};\n", js_string(&ri.from)),
-            None => format!("import {imp} from {};\n", js_string(&ri.from)),
-          };
-          var_at = Some(header.len());
-          header.push_str(&format!("var {var} = {imp};\n"));
-        },
+      if self.opts.script {
+        let from = js_string(&ri.from);
+        header = match &ri.as_ {
+          Some(a) => format!("var {imp} = require({from}).{a};\n"),
+          None => format!(
+            "var {imp} = _interopRequireDefault(require({from})).default;\nfunction _interopRequireDefault(e) {{ return e && e.__esModule ? e : {{ default: e }}; }}\n"
+          ),
+        };
+      } else {
+        match merge_inject_import(program, self.code, &ri.from, ri.as_.as_deref(), &imp) {
+          // Babel's addDefault/addNamed added the specifier to the file's first value import of
+          // that module; the variable follows the import its loop stops at.
+          Some((spec_edit, var_after)) => {
+            edits.list.push(spec_edit);
+            edits.insert(var_after, format!("\nvar {var} = {imp};"));
+          },
+          None => {
+            header = match &ri.as_ {
+              Some(a) => format!("import {{ {a} as {imp} }} from {};\n", js_string(&ri.from)),
+              None => format!("import {imp} from {};\n", js_string(&ri.from)),
+            };
+            var_at = Some(header.len());
+            header.push_str(&format!("var {var} = {imp};\n"));
+          },
+        }
       }
     }
     // Babel's block hoisting keeps an sx import added after the inject import between it and

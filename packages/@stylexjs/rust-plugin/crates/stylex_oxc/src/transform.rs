@@ -144,6 +144,12 @@ impl<'c> Cx<'c> {
     for stmt in &program.body {
       let stmt_span = stmt.span();
       self.nested_creates_in(stmt, &scope)?;
+      // A bare `create({...});` fails where Babel's traversal meets it, before later statements.
+      if let Statement::ExpressionStatement(es) = stmt
+        && let Some(e) = unbound_api_call(es, &scope)
+      {
+        return Err(e);
+      }
       let (decl, exported) = match stmt {
         Statement::VariableDeclaration(d) => (Some(&**d), false),
         Statement::ExportDeclaration(e) => match &e.declaration {
@@ -301,7 +307,10 @@ impl<'c> Cx<'c> {
       v2.stmt_start = stmt.span().start;
       v2.visit_statement(stmt);
     }
-    for name in std::mem::take(&mut v2.cx.type_refs) {
+    // A stripping plugin in Babel's pass removes the types before StyleX prunes.
+    let type_refs = std::mem::take(&mut v2.cx.type_refs);
+    let stripped = v2.cx.opts.types_stripped;
+    for name in type_refs.into_iter().filter(|_| !stripped) {
       if v2.style_vars.contains_key(name.as_str()) {
         v2.keep.entry(name).or_default().all = true;
       }
@@ -389,29 +398,11 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
   }
 
   fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
-    if let Expression::CallExpression(c) = it.expression.without_parentheses()
-      && let Some(api) = self.scope.imports.api(&c.callee)
-    {
-      let msg = match api {
-        "defineVars"
-        | "defineConsts"
-        | "defineMarker"
-        | "create"
-        | "createTheme"
-        | "unstable_defineVarsNested"
-        | "unstable_defineConstsNested"
-        | "unstable_createThemeNested" => Some(err::unbound(api)),
-        _ => None,
-      };
-      if let Some(m) = msg {
-        if self.error.is_none() {
-          self.error = Some(StxErr {
-            msg: m,
-            span: Some((c.span.start, c.span.end)),
-          });
-        }
-        return;
+    if let Some(e) = unbound_api_call(it, self.scope) {
+      if self.error.is_none() {
+        self.error = Some(e);
       }
+      return;
     }
     walk::walk_expression_statement(self, it);
   }
@@ -485,6 +476,14 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
     self.track_ident(it);
   }
 
+  // `typeof styles` in a TypeScript type keeps the styles, unless a stripping plugin in
+  // Babel's pass removes the types first.
+  fn visit_ts_type_query(&mut self, it: &oxc_ast::ast::TSTypeQuery<'a>) {
+    if !self.cx.opts.types_stripped {
+      walk::walk_ts_type_query(self, it);
+    }
+  }
+
   // Babel's `isReferencedIdentifier` is false for a name that is assigned to (`styles = x`,
   // `[styles] = x`, `({styles} = x)`), so such a write does not keep the styles object.
   // `styles++` and `for (styles in x)` still count.
@@ -522,4 +521,27 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
       self.visit_expression(init);
     }
   }
+}
+
+/// `create({...});` and the other APIs that must be bound to a variable, as a bare statement.
+fn unbound_api_call(it: &ExpressionStatement<'_>, scope: &Scope<'_, '_>) -> Option<StxErr> {
+  let Expression::CallExpression(c) = it.expression.without_parentheses() else {
+    return None;
+  };
+  let api = scope.imports.api(&c.callee)?;
+  matches!(
+    api,
+    "defineVars"
+      | "defineConsts"
+      | "defineMarker"
+      | "create"
+      | "createTheme"
+      | "unstable_defineVarsNested"
+      | "unstable_defineConstsNested"
+      | "unstable_createThemeNested"
+  )
+  .then(|| StxErr {
+    msg: err::unbound(api),
+    span: Some((c.span.start, c.span.end)),
+  })
 }

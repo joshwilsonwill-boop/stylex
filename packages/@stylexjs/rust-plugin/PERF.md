@@ -98,6 +98,38 @@ Notes on the table:
 
 ## Recent speed work
 
+Against oj, before (the package just before 8ef6180f) and after (84f8f595), `yarn bench` runs
+on a loaded host (load 30 to 75). Medians in µs (ms for first call); "oj/oxs" is the geomean
+of oj's time over oxs's on the files both compile.
+
+| row | oxs before | oxs after | oj (after run) | oj/oxs before | oj/oxs after |
+|---|---:|---:|---:|---:|---:|
+| fixtures warm | 252 | 146 | 167 | 1.21x | 1.36x |
+| fixtures cold | 249 | 160 | 212 | 1.36x | 1.57x |
+| apps warm | 192 | 121 | 204 | 1.67x | 1.64x |
+| apps cold | 267 | 144 | 293 | 1.61x | 1.96x |
+| lotsOfStyles warm | 547,247 | 468,867 | 1,010,286 | 1.89x | 2.15x |
+| lotsOfStyles cold | 553,642 | 494,204 | 1,153,751 | 1.99x | 2.33x |
+| private warm (240 files oj compiles) | 526 | 469 | 200 | 1.14x | 1.35x |
+| private cold | 585 | 448 | 200 | 1.10x | 1.40x |
+| first call (load + first) | 8.45 | 6.93 | 3.22 | 0.38x | 0.46x |
+| 8-worker pool, files/s | 20,442 | 20,741 | 16,869 | 1.11x | 1.23x |
+
+First call in interleaved fresh processes on a quieter host: 7.44 to 5.6 to 5.8 ms, oj 2.9 to 3.1.
+
+- **Dynamic styles.** Each dynamic style function checked the whole file for its comment mark
+  character with `str::contains`; it now uses memchr. lotsOfStylesDynamic.js natively 2,021 to
+  1,853 µs, create-complex.js 284 to 278 µs (medians of 8, alternating builds).
+- **One var name hash.** `var_name_hash` in api/vars.rs repeated the core crate's
+  `create_authored_or_hashed_key`, with three `format!` calls where the core builds one string.
+  Reading a vars proxy (`vars.color`) now uses the core function and joins its strings without
+  `format!`. 8 lines removed. App files natively: 212.0 to 203.5 µs (median of 8, alternating
+  builds); createTheme-complex.js unchanged.
+- **Reading the input.** The UTF-8 read asked V8 for the UTF-8 length first, a pass over the
+  whole string. The buffer is now 3 bytes a UTF-16 unit, which always fits, so V8 writes in
+  one pass. Over the app files (84 records, 6 KB on average, 30 with non-ASCII text): 9.6 to
+  6.1 µs a file in the "napi in" stage, and apps warm about 2% faster in two interleaved runs
+  (load over 80).
 - **Smaller values.** `Val::VarsProxy` held two `String`s inline, which made every value 56
   bytes. It now holds them behind an `Rc`, and a value is 32 bytes. Natively, alternating
   builds: create-complex.js 304 to 290 µs, lotsOfStyles.js 419.7 to 409.8 ms, apps unchanged
@@ -132,6 +164,10 @@ Notes on the table:
   small file: 7.0 to 2.2 µs. `yarn bench --sets apps --modes warm,cold`, geomean cold / warm:
   1.175 before, 1.00 and 1.04 after (3 rounds each). What is left is native: rules whose values
   hold prefix-hashed var names are new per prefix (about 4% of a cold app call).
+  Later, simpler: options that differ only in a string prefix share one entry, and the prefix
+  goes with every transform. That dropped the per-prefix entries, the identity cache (the
+  recent list does the same check) and a second options comparison. js/main.js: 118 lines
+  removed, 47 added. Apps cold / warm in interleaved runs: 0.982 and 0.999 of before.
 - **lotsOfStyles: a faster pre-parse depth scan.** The scan (`limits.rs`) skips ASCII word
   characters and runs of blanks and line breaks in tight loops, and reads `else`, `case` and
   `default` from the keyword table it already consults. Same results: checked against the old
@@ -150,7 +186,10 @@ Notes on the table:
   whose array of 650,000 fields was garbage that the collector then promoted: reading the
   rules of lotsOfStyles.js takes about 30 ms instead of 48 (median of 10), and the whole file
   was 16% and 35% faster in two interleaved runs on a loaded host (load 60 to 75). App files
-  read their rules about 30% faster too (5 µs to 3.6 to 6.9 µs).
+  read their rules about 30% faster too (5 µs to 3.6 to 6.9 µs). But before the JIT warms up
+  the field-by-field loop is slower: the first call went from 1.43 to 2.10 ms. Rule texts up
+  to 1 MB now take one split again (first call 1.91 to 1.45 ms, interleaved fresh processes),
+  and larger ones the loop (lotsOfStyles unchanged).
 - **First call: V8 code cache.** `js/index.js` is now a small loader. It compiles `main.js`
   (the API, the old `index.js`) and `options.js` with `vm.Script` and keeps V8's cached data
   in a per-user directory under the temp directory (`stylex-rust-plugin-<uid>`, mode 700),
@@ -161,7 +200,11 @@ Notes on the table:
   1.53 ms. The first process after an install or upgrade pays about 1.4 ms more, once.
   A cache written by a process that only loaded the package (a build tool's config step)
   lacks the functions a transform compiles, and the first call then took 3.5 ms again: such a
-  cache is marked, and the next process that compiles a file replaces it once.
+  cache is marked, and the next process that compiles a file replaces it once. One compiling
+  process was not enough either: a cache first written after a small file with other options
+  lacked functions a larger file needs (first call 1.79 ms against 1.41). The first four
+  processes that compile now each write it, and each write holds what the process loaded plus
+  what it compiled, so the cache becomes their union and then stays.
   `NODE_DISABLE_COMPILE_CACHE=1` and vm contexts (Jest) use plain `require`, which costs
   about 0.6 ms more than before (one more module). Node's own compile cache
   (`module.enableCompileCache()`) was slower here (8.15 against 7.21 ms) and turns on for the

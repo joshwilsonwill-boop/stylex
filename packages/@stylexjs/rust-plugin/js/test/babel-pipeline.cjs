@@ -129,3 +129,44 @@ console.log('ok hermes call type arguments that read as comparisons');
   assert.strictEqual(run7(adapter), run7(real), '@flow file with call type arguments and an added import');
 }
 console.log('ok @flow call type arguments with an added import');
+
+// An error in a reprint (hermes-parser lowers component syntax) keeps its position in the file
+// when the reprint has Flow only hermes-parser reads (an annotated catch parameter). fuzz3 tx-2
+// case 569, comments dropped.
+{
+  const hermes = req('babel-plugin-syntax-hermes-parser');
+  const code = "import { \nattrs as attrs_, create, props as props_\n} from '@stylexjs/stylex';\nconst styles\n=  create( { \n\"active\" \n:{\nborderRadius:\n`${8}px`,\n  'borderWidth' : \n'50%',\npadding:12.5,},dyn:(size)  =>({\n  width:size, color: 'var(--x)'}),\n'my-ns'\n:{  'height':\nC1, borderColor  :{\ndefault:\n\"transparent\",\":hover\": 'blue',[consts.wide]: 'transparent' },\nborderWidth :  `${4}px`}\n} ); \nexport function Comp0(props: any) {\n  return (\n    <>\n    <div {...(props_(styles.dyn(size)))}\n  {...(active ? props_(styles['my-ns']) : {})}>\n</div>\n  </>\n  );\n}\nexport component Comp1(active?: boolean, isDark?: boolean, size?: number, label?: string, ...rest: Props) {\n  try {\n  } catch (e: mixed) {\n  }\n  return (\n    <>\n    <Button \n  { ...props_( \nstyles.dyn(props.w))}  {...attrs_( styles.dyn(props.w)  )} sx={!active || styles['my-ns']}>\n</Button>\n  </>\n  );\n}\nconst C1 = ('oklch(0.7 0.1 200)': string);\n";
+  const options = { unstable_moduleResolution: { type: 'commonJS' }, classNamePrefix: 'app-', styleResolution: 'application-order' };
+  const where = (plugin) => {
+    try {
+      babel.transformSync(code, { babelrc: false, configFile: false, filename: '/app/src/components/App.js', plugins: [hermes, [plugin, options]] });
+      return 'no error';
+    } catch (e) {
+      // the code frame's marked line
+      return `${String(e.message).split('\n')[0].replace(/^[^:]*: /, '')} at ${(/^>\s*(\d+)\s*\|/m.exec(String(e.message)) ?? [])[1] ?? 'no line'}`;
+    }
+  };
+  assert.strictEqual(where(adapter), where(real), 'error position in a hermes reprint with an annotated catch parameter');
+}
+console.log('ok error position in a hermes reprint');
+
+// TypeScript elides an import used only in types (`interface P extends B`). The stand-in that
+// keeps imports the source referenced must not count type references.
+{
+  const ts = req('@babel/preset-typescript');
+  const code = "import * as stylex from '@stylexjs/stylex';\nimport { B } from './shared';\nexport interface P extends B {}\nexport type Q = typeof B;\nexport const x = 1;\nconst styles = stylex.create({ a: { color: 'red' } });\n";
+  const run9 = (plugin) => babel.transformSync(code, { babelrc: false, configFile: false, filename: '/app/t.tsx', presets: [[ts, { isTSX: true, allExtensions: true }]], plugins: [[plugin, {}]] }).code;
+  assert.strictEqual(run9(adapter), run9(real), 'an import used only in types is elided');
+}
+console.log('ok type-only import elision');
+
+// A .tsx file whose shared parser options lose `jsx` after Babel parsed it (the StyleX PostCSS
+// plugin reuses one babelConfig for concurrent transforms, and preset-typescript removes `jsx`
+// from that shared array for each .ts file): reading the compiled text back still reads JSX.
+{
+  const code = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({ a: { color: 'red' } });\nexport default function C() {\n  return <div {...stylex.props(styles.a)} />;\n}\n";
+  const dropJsx = () => ({ pre(file) { const p = file.opts.parserOpts.plugins; const i = p.indexOf('jsx'); if (i >= 0) p.splice(i, 1); } });
+  const run10 = (plugin) => babel.transformSync(code, { babelrc: false, configFile: false, filename: '/app/c.tsx', parserOpts: { plugins: ['typescript', 'jsx'] }, plugins: [[plugin, {}], dropJsx] }).code;
+  assert.strictEqual(run10(adapter), run10(real), '.tsx read back after jsx left the shared parser options');
+}
+console.log('ok .tsx read back without jsx in the parser options');

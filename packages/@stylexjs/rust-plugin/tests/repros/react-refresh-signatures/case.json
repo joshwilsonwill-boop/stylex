@@ -1,0 +1,19 @@
+{
+  "note": "react-refresh/babel in the same pass: the hook signature it registers, _s(C, \"...\"), hashes the source of each hook call through the node`s positions, which in js/babel.js are the compiled text`s. Babel: QyHst9fB..., oxs: liG8Gg7u.... Fast Refresh compares these between edits",
+  "filename": "$ROOT/src/C.js",
+  "options": {},
+  "files": [],
+  "pipeline": {
+    "plugins": [
+      [
+        "react-refresh/babel",
+        {
+          "skipEnvCheck": true
+        }
+      ]
+    ],
+    "presets": [],
+    "stylexAt": 0
+  },
+  "code": "import { useState } from \"react\";\nexport function C(props) {\n  const [a, setA] = useState(0);\n  return <span sx={props.style} onClick={() => setA(a + 1)} />;\n}\n"
+}

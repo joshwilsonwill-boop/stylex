@@ -1,0 +1,13 @@
+{
+  "note": "a file Babel parses as a script (sourceType unambiguous, no import/export) with runtime injection: Babel adds the injection with require (var _inject = require(\"./inject\").inject; a default source goes through _interopRequireDefault) and calls _inject directly; oxs adds an ES import and a _inject2 alias, which a script cannot hold",
+  "filename": "$ROOT/src/Comp.js",
+  "options": {
+    "runtimeInjection": {
+      "from": "./inject",
+      "as": "inject"
+    }
+  },
+  "sourceType": "unambiguous",
+  "files": [],
+  "code": "const stylex = require(\"@stylexjs/stylex\");\nconst styles = stylex.create({ a: { color: \"red\" } });\nmodule.exports = styles;\n"
+}

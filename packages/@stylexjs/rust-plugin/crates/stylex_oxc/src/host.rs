@@ -185,7 +185,8 @@ pub struct Done {
   pub warnings: Vec<String>,
 }
 
-/// The error of a transform that needs a host callback it was not given (js/main.js).
+/// The error of a transform that needs a host callback it was not given. js/main.js always
+/// passes one; Rust callers without one get this.
 pub const NEEDS_HOST: &str = "\u{0}needs-host";
 
 /// Runs one transform with panics captured. `Err` is the message, with
@@ -209,8 +210,7 @@ pub fn run(code: &str, opts: &Opts) -> std::result::Result<Done, String> {
   for w in outer {
     crate::diagnostics::warn(w);
   }
-  // A string method needed the host and there was no callback: js/main.js compiles the file
-  // again with one.
+  // A string method needed the host and there was no callback.
   if crate::builtins::take_host_wanted() {
     if outer_wanted {
       crate::builtins::set_host_wanted();
@@ -389,18 +389,6 @@ pub fn transform_json(code: &str, options: &Value) -> std::result::Result<Value,
   }))
 }
 
-#[napi(js_name = "transformSync")]
-pub fn transform_sync(env: Env, code: String, options: Value) -> Result<Value> {
-  use crate::compiler_thread::{Outcome, Work, run_on_compiler_thread};
-  match run_on_compiler_thread(&env, Work::Json { code, options }, None)? {
-    Outcome::Json(v) => Ok(v),
-    Outcome::Output(_) => Err(Error::new(
-      Status::GenericFailure,
-      "unexpected transform output",
-    )),
-  }
-}
-
 /// Runs a transform with the lone surrogate mode (`stylex_utils::lone`) set for it: on when the
 /// input or the options have lone surrogates. Folding can turn it on too. It must not meet
 /// characters already in the mapped range. Also returns whether the output strings hold mapped
@@ -528,11 +516,15 @@ fn utf8_of(s: JsString<'_>) -> Result<(String, bool, bool)> {
 /// The string through napi's UTF-8 read, or `None` when the result holds U+FFFD.
 fn utf8_direct(s: &JsString<'_>) -> Result<Option<String>> {
   let v = s.value();
-  let mut len = 0usize;
+  // A UTF-16 unit takes at most 3 UTF-8 bytes, so a buffer of 3 bytes a unit always fits, and
+  // V8 then writes without first measuring the UTF-8 length (a pass over the whole string). The
+  // unit count is the string's length, read without a pass.
+  let mut units = 0usize;
   // SAFETY: a length query with no buffer.
   check(unsafe {
-    napi::sys::napi_get_value_string_utf8(v.env, v.value, std::ptr::null_mut(), 0, &mut len)
+    napi::sys::napi_get_value_string_utf16(v.env, v.value, std::ptr::null_mut(), 0, &mut units)
   })?;
+  let len = units.saturating_mul(3);
   let mut buf: Vec<u8> = Vec::with_capacity(len + 1);
   let mut written = 0usize;
   // SAFETY: the buffer holds `len + 1` bytes; napi writes at most that many, NUL included,
@@ -659,21 +651,6 @@ pub fn builtin_names() -> Vec<String> {
 #[napi(js_name = "setMissingBuiltins")]
 pub fn set_missing_builtins(names: Vec<String>) {
   crate::builtins::set_missing_builtins(names);
-}
-
-/// The `Math` calls js/index.js runs at load, flat: name, x, y, name, x, y, ...
-#[napi(js_name = "mathProbes")]
-pub fn math_probes() -> Vec<Value> {
-  crate::builtins::MATH_PROBES
-    .iter()
-    .flat_map(|&(f, x, y)| [json!(f), json!(x), json!(y)])
-    .collect()
-}
-
-/// Whether this Node's answers on `mathProbes` are the fdlibm ports' answers.
-#[napi(js_name = "mathResultsMatch")]
-pub fn math_results_match(results: Vec<f64>) -> bool {
-  crate::builtins::math_results_match(&results)
 }
 
 /// Whether Math calls fold with this Node (`builtins::host_math`).
