@@ -257,15 +257,41 @@ fn unmask(p: &mut Prepared, src: &str, masks: &[usize]) -> Result<(), Vec<String
     Ok(())
 }
 
+/// Takes out the errors of Flow's parser that hermes-parser does not raise, on a tree that is
+/// whole: a name exported twice (hermes-parser applies no module checks; the compiler's own
+/// checks still report it outside Flow files), and an optional rest parameter (`...rest?: T`),
+/// whose `?` hermes-parser drops and Flow's parser skips. Returns the `?` offsets.
+fn optional_rest_marks(src: &str, errors: &mut Vec<(Loc, ParseError)>) -> Vec<u32> {
+    errors.retain(|(_, e)| !matches!(e, ParseError::DuplicateExport(_)));
+    let idx = LineIndex::new(src);
+    let mut marks = vec![];
+    errors.retain(|(l, e)| {
+        let at = idx.offset(l.start) as usize;
+        let before = src[..at.min(src.len())].trim_end();
+        let name = before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$');
+        let rest = matches!(e, ParseError::UnexpectedOptional)
+            && src.as_bytes().get(at) == Some(&b'?')
+            && name.len() < before.len()
+            && name.trim_end().ends_with("...");
+        if rest {
+            marks.push(at as u32);
+        }
+        !rest
+    });
+    marks
+}
+
 /// `prepare_with` through Flow's parser only.
 pub fn prepare_flow_parser(src: &str, opts: Options) -> Result<Prepared, Vec<String>> {
     let opts = Options { keep_type_import_sources: true, ..opts };
-    let (program, errors) = flow_parse(src);
+    let (program, mut errors) = flow_parse(src);
+    let marks = optional_rest_marks(src, &mut errors);
     if !errors.is_empty()
-        && let Some((masked, masks, program, errors)) = mask_raw_jsx_text(src, &errors)
+        && let Some((masked, masks, program, mut errors)) = mask_raw_jsx_text(src, &errors)
+        && optional_rest_marks(&masked, &mut errors) == marks
         && errors.is_empty()
     {
-        let mut p = prepare_parsed(&masked, &program, opts)?;
+        let mut p = prepare_parsed(&masked, &program, opts, &marks)?;
         unmask(&mut p, src, &masks)?;
         return Ok(p);
     }
@@ -283,13 +309,23 @@ pub fn prepare_flow_parser(src: &str, opts: Options) -> Result<Prepared, Vec<Str
             })
             .collect());
     }
-    prepare_parsed(src, &program, opts)
+    prepare_parsed(src, &program, opts, &marks)
 }
 
-fn prepare_parsed(src: &str, program: &ast::Program<Loc, Loc>, opts: Options) -> Result<Prepared, Vec<String>> {
+/// `optional`: the `?` of optional rest parameters (`optional_rest_marks`).
+fn prepare_parsed(
+    src: &str,
+    program: &ast::Program<Loc, Loc>,
+    opts: Options,
+    optional: &[u32],
+) -> Result<Prepared, Vec<String>> {
     let mut b = Blanker::new(src);
     b.opts = opts;
     let Ok(()) = b.program(program);
+    // Gone from both texts, as hermes-parser drops it.
+    for &q in optional {
+        b.plans.push(lower::Plan { start: q, end: q + 1, pieces: vec![lower::Piece::Gen(" ".into(), q)] });
+    }
     let mut refs = lower::TypeRefs::default();
     let Ok(()) = refs.program(program);
     let type_refs: Vec<String> = refs.names.into_iter().collect();

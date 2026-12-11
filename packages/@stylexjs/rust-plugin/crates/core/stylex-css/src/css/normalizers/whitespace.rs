@@ -1,8 +1,8 @@
 //! Ported normalizer 3 of 9 in upstream's order; `normalize_value.rs` has the run order.
 
-use postcss_value_parser::{Node, NodeKind, ValueParser};
-use stylex_constants::constants::messages::{LINT_IMPORTANT_NOT_LAST, LINT_VALUE_HAS_NO_TOKENS};
-use stylex_macros::stylex_panic;
+use crate::constants::messages::{LINT_IMPORTANT_NOT_LAST, LINT_VALUE_HAS_NO_TOKENS};
+use crate::postcss_value_parser::{Node, NodeKind, ValueParser};
+use crate::stylex_panic;
 
 /// The importance annotation, which the scanner hands over as one word token.
 const IMPORTANT: &str = "!important";

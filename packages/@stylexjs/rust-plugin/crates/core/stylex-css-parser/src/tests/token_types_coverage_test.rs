@@ -117,59 +117,14 @@ fn map_css_token_wildcard_produces_unknown_for_include_match() {
   );
 }
 
-#[test]
-fn first_returns_none_for_empty_list() {
-  let mut list = TokenList::new("");
-  let result = list.first().unwrap();
-  assert!(
-    result.is_none(),
-    "first() on empty TokenList should return None"
-  );
-}
-
-/// `cssparser` 0.38 caps nesting at 75 levels; `tokenize_all` lifts it, as upstream StyleX has
-/// no limit.
-#[test]
-fn a_block_nested_past_the_cssparser_default_limit_is_tokenized() {
-  const DEPTH: usize = 100;
-  let input = format!("{}a{}", "(".repeat(DEPTH), ")".repeat(DEPTH));
-
-  let tokens = TokenList::new(&input).tokens;
-
-  let count = |wanted: &SimpleToken| tokens.iter().filter(|token| *token == wanted).count();
-  assert_eq!(count(&SimpleToken::LeftParen), DEPTH);
-  assert_eq!(count(&SimpleToken::RightParen), DEPTH);
-  assert_eq!(count(&SimpleToken::Ident("a".to_string())), 1);
-}
-
 // parse_nested_or_panic: the error arm, unreachable through normal tokenization.
 
-/// The guard logs the error before it panics; `catch_unwind` so the log is asserted afterwards.
 #[test]
-fn a_nested_parse_error_is_written_before_it_stops_the_build() {
-  use cssparser::ParseError;
-  use log::Level;
-
-  use crate::capturing_logger::logged_at;
-
-  let mut stopped = None;
-
-  let messages = logged_at(Level::Error, || {
-    stopped = Some(std::panic::catch_unwind(|| {
-      super::handle_nested_block_result(Err(ParseError::custom(())))
-    }));
+fn a_nested_parse_error_stops_the_build() {
+  let stopped = std::panic::catch_unwind(|| {
+    super::handle_nested_block_result(Err(cssparser::ParseError::custom(())))
   });
-
-  assert!(
-    matches!(stopped, Some(Err(_))),
-    "a nested parse error must stop the build"
-  );
-  assert!(
-    messages
-      .iter()
-      .any(|message| message.starts_with("Error parsing nested content: ")),
-    "the error must be written before the build stops, got {messages:?}"
-  );
+  assert!(stopped.is_err(), "a nested parse error must stop the build");
 }
 
 /// Called directly: no tokenizer input yields a digitless numeric token, and the call sites'

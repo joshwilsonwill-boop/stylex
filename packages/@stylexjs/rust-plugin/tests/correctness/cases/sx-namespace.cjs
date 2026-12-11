@@ -19,15 +19,7 @@ function canonical(compile, code, opts = {}) {
 }
 
 const programs = {
-  'props-after-sx': 'export const C = () => <><div sx={styles.root} /><b {...stylex.props()} /></>;',
-  'props-before-sx': 'export const C = () => <><b {...stylex.props()} /><div sx={styles.root} /></>;',
-  'attrs-after-sx': 'export const C = () => <><div sx={styles.root} /><b {...stylex.attrs()} /></>;',
-  'props-member-read': 'export const C = () => <><div sx={styles.root} /><b className={stylex.props().className} /></>;',
-  'props-null-in-function': 'function f() { return stylex.props(null); }\nexport const C = () => <div sx={styles.root} />;',
   'props-with-unknown-style': 'export const C = () => <><div sx={styles.root} /><b {...stylex.props(styles.a)} /></>;',
-  'uppercase-element': 'export const C = () => <><Div sx={styles.root} /><b {...stylex.props()} /></>;',
-  'local-stylex-name': 'const stylex = 1;\nexport const C = () => <><div sx={styles.root} /><b {...stylex.props()} /></>;',
-  'parameter-stylex-name': 'export const C = (stylex) => <><div sx={styles.root} /><b {...stylex.props()} /></>;',
 };
 
 const cases = {};

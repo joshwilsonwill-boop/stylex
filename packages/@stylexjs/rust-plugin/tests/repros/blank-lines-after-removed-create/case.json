@@ -1,8 +1,0 @@
-{
-  "note": "an unused create() removed with its trailing line comment: the line breaks around the kept comment differ",
-  "filename": "$ROOT/src/App.ts",
-  "syntax": "typescript",
-  "options": {},
-  "files": [],
-  "code": "import {create} from \"@stylexjs/stylex\";\nconst styles=\n  create\n  ({  } \n); // TODO(x): y"
-}

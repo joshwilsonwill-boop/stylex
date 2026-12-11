@@ -3,9 +3,9 @@ Token types and tokenization utilities for CSS parsing.
 */
 
 use crate::CssResult;
+use crate::perr;
 use cssparser::{Parser, Token as CssToken};
-use log::error;
-use stylex_macros::stylex_panic;
+use stylex_css::stylex_panic;
 
 /// Simple token representation
 #[derive(Debug, Clone, PartialEq)]
@@ -17,20 +17,14 @@ pub enum SimpleToken {
   Number(f64),
   Dimension { value: f64, unit: String },
   Percentage(f64),
-  Url(String),
   Function(String),
   Delim(char),
   LeftParen,
   RightParen,
-  LeftBracket,
-  RightBracket,
-  LeftBrace,
-  RightBrace,
   Comma,
   Semicolon,
   Colon,
   Whitespace,
-  Comment(String),
   Unknown(String),
 }
 
@@ -147,7 +141,6 @@ where
 /// Panic (with diagnostics) when a nested `cssparser` block failed to parse.
 fn handle_nested_block_result(result: Result<(), cssparser::ParseError<()>>) {
   if let Err(e) = result {
-    error!("Error parsing nested content: {:?}", e);
     stylex_panic!("Error parsing nested content: {:?}", e); // Exit on error
   }
 }
@@ -262,11 +255,11 @@ impl TokenList {
     F: FnOnce(&mut Self) -> CssResult<T>,
   {
     // `depth + 1`: the budget counts levels; N levels use N-1 frames (64 accepted, 65 refused).
-    if self.depth + 1 >= stylex_utils::nesting::MAX_NESTING_DEPTH {
+    if self.depth + 1 >= stylex_css::utils::nesting::MAX_NESTING_DEPTH {
       return Err(crate::CssParseError::ParseError {
         message: format!(
           "Nesting is deeper than the {} levels the compiler parses",
-          stylex_utils::nesting::MAX_NESTING_DEPTH
+          stylex_css::utils::nesting::MAX_NESTING_DEPTH
         ),
       });
     }
@@ -279,6 +272,15 @@ impl TokenList {
   }
 
   /// Consume the next token
+  /// The next token, or a parse error with `message` at the end of input or on a tokenizer error.
+  pub(crate) fn next_or(&mut self, message: impl Into<String>) -> CssResult<SimpleToken> {
+    self
+      .consume_next_token()
+      .ok()
+      .flatten()
+      .ok_or_else(|| perr(message))
+  }
+
   pub fn consume_next_token(&mut self) -> CssResult<Option<SimpleToken>> {
     if self.current_index < self.tokens.len() {
       let token = self.tokens[self.current_index].clone();
@@ -319,30 +321,13 @@ impl TokenList {
       self.current_index = position;
       Ok(())
     } else {
-      Err(crate::CssParseError::ParseError {
-        message: "Invalid position for restore".to_string(),
-      })
+      Err(crate::perr("Invalid position for restore"))
     }
-  }
-
-  /// Get the first token (alias for peek)
-  pub fn first(&mut self) -> CssResult<Option<SimpleToken>> {
-    self.peek()
   }
 
   /// Set the current parsing index
   pub fn set_current_index(&mut self, new_index: usize) {
     self.current_index = new_index.min(self.tokens.len());
-  }
-
-  /// Rewind the parser by a number of positions
-  pub fn rewind(&mut self, positions: usize) {
-    self.current_index = self.current_index.saturating_sub(positions);
-  }
-
-  /// Check if the token list is empty
-  pub fn is_empty(&self) -> bool {
-    self.current_index >= self.tokens.len()
   }
 
   /// Get a slice of tokens from start to end index
@@ -354,10 +339,6 @@ impl TokenList {
     self.tokens[start..end.min(self.tokens.len())].to_vec()
   }
 }
-
-#[cfg(test)]
-#[path = "tests/token_types_tests.rs"]
-mod tests;
 
 #[cfg(test)]
 #[path = "tests/token_types_test.rs"]

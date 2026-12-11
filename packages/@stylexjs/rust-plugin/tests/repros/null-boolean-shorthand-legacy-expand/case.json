@@ -1,9 +1,0 @@
-{
-  "note": "legacy-expand-shorthands: a null or boolean shorthand in keyframes, positionTry or viewTransitionClass. Babel drops it, oxs expanded it to longhands with empty values",
-  "filename": "$ROOT/src/App.js",
-  "options": {
-    "styleResolution": "legacy-expand-shorthands"
-  },
-  "files": [],
-  "code": "import * as stylex from \"@stylexjs/stylex\";\nexport const f = stylex.keyframes({ \"50%\": { insetInline: !0 } });\nexport const p = stylex.positionTry({ inset: null, top: \"0\" });\nexport const v = stylex.viewTransitionClass({ group: { margin: true, color: \"red\" } });\n"
-}

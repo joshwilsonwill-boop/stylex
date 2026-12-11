@@ -24,11 +24,9 @@ pub struct Output {
   pub rules: Vec<(String, Injectable)>,
   /// Source map JSON, when asked for (emit).
   pub map: Option<String>,
-  /// Output byte ranges of text that replaced source spans (emit). js/babel.js uses them.
-  pub generated: Vec<(u32, u32)>,
-  /// Runs of output copied from the source: (output start, source start, length), in bytes.
-  /// Empty when the source was lowered Flow text. js/babel.js uses them.
-  pub copied: Vec<(u32, u32, u32)>,
+  /// The edits as applied, in the source's offsets, when `Opts::edits` asks for them and they
+  /// can be placed there (emit). js/babel.js applies them to Babel's AST.
+  pub edits: Option<Vec<crate::emit::Edit>>,
 }
 
 pub fn transform(code: &str, opts: &Opts) -> Res<Output> {
@@ -37,13 +35,13 @@ pub fn transform(code: &str, opts: &Opts) -> Res<Output> {
 
 fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
   let mut clock = crate::stages::Clock::start();
+  crate::emit::start_marks(opts.edits);
   if parse::cannot_use_stylex(code, opts) {
     return Ok(Output {
       code: code.to_string(),
       rules: vec![],
       map: None,
-      generated: vec![],
-      copied: vec![],
+      edits: None,
     });
   }
   let allocator = Allocator::default();
@@ -56,7 +54,6 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
     rules: vec![],
     injects: HashMap::default(),
     pre_hoists: HashMap::default(),
-    unpositioned: Vec::new(),
     uids: HashSet::default(),
     handled: HashSet::default(),
     header: String::new(),
@@ -89,8 +86,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
       code: code.to_string(),
       rules: vec![],
       map: None,
-      generated: vec![],
-      copied: vec![],
+      edits: None,
     });
   }
   // Spans index `parsed.code`, which is lowered text when the file had Flow runtime syntax.
@@ -107,10 +103,6 @@ pub(crate) struct Cx<'c> {
   pub(crate) injects: HashMap<u32, String>,
   /// Hoisted constants that go before the injects at the same statement.
   pub(crate) pre_hoists: HashMap<u32, String>,
-  /// Spans whose nodes another plugin in Babel's pass clones before Babel's plugin evaluates
-  /// them (`Opts::destructuring_clones`): the clones have no position, so Babel's check for a
-  /// value read before its declaration does not apply inside.
-  pub(crate) unpositioned: Vec<(u32, u32)>,
   pub(crate) uids: HashSet<String>,
   /// Starts of the StyleX calls pass 1 compiled.
   pub(crate) handled: HashSet<u32>,
@@ -312,10 +304,8 @@ impl<'c> Cx<'c> {
       v2.stmt_start = stmt.span().start;
       v2.visit_statement(stmt);
     }
-    // A stripping plugin in Babel's pass removes the types before StyleX prunes.
     let type_refs = std::mem::take(&mut v2.cx.type_refs);
-    let stripped = v2.cx.opts.types_stripped;
-    for name in type_refs.into_iter().filter(|_| !stripped) {
+    for name in type_refs {
       if v2.style_vars.contains_key(name.as_str()) {
         v2.keep.entry(name).or_default().all = true;
       }
@@ -399,16 +389,6 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
     if self.hoist_nested_create(d) || self.nested_named_api(d) {
       return;
     }
-    // `const {a} = f(x)`: the destructuring transform declares `_f = <clone of f(x)>`.
-    if self.cx.opts.destructuring_clones
-      && matches!(
-        d.id,
-        BindingPattern::ObjectPattern(_) | BindingPattern::ArrayPattern(_)
-      )
-      && let Some(Expression::CallExpression(c)) = d.init.as_ref().map(|e| e.without_parentheses())
-    {
-      self.cx.unpositioned.push((c.span.start, c.span.end));
-    }
     walk::walk_variable_declarator(self, d);
   }
 
@@ -438,10 +418,10 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
       && !self.cx.handled.contains(&c.span.start)
       && self.error.is_none()
     {
-      self.error = Some(StxErr {
-        msg: err::unbound(api),
-        span: Some((c.span.start, c.span.end)),
-      });
+      self.error = Some(StxErr::new(
+        err::unbound(api),
+        Some((c.span.start, c.span.end)),
+      ));
     }
     if self.default_marker(c) {
       return;
@@ -458,10 +438,7 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
     {
       // Babel's defaultMarker visitor checks the call before props() reads it.
       if self.error.is_none() {
-        self.error = Some(StxErr {
-          msg: err::arg_len("defaultMarker", 0),
-          span: Some(span),
-        });
+        self.error = Some(StxErr::new(err::arg_len("defaultMarker", 0), Some(span)));
       }
       return;
     }
@@ -489,14 +466,6 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
 
   fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
     self.track_ident(it);
-  }
-
-  // `typeof styles` in a TypeScript type keeps the styles, unless a stripping plugin in
-  // Babel's pass removes the types first.
-  fn visit_ts_type_query(&mut self, it: &oxc_ast::ast::TSTypeQuery<'a>) {
-    if !self.cx.opts.types_stripped {
-      walk::walk_ts_type_query(self, it);
-    }
   }
 
   // Babel's `isReferencedIdentifier` is false for a name that is assigned to (`styles = x`,
@@ -555,8 +524,5 @@ fn unbound_api_call(it: &ExpressionStatement<'_>, scope: &Scope<'_, '_>) -> Opti
       | "unstable_defineConstsNested"
       | "unstable_createThemeNested"
   )
-  .then(|| StxErr {
-    msg: err::unbound(api),
-    span: Some((c.span.start, c.span.end)),
-  })
+  .then(|| StxErr::new(err::unbound(api), Some((c.span.start, c.span.end))))
 }

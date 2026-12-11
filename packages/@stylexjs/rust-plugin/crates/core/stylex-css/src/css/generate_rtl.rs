@@ -1,11 +1,10 @@
-use postcss_value_parser::{NodeKind, ValueParser, stringify, unit};
-use std::borrow::Cow;
-use stylex_constants::constants::{
+use crate::constants::{
   cursor_flip::CURSOR_FLIP,
   logical_to_rtl::{INLINE_TO_RTL, LOGICAL_TO_RTL, LOGICAL_VALUE_TO_RTL},
 };
-use stylex_enums::style_resolution::StyleResolution;
-use stylex_structures::{
+use crate::enums::style_resolution::StyleResolution;
+use crate::postcss_value_parser::{NodeKind, ValueParser, stringify, unit};
+use crate::structures::{
   pair::{Pair, PairCow},
   stylex_state_options::StyleXStateOptions,
 };
@@ -17,17 +16,12 @@ fn logical_to_physical_rtl(input: &str) -> Option<&'static str> {
 
 fn property_to_rtl<'a>(pair: &'a Pair, options: &StyleXStateOptions) -> Option<PairCow<'a>> {
   if let Some(&ltr_key) = LOGICAL_TO_RTL.get(pair.key.as_str()) {
-    return Some(PairCow {
-      key: Cow::Borrowed(ltr_key),
-      value: Cow::Borrowed(pair.value.as_str()),
-    });
+    return Some(PairCow::new(ltr_key, pair.value.as_str()));
   }
 
   match pair.key.as_str() {
-    "float" | "clear" => logical_to_physical_rtl(pair.value.as_str()).map(|value| PairCow {
-      key: Cow::Borrowed(pair.key.as_str()),
-      value: Cow::Borrowed(value),
-    }),
+    "float" | "clear" => logical_to_physical_rtl(pair.value.as_str())
+      .map(|value| PairCow::new(pair.key.as_str(), value)),
     "background-position" => {
       // Only a bare `start`/`end` warrants an `rtl` rule; then camel-case
       // `insetInlineStart`/`insetInlineEnd` flip too.
@@ -52,20 +46,16 @@ fn property_to_rtl<'a>(pair: &'a Pair, options: &StyleXStateOptions) -> Option<P
         });
       }
 
-      Some(PairCow {
-        key: Cow::Borrowed(pair.key.as_str()),
-        value: Cow::Owned(new_val),
-      })
+      Some(PairCow::new(pair.key.as_str(), new_val))
     },
     "cursor" => {
       if !options.enable_legacy_value_flipping {
         return None;
       }
 
-      CURSOR_FLIP.get(pair.value.as_str()).map(|&val| PairCow {
-        key: Cow::Borrowed(pair.key.as_str()),
-        value: Cow::Borrowed(val),
-      })
+      CURSOR_FLIP
+        .get(pair.value.as_str())
+        .map(|&val| PairCow::new(pair.key.as_str(), val))
     },
     _ => shadows_flip(pair.key.as_str(), pair.value.as_str(), options),
   }
@@ -81,10 +71,7 @@ pub fn generate_rtl<'a>(pair: &'a Pair, options: &StyleXStateOptions) -> Option<
       return None;
     }
     if let Some(&inline_to_rtl_value) = INLINE_TO_RTL.get(key) {
-      return Some(PairCow {
-        key: Cow::Borrowed(inline_to_rtl_value),
-        value: Cow::Borrowed(pair.value.as_str()),
-      });
+      return Some(PairCow::new(inline_to_rtl_value, pair.value.as_str()));
     }
   }
 
@@ -99,10 +86,7 @@ fn shadows_flip<'a>(key: &'a str, val: &str, options: &StyleXStateOptions) -> Op
       }
 
       let rtl_val = flip_shadow(val);
-      rtl_val.map(|rtl_val| PairCow {
-        key: Cow::Borrowed(key),
-        value: Cow::Owned(rtl_val),
-      })
+      rtl_val.map(|rtl_val| PairCow::new(key, rtl_val))
     },
     _ => None,
   }

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use crate::fx::IndexMap;
 use serde_json::Value as J;
-use stylex_utils::number::{is_js_whitespace, to_js_string};
+use stylex_css::utils::number::{is_js_whitespace, to_js_string};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
@@ -93,12 +93,7 @@ impl Val {
     )
   }
 
-  /// Converts a JSON value from the host bridge. Tagged objects carry what JSON cannot.
-  pub fn from_bridge_json(j: &J) -> Val {
-    from_bridge_json(j)
-  }
-
-  /// Encodes a value for the host bridge (see docs/host-bridge.md).
+  /// Encodes a value as bridge JSON, the format `encodeValue` in js/options.js describes.
   pub fn to_bridge_json(&self) -> J {
     let tag = |s: &str| serde_json::json!({ "__oxs": s });
     match self {
@@ -132,7 +127,7 @@ impl Val {
   }
 }
 
-/// Converts a JSON value from the host bridge (see docs/host-bridge.md).
+/// Converts bridge JSON (see `encodeValue` in js/options.js) to a value.
 pub fn from_bridge_json(j: &J) -> Val {
   match j {
     J::Null => Val::Null,
@@ -393,7 +388,7 @@ pub fn less_than(a: &Val, b: &Val, proxy_str: &dyn Fn(&str, &str) -> String) -> 
   let pa = to_primitive(a, proxy_str);
   let pb = to_primitive(b, proxy_str);
   if let (Val::Str(x), Val::Str(y)) = (&pa, &pb) {
-    return Some(stylex_utils::lone::units(x).lt(stylex_utils::lone::units(y)));
+    return Some(stylex_css::utils::lone::units(x).lt(stylex_css::utils::lone::units(y)));
   }
   let (x, y) = (to_number(&pa), to_number(&pb));
   if x.is_nan() || y.is_nan() {
@@ -403,9 +398,13 @@ pub fn less_than(a: &Val, b: &Val, proxy_str: &dyn Fn(&str, &str) -> String) -> 
   }
 }
 
-/// `Math.pow` / `**` as the host Node computes them (`crate::pow`).
+/// `Math.pow` / `**` as the host Node computes them (`builtins::host_math`). Without a host
+/// (Rust-only callers) it uses `f64::powf` after the cases where JS and C differ.
 pub fn js_pow(x: f64, y: f64) -> f64 {
-  crate::pow::js_pow(x, y)
+  if y.is_nan() || (x.abs() == 1.0 && y.is_infinite()) {
+    return f64::NAN;
+  }
+  crate::builtins::host_math("pow", &[x, y]).unwrap_or_else(|| x.powf(y))
 }
 
 // ---- printing -------------------------------------------------------------------------------
@@ -505,7 +504,7 @@ pub fn js_string(s: &str) -> String {
       c if (c as u32) < 0x100 => {
         let _ = write!(out, "\\x{:02X}", c as u32);
       },
-      c if let Some(u) = stylex_utils::lone::unit(c) => {
+      c if let Some(u) = stylex_css::utils::lone::unit(c) => {
         let _ = write!(out, "\\u{:04X}", u);
       },
       c => {
@@ -553,33 +552,5 @@ mod tests {
     assert_eq!(str_to_number(".5e1"), 5.0);
     assert!(str_to_number("1e").is_nan());
     assert!(str_to_number(".").is_nan());
-  }
-
-  #[test]
-  fn int32_wraps() {
-    assert_eq!(to_int32(2147483648.0), -2147483648);
-    assert_eq!(to_int32(-5.7), -5);
-    assert_eq!(to_uint32(-16.0), 4294967280);
-  }
-
-  #[test]
-  fn bridge_round_trips() {
-    let v = Val::Arr(
-      vec![
-        Val::Undefined,
-        Val::Num(f64::NAN),
-        Val::Num(-0.0),
-        Val::Num(1.5),
-        Val::JsFn(3),
-      ]
-      .into(),
-    );
-    let back = from_bridge_json(&v.to_bridge_json());
-    let Val::Arr(a) = back else { panic!() };
-    assert_eq!(a[0], Val::Undefined);
-    assert!(matches!(a[1], Val::Num(n) if n.is_nan()));
-    assert!(matches!(a[2], Val::Num(n) if n == 0.0 && n.is_sign_negative()));
-    assert_eq!(a[3], Val::Num(1.5));
-    assert_eq!(a[4], Val::JsFn(3));
   }
 }

@@ -60,6 +60,8 @@ pub enum Work {
     input_source_map: Option<String>,
     /// Printed-to-original lines for debug data (`Opts::line_map`), flat triples.
     line_map: Option<Vec<u32>>,
+    /// Babel already parsed the text (`Opts::host_parsed`).
+    host_parsed: bool,
     /// The input or the options have lone surrogates (`host::run_lone`).
     lone: bool,
     /// The input or the options have characters in the mapped range.
@@ -321,6 +323,7 @@ fn run_work(work: Work) -> std::result::Result<Outcome, String> {
       syntax_hint,
       input_source_map,
       line_map,
+      host_parsed,
       lone,
       mapped,
     } => {
@@ -331,6 +334,7 @@ fn run_work(work: Work) -> std::result::Result<Outcome, String> {
       let prefix = prefix.map(|p| opts.set_prefix(p));
       opts.filename = filename;
       opts.syntax_hint = syntax_hint;
+      opts.host_parsed = host_parsed;
       // Per-file `inputSourceMap` (emit): `true` reads the file's comment, else map JSON text.
       // A map to compose implies a map out, as in Babel.
       let maps = opts.source_maps;
@@ -353,6 +357,7 @@ fn run_work(work: Work) -> std::result::Result<Outcome, String> {
       opts.line_map = None;
       opts.filename = None;
       opts.syntax_hint = None;
+      opts.host_parsed = false;
       opts.input_source_map = None;
       opts.source_maps = maps;
       if let Some(old) = prefix {
@@ -553,5 +558,17 @@ unsafe fn call_in_scope(
     ))?;
     buf.truncate(written);
     String::from_utf8(buf).map_err(|e| e.to_string())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn spinning_receive_reports_a_dropped_sender() {
+    let (tx, rx) = mpsc::channel::<u8>();
+    drop(tx);
+    assert!(recv_spinning(&rx, std::time::Duration::from_millis(10)).is_err());
   }
 }

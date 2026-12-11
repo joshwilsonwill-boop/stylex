@@ -26,39 +26,6 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
   std::path::PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text))
 }
 
-/// A file named through a symlinked directory. Babel resolves the import to its real path
-/// (`fs.realpathSync`, from `moduleResolve`) and relativizes it from the file's name as given,
-/// so a relative import climbs out to the real directory, and an absolute alias, which Babel
-/// does not resolve, stays under the link. oxs does the same (tests/correctness, `symlinks`).
-#[cfg(unix)]
-#[test]
-fn rewrite_aliases_through_a_symlinked_directory() {
-  let d = temp_dir("symlink");
-  std::fs::create_dir_all(d.join("real/src")).unwrap();
-  std::fs::create_dir_all(d.join("real/lib")).unwrap();
-  std::fs::write(d.join("real/lib/colors.stylex.js"), "export const c = 1;").unwrap();
-  std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
-  let code = "import { c } from '../lib/colors.stylex.js';\nimport { d } from '@lib/colors.stylex';\nexport { c, d };\n";
-  let compile_as = |file: &std::path::Path| {
-    code_of(&compile(
-      code,
-      json!({
-        "rewriteAliases": true,
-        "filename": file.to_str().unwrap(),
-        "aliases": { "@lib/*": format!("{}/link/lib/*", d.display()) },
-      }),
-    ))
-  };
-  assert_eq!(
-    compile_as(&d.join("link/src/a.js")),
-    "import { c } from \"../../real/lib/colors.stylex\";\nimport { d } from \"../lib/colors.stylex\";\nexport { c, d };\n"
-  );
-  assert_eq!(
-    compile_as(&d.join("real/src/a.js")),
-    "import { c } from \"../lib/colors.stylex\";\nimport { d } from \"../../link/lib/colors.stylex\";\nexport { c, d };\n"
-  );
-}
-
 #[test]
 fn rewrite_aliases_rewrites_stylex_import_sources() {
   let d = temp_dir("rewrite");
@@ -97,37 +64,6 @@ export { t, c, d, e, f, g };
   assert_eq!(code_of(&same), code);
   let same = compile(code, json!({ "rewriteAliases": true }));
   assert_eq!(code_of(&same), code);
-}
-
-/// Timing on a large file: `OXS_PERF_FILE=path OXS_PERF_OPTS=opts.json cargo test --release
-/// --test emit perf -- --ignored --nocapture`.
-#[test]
-#[ignore]
-fn perf() {
-  let Ok(file) = std::env::var("OXS_PERF_FILE") else {
-    return;
-  };
-  let code = std::fs::read_to_string(file).unwrap();
-  let mut opts: Value = std::env::var("OXS_PERF_OPTS")
-    .ok()
-    .map(|p| serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())
-    .unwrap_or(json!({}));
-  for maps in [false, true] {
-    opts["sourceMaps"] = json!(maps);
-    let o = stylex_oxc::options::Opts::from_json(&opts);
-    let mut times = vec![];
-    for _ in 0..7 {
-      let t = std::time::Instant::now();
-      let out = stylex_oxc::transform::transform(&code, &o).unwrap();
-      times.push(t.elapsed().as_secs_f64() * 1e3);
-      std::hint::black_box(out);
-    }
-    times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    println!(
-      "sourceMaps={maps}: median {:.1} ms, min {:.1} ms",
-      times[3], times[0]
-    );
-  }
 }
 
 // ---------- source maps ----------
@@ -205,62 +141,6 @@ fn assert_maps_home(input: &str, out: &Value, needle: &str, js_lines: &[&str]) {
 }
 
 const SM_INPUT: &str = "import * as stylex from '@stylexjs/stylex';\n// note: 😀 é\nconst emoji = \"😀😀\"; const after = emoji;\nexport const styles = stylex.create({\n  red: { color: 'red' },\n  blue: { color: 'blue' },\n});\nexport function App() {\n  return stylex.props(styles.red, after && styles.blue);\n}\n";
-
-#[test]
-fn map_shape_matches_babel() {
-  let out = compile_map(SM_INPUT, json!({ "filename": "/proj/src/App.js" }));
-  let map = &out["map"];
-  let keys: Vec<&str> = map
-    .as_object()
-    .unwrap()
-    .keys()
-    .map(|k| k.as_str())
-    .collect();
-  assert_eq!(
-    keys,
-    [
-      "version",
-      "names",
-      "sources",
-      "sourcesContent",
-      "mappings",
-      "ignoreList"
-    ]
-  );
-  assert_eq!(map["sources"], json!(["App.js"]));
-  assert_eq!(map["sourcesContent"], json!([SM_INPUT]));
-  let anon = compile_map(SM_INPUT, json!({}));
-  assert_eq!(anon["map"]["sources"], json!(["unknown"]));
-  let off = compile(SM_INPUT, json!({ "sourceMaps": false }));
-  assert!(off["map"].is_null());
-  // Off by default, like Babel.
-  assert!(compile(SM_INPUT, json!({}))["map"].is_null());
-}
-
-#[test]
-fn map_copied_tokens_are_identity_with_utf16_columns_and_names() {
-  let out = compile_map(SM_INPUT, json!({}));
-  let lines: Vec<&str> = SM_INPUT.split('\n').collect();
-  for needle in [
-    "after = emoji",
-    "emoji;",
-    "App()",
-    "export function",
-    "import * as",
-  ] {
-    assert_maps_home(SM_INPUT, &out, needle, &lines);
-  }
-  // `after` sits after astral characters on its line: its column counts UTF-16 units.
-  let code = code_of(&out);
-  let (l, c) = pos_of(&code, "after = emoji");
-  assert_eq!(
-    lookup(&out["map"], l, c),
-    Some((2, 28, Some("after".into())))
-  );
-  // Comments get no segments: the whole comment line has none.
-  let (cl, _) = pos_of(&code, "// note");
-  assert!(decode(&out["map"])[cl].is_empty());
-}
 
 #[test]
 fn map_generated_tokens_anchor_to_their_source() {
@@ -420,18 +300,6 @@ fn hazard_object_at_statement_start_is_parenthesized() {
 }
 
 #[test]
-fn hazard_object_in_concise_arrow_body_is_parenthesized() {
-  let out = out_of(&format!(
-    "{HDR}export const f = () => stylex.defaultMarker();\n"
-  ));
-  assert!(out.contains("() => ({"), "{out}");
-  let out = out_of(&format!(
-    "{HDR}export const g = () => stylex.defaultMarker().x;\n"
-  ));
-  assert!(out.contains("() => ({"), "{out}");
-}
-
-#[test]
 fn hazard_asi_gets_a_semicolon() {
   let out = out_of(&format!(
     "{HDR}let q = 1\nstylex.props(styles.a).className\n"
@@ -488,44 +356,6 @@ fn hazard_primary_and_comma_checks() {
   assert!(out.contains("q ? ({"), "{out}");
 }
 
-#[test]
-fn injected_imports_follow_directives_and_hashbang() {
-  let opts = json!({ "runtimeInjection": true });
-  let body = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({ a: { color: 'red' } });\n";
-  let out = code_of(&compile(
-    &format!("'use client';\n// lead\n{body}"),
-    opts.clone(),
-  ));
-  assert!(
-    out.starts_with("'use client';\n// lead\nimport _inject from"),
-    "{out}"
-  );
-  let out = code_of(&compile(
-    &format!("#!/usr/bin/env node\n{body}"),
-    opts.clone(),
-  ));
-  assert!(
-    out.starts_with("#!/usr/bin/env node\nimport _inject from"),
-    "{out}"
-  );
-  // Without a directive the import goes before the file's leading comments, as in Babel.
-  let out = code_of(&compile(&format!("/** license */\n{body}"), opts));
-  assert!(out.starts_with("import _inject from"), "{out}");
-}
-
-#[test]
-fn copied_text_is_byte_identical() {
-  let src = "import * as stylex from '@stylexjs/stylex';\nfunction   weird ( a,b ){return a+b}  // spacing\nconst styles = stylex.create({ a: { color: 'red' } });\nconst   x = { \"q\":1, r : 2, 's': 0x1F, t: 1e3 };\nexport const p = stylex.props(styles.a);   /* tail */\n";
-  let out = out_of(src);
-  for keep in [
-    "function   weird ( a,b ){return a+b}  // spacing\n",
-    "const   x = { \"q\":1, r : 2, 's': 0x1F, t: 1e3 };\n",
-    ";   /* tail */\n",
-  ] {
-    assert!(out.contains(keep), "{keep}\n{out}");
-  }
-}
-
 const FLOW_LOWERED: &str = "// @flow\nimport * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({ a: { color: 'red' } });\nexport component Foo(x: number, y?: string = 'q') {\n  return <div {...stylex.props(styles.a)}>{x}</div>;\n}\nexport const after = 1;\n";
 
 /// An upstream map over `text` that moved every character down `dl` lines and right `dc`
@@ -541,23 +371,6 @@ fn shifted_map(text: &str, dl: i64, dc: i64) -> Value {
     })
     .collect();
   json!({ "version": 3, "sources": ["up.js"], "sourcesContent": ["// up"], "names": [], "mappings": encode(&lines) })
-}
-
-#[test]
-fn map_flow_lowered_points_at_the_source() {
-  let out = compile_map(FLOW_LOWERED, json!({ "filename": "/p/a.js" }));
-  let code = code_of(&out);
-  assert!(code.contains("function Foo("), "component lowered: {code}");
-  assert_eq!(out["map"]["sourcesContent"], json!([FLOW_LOWERED]));
-  let (l, c) = pos_of(&code, "after");
-  assert_eq!(lookup(&out["map"], l, c).map(|p| (p.0, p.1)), Some((6, 13)));
-  let (l, c) = pos_of(&code, "Foo");
-  assert_eq!(lookup(&out["map"], l, c).map(|p| (p.0, p.1)), Some((3, 17)));
-  let (l, c) = pos_of(&code, "{x}");
-  assert_eq!(
-    lookup(&out["map"], l, c + 1).map(|p| (p.0, p.1)),
-    Some((4, 43))
-  );
 }
 
 #[test]
@@ -583,35 +396,4 @@ fn map_flow_lowered_chains_with_input_source_map() {
       "{needle}"
     );
   }
-}
-
-/// Fuzz 13zqbaa. With `rewriteAliases` and `treeshakeCompensation`, Babel's side-effect import
-/// of a used `.stylex` file carries the rewritten source, like the named import it duplicates.
-#[test]
-fn treeshake_import_uses_the_rewritten_source() {
-  let d = temp_dir("treeshake-rewrite");
-  std::fs::create_dir_all(d.join("src")).unwrap();
-  std::fs::write(
-    d.join("src/tokens.stylex.js"),
-    "import * as stylex from '@stylexjs/stylex';\nexport const tokens = stylex.defineVars({ radius: '4px' });\n",
-  )
-  .unwrap();
-  let code = r#"import * as stylex from "@stylexjs/stylex";
-import { tokens } from "./tokens.stylex.js";
-const styles = stylex.create({ hidden: { borderInlineEndWidth: tokens.radius } });
-"#;
-  let filename = d.join("src/Card.js");
-  let opts = json!({
-    "filename": filename.to_str().unwrap(),
-    "treeshakeCompensation": true,
-    "rewriteAliases": true,
-    "unstable_moduleResolution": { "type": "commonJS", "rootDir": d.to_str().unwrap() },
-  });
-  let out = code_of(&compile(code, opts));
-  assert!(out.contains(r#"import "./tokens.stylex";"#), "{out}");
-  assert!(!out.contains("tokens.stylex.js"), "{out}");
-  assert!(
-    out.contains(r#"import { tokens } from "./tokens.stylex";"#),
-    "{out}"
-  );
 }

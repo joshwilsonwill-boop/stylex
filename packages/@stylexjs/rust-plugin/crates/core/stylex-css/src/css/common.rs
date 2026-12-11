@@ -1,11 +1,7 @@
+use crate::utils::collections::FxHashMap as HashMap;
 use std::sync::LazyLock;
-use stylex_utils::collections::FxHashMap as HashMap;
 
-use crate::css::{
-  generate_ltr::generate_ltr, generate_rtl::generate_rtl, normalize_value::normalize_value_guarded,
-};
-use crate::utils::pseudo::{is_pseudo_class, is_pseudo_element, is_pseudo_selector};
-use stylex_constants::constants::{
+use crate::constants::{
   long_hand_logical::LONG_HAND_LOGICAL,
   long_hand_physical::LONG_HAND_PHYSICAL,
   messages::LINT_VALUE_NESTED_TOO_DEEPLY,
@@ -15,17 +11,17 @@ use stylex_constants::constants::{
   shorthands_of_shorthands::SHORTHANDS_OF_SHORTHANDS,
   unitless_number_properties::UNITLESS_NUMBER_PROPERTIES,
 };
-use stylex_macros::stylex_panic;
-use stylex_regex::regex::{
+use crate::css::{
+  generate_ltr::generate_ltr, generate_rtl::generate_rtl, normalize_value::normalize_value_guarded,
+};
+use crate::regex::{
   ANCESTOR_SELECTOR, ANY_SIBLING_SELECTOR, DESCENDANT_SELECTOR, PSEUDO_PART_REGEX,
   SIBLING_AFTER_SELECTOR, SIBLING_BEFORE_SELECTOR,
 };
-use stylex_structures::{
-  pair::{Pair, PairCow},
-  stylex_state_options::StyleXStateOptions,
-};
-use stylex_types::structures::injectable_style::InjectableStyle;
-use stylex_utils::string::kebab_case;
+use crate::structures::{pair::Pair, stylex_state_options::StyleXStateOptions};
+use crate::stylex_panic;
+use crate::types::structures::injectable_style::InjectableStyle;
+use crate::utils::pseudo::{is_pseudo_class, is_pseudo_element, is_pseudo_selector};
 
 const THUMB_VARIANTS: [&str; 3] = [
   "::-webkit-slider-thumb",
@@ -34,6 +30,7 @@ const THUMB_VARIANTS: [&str; 3] = [
 ];
 
 /// Wraps a CSS declaration in nested at-rules and pseudo selectors, producing a complete rule.
+#[cfg(test)]
 pub fn build_nested_css_rule(
   class_name: &str,
   decls: String,
@@ -156,6 +153,7 @@ fn push_selector(
 }
 
 /// Generates an `InjectableStyle` (LTR, optional RTL, priority) for one class and property.
+#[cfg(test)]
 pub fn generate_css_rule(
   class_name: &str,
   key: &str,
@@ -180,6 +178,7 @@ pub struct CssDecls {
 
 impl CssDecls {
   /// The rule for `class_name`, the same text `generate_css_rule` gives.
+  #[cfg(test)]
   pub fn into_rule(
     self,
     class_name: &str,
@@ -278,7 +277,6 @@ pub(crate) fn get_compound_pseudo_priority(key: &str) -> Option<f64> {
 
   let parts: Vec<&str> = PSEUDO_PART_REGEX
     .find_iter(key)
-    .flatten()
     .map(|m| m.as_str())
     .collect();
 
@@ -334,32 +332,32 @@ fn get_pseudo_class_priority(key: &str) -> Option<f64> {
 
   // Every relational selector pattern is anchored at `^:where\(`.
   if key.starts_with(":where(") {
-    if let Ok(Some(captures)) = ANCESTOR_SELECTOR.captures(key)
+    if let Some(captures) = ANCESTOR_SELECTOR.captures(key)
       && let Some(pseudo) = captures.get(1)
     {
       return Some(10.0 + pseudo_base(pseudo.as_str()));
     }
 
-    if let Ok(Some(captures)) = DESCENDANT_SELECTOR.captures(key)
+    if let Some(captures) = DESCENDANT_SELECTOR.captures(key)
       && let Some(pseudo) = captures.get(1)
     {
       return Some(15.0 + pseudo_base(pseudo.as_str()));
     }
 
     // Must come before the individual sibling selectors.
-    if let Ok(Some(captures)) = ANY_SIBLING_SELECTOR.captures(key)
+    if let Some(captures) = ANY_SIBLING_SELECTOR.captures(key)
       && let (Some(pseudo1), Some(pseudo2)) = (captures.get(1), captures.get(2))
     {
       return Some(20.0 + pseudo_base(pseudo1.as_str()).max(pseudo_base(pseudo2.as_str())));
     }
 
-    if let Ok(Some(captures)) = SIBLING_BEFORE_SELECTOR.captures(key)
+    if let Some(captures) = SIBLING_BEFORE_SELECTOR.captures(key)
       && let Some(pseudo) = captures.get(1)
     {
       return Some(30.0 + pseudo_base(pseudo.as_str()));
     }
 
-    if let Ok(Some(captures)) = SIBLING_AFTER_SELECTOR.captures(key)
+    if let Some(captures) = SIBLING_AFTER_SELECTOR.captures(key)
       && let Some(pseudo) = captures.get(1)
     {
       return Some(40.0 + pseudo_base(pseudo.as_str()));
@@ -496,8 +494,8 @@ struct ValueStructure {
 }
 
 /// How deeply a value may nest functions before it is rejected; shared via
-/// [`stylex_utils::nesting::MAX_NESTING_DEPTH`].
-pub(crate) const MAX_VALUE_NESTING_DEPTH: usize = stylex_utils::nesting::MAX_NESTING_DEPTH;
+/// [`crate::utils::nesting::MAX_NESTING_DEPTH`].
+pub(crate) const MAX_VALUE_NESTING_DEPTH: usize = crate::utils::nesting::MAX_NESTING_DEPTH;
 
 /// Whether `css_property_value` nests deeper than the compiler's budget.
 ///
@@ -712,29 +710,6 @@ pub fn get_number_suffix(key: &str) -> &'static str {
     Some(suffix) => suffix,
     None => "px",
   }
-}
-
-/// Serializes key-value pairs into an inline style string (`property:value` joined with `;`).
-///
-/// Names are [`kebab_case`]d as a `style` attribute spells them, so `--myColor` becomes
-/// `--my-color`.
-pub fn inline_style_to_css_string(pairs: &[PairCow<'_>]) -> String {
-  let capacity = pairs
-    .iter()
-    .map(|pair| pair.key.len() + pair.value.len() + 1)
-    .sum::<usize>()
-    + pairs.len().saturating_sub(1);
-  let mut out = String::with_capacity(capacity);
-
-  for pair in pairs {
-    push_css_decl(
-      &mut out,
-      kebab_case(&pair.key).as_ref(),
-      pair.value.as_ref(),
-    );
-  }
-
-  out
 }
 
 fn push_css_decl(out: &mut String, key: &str, value: &str) {

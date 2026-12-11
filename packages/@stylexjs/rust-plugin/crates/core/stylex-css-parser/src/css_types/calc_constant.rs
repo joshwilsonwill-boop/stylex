@@ -2,7 +2,6 @@
 CSS calc constants: `pi`, `e`, `infinity`, `-infinity`, `NaN`.
 */
 
-use crate::token_parser::TokenParser;
 use std::fmt::{self, Display};
 
 /// Valid calc constants
@@ -16,11 +15,6 @@ pub enum CalcConstant {
 }
 
 impl CalcConstant {
-  /// All valid calc constants as strings
-  pub fn all_constants() -> &'static [&'static str] {
-    &["pi", "e", "infinity", "-infinity", "NaN"]
-  }
-
   /// Convert from string representation
   pub fn parse(s: &str) -> Option<CalcConstant> {
     match s {
@@ -43,25 +37,8 @@ impl CalcConstant {
       CalcConstant::NaN => "NaN",
     }
   }
-
-  /// Parser for calc constants
-  pub fn parser() -> TokenParser<CalcConstant> {
-    TokenParser::<CalcConstant>::one_of(vec![
-      // Order matters - check longer strings first to avoid partial matches
-      TokenParser::<String>::string("-infinity").map(
-        |_| CalcConstant::NegativeInfinity,
-        Some("to_negative_infinity"),
-      ),
-      TokenParser::<String>::string("infinity")
-        .map(|_| CalcConstant::Infinity, Some("to_infinity")),
-      TokenParser::<String>::string("pi").map(|_| CalcConstant::Pi, Some("to_pi")),
-      TokenParser::<String>::string("e").map(|_| CalcConstant::E, Some("to_e")),
-      TokenParser::<String>::string("NaN").map(|_| CalcConstant::NaN, Some("to_nan")),
-    ])
-  }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for CalcConstant {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(f, "{}", self.as_str())

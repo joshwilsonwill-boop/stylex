@@ -1,8 +1,0 @@
-{
-  "note": "a trailing block comment inside an sx value: Babel keeps it inside the props() call, oxs drops it",
-  "filename": "$ROOT/src/Card.tsx",
-  "syntax": "typescript",
-  "options": {},
-  "files": [],
-  "code": "export const Comp1 = () => {\n  return (\n    <><div  /*\n */ sx={styles1.dyn('4px') /* eslint-disable-line */ }/>\n  </>\n  );\n};"
-}

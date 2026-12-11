@@ -1,7 +1,7 @@
 //! Ported normalizer 6 of 9 in upstream's order; `normalize_value.rs` has the run order.
 
-use postcss_value_parser::{NodeKind, ValueParser, unit};
-use stylex_utils::number::{parse_js_float, to_js_string};
+use crate::postcss_value_parser::{NodeKind, ValueParser, unit};
+use crate::utils::number::{parse_js_float, to_js_string};
 
 /// Strips the zero in front of a decimal point: `0.5px` becomes `.5px`.
 ///

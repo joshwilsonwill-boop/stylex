@@ -6,7 +6,7 @@ use crate::diagnostics::{self as err, Res, bail};
 use crate::eval::{Eval, Scope};
 use crate::transform::{Cx, Pass2};
 use crate::value::{Obj, Val, to_js};
-use stylex_types::traits::WhenMarkerValue;
+use stylex_css::types::traits::WhenMarkerValue;
 
 /// A `when.*` marker argument.
 pub struct Marker {
@@ -98,8 +98,8 @@ impl<'c> Cx<'c> {
     };
     let id = format!(
       "{}{}",
-      self.opts.prefix,
-      stylex_utils::hash::create_hash(&format!("{file}//{name}"))
+      self.opts.css.class_name_prefix,
+      stylex_css::utils::hash::create_hash(&format!("{file}//{name}"))
     );
     let mut o = Obj::default();
     o.insert(id.clone(), Val::Str(id));
@@ -144,10 +144,10 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       // Calls inside a compiled call are evaluated there first, without the check.
       if !c.arguments.is_empty() && self.in_compiled == 0 {
         if self.error.is_none() {
-          self.error = Some(crate::diagnostics::StxErr {
-            msg: crate::diagnostics::arg_len("defaultMarker", 0),
-            span: Some((c.span.start, c.span.end)),
-          });
+          self.error = Some(crate::diagnostics::StxErr::new(
+            crate::diagnostics::arg_len("defaultMarker", 0),
+            Some((c.span.start, c.span.end)),
+          ));
         }
         return true;
       }

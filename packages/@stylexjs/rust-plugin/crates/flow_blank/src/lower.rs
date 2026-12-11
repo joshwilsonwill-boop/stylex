@@ -1,5 +1,8 @@
 //! Lowering of Flow runtime syntax that blanking cannot remove.
 //!
+//! Flow's own lowering (`flow_parser_wasm::babel_adapter`) is not used. It reprints the whole
+//! program, which moves every offset, and its `flow_common` dependency needs nightly Rust.
+//!
 //! `component`, `hook` and `match` have runtime meaning. They are rewritten into plain JS the way
 //! hermes-parser does it in Babel mode (`TransformComponentSyntax`, `TransformMatchSyntax`), so a
 //! StyleX compile matches the Babel plugin behind `babel-plugin-syntax-hermes-parser`. Enums are
@@ -891,8 +894,7 @@ impl<'s> Blanker<'s> {
             first = false;
             pieces.push(Piece::Gen(entry, self.start(&p.loc)));
             if let Some(d) = &p.default_value {
-                pieces.push(Piece::Gen(" = ".into(), self.start(d.loc())));
-                pieces.push(Piece::Copy(self.start(d.loc()), self.end(d.loc())));
+                self.push_default(&mut pieces, d.loc());
             }
             let target = if ident { format!("this.{text}") } else { format!("this[{text}]") };
             let _ = write!(assigns, "{target} = {binding}; ");
@@ -944,6 +946,14 @@ impl<'s> Blanker<'s> {
                 Piece::Gen(")".into(), pe),
             ],
         });
+    }
+
+    /// ` = <default>` for a destructured parameter, with the parens the source has around the
+    /// default (its loc excludes them), so `x = (1, 2)` keeps its sequence.
+    fn push_default(&self, pieces: &mut Vec<Piece>, loc: &Loc) {
+        let (s, e) = self.unparen(self.start(loc), self.end(loc));
+        pieces.push(Piece::Gen(" = ".into(), s));
+        pieces.push(Piece::Copy(s, e));
     }
 
     /// `hook useX(...)` becomes `function useX(...)`.
@@ -1044,8 +1054,7 @@ impl<'s> Blanker<'s> {
                 }
                 pieces.push(Piece::Stripped(local.0, local.1));
                 if let Some(d) = &p.default {
-                    pieces.push(Piece::Gen(" = ".into(), self.start(d.loc())));
-                    pieces.push(Piece::Copy(self.start(d.loc()), self.end(d.loc())));
+                    self.push_default(&mut pieces, d.loc());
                 }
             }
             if let Some(r) = rest {
@@ -1077,8 +1086,7 @@ impl<'s> Blanker<'s> {
             pieces.push(Piece::Gen(", ".into(), self.start(&rp.loc)));
             pieces.push(Piece::Stripped(self.start(rp.local.loc()), self.end(rp.local.loc())));
             if let Some(d) = &rp.default {
-                pieces.push(Piece::Gen(" = ".into(), self.start(d.loc())));
-                pieces.push(Piece::Copy(self.start(d.loc()), self.end(d.loc())));
+                self.push_default(&mut pieces, d.loc());
             }
         }
         pieces.push(Piece::Gen(") ".into(), self.end(&c.params.loc)));

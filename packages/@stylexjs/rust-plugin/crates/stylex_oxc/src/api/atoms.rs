@@ -12,7 +12,7 @@ use crate::fx::HashMap;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
-use stylex_utils::number::to_js_string;
+use stylex_css::utils::number::to_js_string;
 
 use crate::api::create::{compiled_ns_to_val, stylex_create_set_with};
 use crate::diagnostics::{Res, StxErr};
@@ -200,7 +200,7 @@ impl<'c> Cx<'c> {
     ns.insert("__inline__".into(), Val::Obj(inner.into()));
     let (mut compiled, injected, _) = stylex_create_set_with(&ns, self.opts, &|_| false)?;
     let mut entries: Vec<(String, Option<String>)> = vec![];
-    if self.opts.dev && self.opts.dev_class_names {
+    if self.opts.css.dev && self.opts.dev_class_names {
       let dev = dev_class_name(
         "__inline__",
         None,
@@ -429,7 +429,36 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     let Some((callee, text)) = self.cx.atoms.dynamics.get(&key(c.span)) else {
       return false;
     };
-    self.cx.edits.replace(*callee, text.clone());
+    // Babel replaces the whole call with a new one around the same arguments, so for the Babel
+    // adapter (`Opts::edits`) the call's parentheses are replaced too: the call then gets no
+    // position, as Babel's has none. Edits inside the arguments still apply.
+    let code = self.cx.code;
+    let close = c.span.end - 1;
+    let (first, last) = match (c.arguments.first(), c.arguments.last()) {
+      (Some(f), Some(l)) => (f.span().start, l.span().end),
+      _ => (close, close),
+    };
+    let between = |a: u32, b: u32| code.get(a as usize..b as usize).map(str::trim);
+    if self.cx.opts.edits
+      && between(callee.end, first) == Some("(")
+      && between(last, close).is_some_and(|t| t.is_empty() || (t == "," && first < close))
+      && code.as_bytes().get(close as usize) == Some(&b')')
+    {
+      if first == close {
+        self.cx.edits.replace(c.span, format!("{text}()"));
+      } else {
+        self
+          .cx
+          .edits
+          .replace(Span::new(callee.start, first), format!("{text}("));
+        self
+          .cx
+          .edits
+          .replace(Span::new(last, c.span.end), ")".into());
+      }
+    } else {
+      self.cx.edits.replace(*callee, text.clone());
+    }
     for a in &c.arguments {
       self.visit_argument(a);
     }
@@ -451,12 +480,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       .injects
       .entry(self.stmt_start)
       .or_default()
-      .push_str(&if self.cx.opts.exit_hoist_marker {
-        // js/babel.js holds the declaration back until Program exit, where Babel adds it.
-        format!("const {name} = __oxs_exit_hoist__({text});\n")
-      } else {
-        format!("const {name} = {text};\n")
-      });
+      .push_str(&format!("const {name} = {text};\n"));
     name
   }
 

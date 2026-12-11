@@ -1,8 +1,0 @@
-{
-  "note": "a multi-line block comment after an sx attribute: Babel prints it on its own lines after the converted spread, oxs keeps it on the attribute line",
-  "filename": "$ROOT/src/Comp.js",
-  "syntax": "flow",
-  "options": {},
-  "files": [],
-  "code": "function Comp1() {\n  return (\n    <>\n    <div sx={\"str\"} /*\n */  /></>\n  );\n}"
-}

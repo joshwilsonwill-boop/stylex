@@ -1,7 +1,0 @@
-{
-  "note": "an unbound create() above a create() with an unknown value: Babel reports the unbound one (create() calls must be bound to a bare variable), the first its traversal meets; oxs reports the later one",
-  "filename": "$ROOT/src/App.js",
-  "options": {},
-  "files": [],
-  "code": "import { create } from \"@stylexjs/stylex\";\ncreate({ unused: { color: \"red\" } });\nexport const styles = create({ a: { color: missing } });\n"
-}

@@ -203,14 +203,5 @@
       "Copyright (c) 2018 GitHub"
     ],
     "checked": "as recorded in the supplement of the previous version of this package; not refetched"
-  },
-  "murmur2@0.1.0": {
-    "source": "https://github.com/jcaesar/murmur2rs",
-    "sha256": null,
-    "licenses": [
-      "Apache-2.0"
-    ],
-    "copyright": [],
-    "checked": "declared Apache-2.0 in Cargo.toml; the crate ships no license or NOTICE file and no copyright line is known. The entry for it in the previous version of this package carried SWC's copyright line by mistake and is not used"
   }
 }

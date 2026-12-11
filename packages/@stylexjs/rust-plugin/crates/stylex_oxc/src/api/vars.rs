@@ -11,8 +11,8 @@ use crate::options::Opts;
 use crate::transform::Cx;
 use crate::value::{Obj, Val, to_js};
 use stylex_css::utils::compare_strings::{compare_strings_with_default_first, sort_strings};
-use stylex_utils::hash::create_authored_or_hashed_key;
-use stylex_utils::hash::create_hash;
+use stylex_css::utils::hash::create_authored_or_hashed_key;
+use stylex_css::utils::hash::create_hash;
 
 pub(crate) const SPLIT: &str = "__$$__";
 
@@ -73,12 +73,12 @@ pub(crate) fn priority_for_at_rule(at_rule: &str) -> f64 {
 
 /// Returns the vars object and the injected rules.
 pub fn stylex_define_vars(vars: &Obj, export_id: &str, opts: &Opts) -> Res<(Obj, Vec<Rule>)> {
-  let group = format!("{}{}", opts.prefix, create_hash(export_id));
+  let group = format!("{}{}", opts.css.class_name_prefix, create_hash(export_id));
   let mut out = Obj::default();
   let mut by_at: IndexMap<String, Vec<String>> = IndexMap::default();
   let mut rules = vec![];
   for (key, value) in vars {
-    let nh = create_authored_or_hashed_key(&opts.prefix, export_id, key);
+    let nh = create_authored_or_hashed_key(&opts.css.class_name_prefix, export_id, key);
     out.insert(key.clone(), Val::Str(format!("var(--{nh})")));
     let value = match as_typed(value) {
       Some((syntax, v)) => {
@@ -158,7 +158,7 @@ pub fn stylex_create_theme(
     .iter()
     .map(|a| wrap_with_at_rules(&by_at[a].join(""), a))
     .collect();
-  let override_class = format!("{}{}", opts.prefix, create_hash(&for_hash));
+  let override_class = format!("{}{}", opts.css.class_name_prefix, create_hash(&for_hash));
   let mut rules = vec![];
   for at in &ats {
     let decls = by_at[at].join("");
@@ -201,7 +201,7 @@ pub(crate) fn dev_theme_class(obj: Obj, name: &str, opts: &Opts) -> Obj {
   let dev = format!("{base}__{name}");
   let mut out = Obj::default();
   out.insert(dev.clone(), Val::Str(dev));
-  if opts.css.core.test {
+  if opts.css.test {
     out.insert("$$css".into(), Val::Bool(true));
   } else {
     out.extend(obj);
@@ -340,6 +340,25 @@ pub fn stylex_create_theme_nested(
 }
 
 impl<'c> Cx<'c> {
+  /// Registers `rules`, replaces the call with `obj` and binds `name` to it.
+  fn bind_object(
+    &mut self,
+    scope: &mut Scope,
+    call: Span,
+    name: String,
+    obj: Obj,
+    rules: Vec<Rule>,
+    at: u32,
+  ) -> Res<()> {
+    self.register(rules, at);
+    let obj = Val::Obj(obj.into());
+    let mut s = String::new();
+    to_js(&obj, &mut s);
+    self.edits.replace(call, s);
+    scope.values.insert(name, obj);
+    Ok(())
+  }
+
   pub(crate) fn define_vars<'p, 'a>(
     &mut self,
     scope: &mut Scope<'p, 'a>,
@@ -421,12 +440,7 @@ impl<'c> Cx<'c> {
     let (obj, mut rules) = stylex_define_vars(&vars, &format!("{file}//{name}"), self.opts)?;
     let mut all = side;
     all.append(&mut rules);
-    self.register(all, stmt_start);
-    let mut s = String::new();
-    to_js(&Val::Obj(obj.clone().into()), &mut s);
-    self.edits.replace(c.span, s);
-    scope.values.insert(name, Val::Obj(obj.into()));
-    Ok(())
+    self.bind_object(scope, c.span, name, obj, all, stmt_start)
   }
 
   /// Compiles a `createTheme()` call bound to `name`: the theme object and its rules.
@@ -466,7 +480,7 @@ impl<'c> Cx<'c> {
     };
     let side = std::mem::take(&mut ev.side);
     let (mut obj, mut rules) = stylex_create_theme(&theme_obj, &overrides, self.opts)?;
-    if self.opts.css.core.test || self.opts.dev {
+    if self.opts.css.test || self.opts.css.dev {
       obj = dev_theme_class(obj, name, self.opts);
     }
     let mut all = side;
@@ -482,12 +496,7 @@ impl<'c> Cx<'c> {
     stmt_start: u32,
   ) -> Res<()> {
     let (obj, rules) = self.compile_create_theme(scope, c, &name)?;
-    self.register(rules, stmt_start);
-    let mut s = String::new();
-    to_js(&Val::Obj(obj.clone().into()), &mut s);
-    self.edits.replace(c.span, s);
-    scope.values.insert(name, Val::Obj(obj.into()));
-    Ok(())
+    self.bind_object(scope, c.span, name, obj, rules, stmt_start)
   }
 
   pub(crate) fn define_vars_nested<'p, 'a>(
@@ -529,12 +538,7 @@ impl<'c> Cx<'c> {
       crate::api::consts::stylex_define_consts_nested(&v, &export_id, self.opts)?
     };
     rules.extend(more);
-    self.register(rules, stmt_start);
-    let mut s = String::new();
-    to_js(&Val::Obj(obj.clone().into()), &mut s);
-    self.edits.replace(c.span, s);
-    scope.values.insert(name, Val::Obj(obj.into()));
-    Ok(())
+    self.bind_object(scope, c.span, name, obj, rules, stmt_start)
   }
 
   pub(crate) fn compile_create_theme_nested<'p, 'a>(
@@ -572,7 +576,7 @@ impl<'c> Cx<'c> {
     };
     let mut rules = std::mem::take(&mut ev.side);
     let (mut obj, more) = stylex_create_theme_nested(&theme, &overrides, self.opts)?;
-    if self.opts.css.core.test || self.opts.dev {
+    if self.opts.css.test || self.opts.css.dev {
       obj = dev_theme_class(obj, name, self.opts);
     }
     rules.extend(more);
@@ -588,12 +592,7 @@ impl<'c> Cx<'c> {
     api: &str,
   ) -> Res<()> {
     let (obj, rules) = self.compile_create_theme_nested(scope, c, &name, api)?;
-    self.register(rules, stmt_start);
-    let mut s = String::new();
-    to_js(&Val::Obj(obj.clone().into()), &mut s);
-    self.edits.replace(c.span, s);
-    scope.values.insert(name, Val::Obj(obj.into()));
-    Ok(())
+    self.bind_object(scope, c.span, name, obj, rules, stmt_start)
   }
 }
 
@@ -636,7 +635,7 @@ fn convert_numbers(v: &Val, f: &dyn Fn(f64) -> String) -> Val {
 
 /// `stylex.types.<name>(value)`.
 pub(crate) fn make_type(name: &str, value: &Val) -> Option<Val> {
-  let num = |n: f64| stylex_utils::number::to_js_string(n);
+  let num = |n: f64| stylex_css::utils::number::to_js_string(n);
   let (syntax, v) = match name {
     "angle" => ("<angle>", value.clone()),
     "color" => ("<color>", value.clone()),

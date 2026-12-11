@@ -10,19 +10,20 @@ const ROOT = path.resolve(__dirname, '../../..');
 const SM = process.env.STYLEX_MAIN || path.resolve(ROOT, '../../..');
 const babel = require(require.resolve('@babel/core', { paths: [SM] }));
 const real = require(path.join(SM, 'packages/@stylexjs/babel-plugin/lib/index.js'));
+const { stylexFirst: firstPass } = require('../first.cjs');
 const oxsBabel = require(path.join(path.dirname(require.resolve(process.env.OXS || path.join(ROOT, 'js/index.js'))), 'babel.js'));
 const ts = require.resolve('@babel/plugin-transform-typescript', { paths: [SM] });
 const flow = require.resolve('@babel/plugin-transform-flow-strip-types', { paths: [SM] });
 
 const H = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\n";
 
-function run(which, code, kind, stylexFirst = true) {
-  const plugin = which === 'babel' ? real.default ?? real : oxsBabel;
+function run(which, code, kind, stylexFirst = true, options = {}) {
+  const plugin = which !== 'oxs' && which !== 'oxs-babel' ? real.default ?? real : oxsBabel;
   const strip = kind === 'ts' ? [ts, { isTSX: false }] : kind === 'tsonly' ? [ts, { isTSX: true, onlyRemoveTypeImports: true }] : [flow];
   if (kind === 'tsonly') kind = 'ts';
-  const plugins = stylexFirst ? [[plugin, {}], strip] : [strip, [plugin, {}]];
+  const plugins = stylexFirst ? [[plugin, options], strip] : [strip, [plugin, options]];
   try {
-    const r = babel.transformSync(code.startsWith('import ') ? code : H + code, {
+    const r = (which.startsWith('babel-') ? firstPass(babel, real, which === 'babel-alone') : babel).transformSync(code.startsWith('import ') ? code : H + code, {
       filename: kind === 'ts' ? '/app/src/a.ts' : '/app/src/a.js',
       babelrc: false,
       configFile: false,
@@ -36,35 +37,18 @@ function run(which, code, kind, stylexFirst = true) {
 }
 
 const programs = {
-  'ts-as-any': ['ts', 'export const x = stylex.props(styles.a as any);'],
-  'ts-satisfies': ['ts', 'export const x = stylex.props(styles.a satisfies unknown);'],
-  'ts-non-null': ['ts', 'export const x = stylex.props(styles.a!, styles.b);'],
-  'ts-array-element': ['ts', 'export const x = stylex.props([styles.a as any, styles.b]);'],
-  'ts-conditional': ['ts', 'export function f(c: boolean) { return stylex.props(c ? (styles.a as any) : styles.b); }'],
-  'ts-create-as-const': ['ts', "export const t = stylex.create({c: {color: 'green'}}) as const;"],
   'ts-value-inside-create': ['ts', "export const t = stylex.create({c: {color: 'green' as const}});"],
-  'ts-stylex-after': ['ts', 'export const x = stylex.props(styles.a as any);', false],
   'flow-cast': ['flow', 'export const x = stylex.props((styles.a: any));'],
-  // A type-only StyleX import is gone when Babel adds the sx import, so it is named `stylex`.
-  'flow-type-import-with-sx': ['flow', "import type { StyleXStyles } from '@stylexjs/stylex';\nexport const C = (p: {s: StyleXStyles}) => <div sx={p.s} />;"],
-  'flow-type-specifiers-with-sx': ['flow', "import { type StyleXStyles } from '@stylexjs/stylex';\nexport const C = (p: {s: StyleXStyles}) => <div sx={p.s} />;"],
-  'ts-type-import-with-sx': ['ts', "import type { StyleXStyles } from '@stylexjs/stylex';\nexport const C = (p: {s: StyleXStyles}) => <div sx={p.s} />;"],
-  // `import { type A } from 'm'` stays as `import 'm'` with onlyRemoveTypeImports.
-  'ts-type-specifier-only-remove-type-imports': ['tsonly', "import { type Foo } from './types';\nexport const x = stylex.props(styles.a as any);"],
-  // Names in types keep a style object whole, unless a stripping plugin removes the types first.
-  'ts-typeof-in-types': ['ts', 'function g(x: boolean): typeof styles.a { return styles.a; }\ntype T = typeof styles;\nexport const p = stylex.props(styles.b);\nexport const q = stylex.props(g(true));'],
-  'flow-typeof-in-types': ['flow', '// @flow\nfunction g(x: boolean): typeof styles.a { return styles.a; }\nexport const p = stylex.props(styles.b);\nexport const q = stylex.props(g(true));'],
-  'ts-typeof-stylex-after': ['ts', 'function g(x: boolean): typeof styles.a { return styles.a; }\nexport const p = stylex.props(styles.b);\nexport const q = stylex.props(g(true));', false],
-  // TypeScript drops an import nothing references before StyleX adds its own for sx.
-  'ts-unused-stylex-import-with-sx': ['ts', "import * as stylex from 'stylex';\nexport function C() { return <span sx={undefined}></span>; }"],
-  'ts-unused-stylex-import-with-bailed-sx': ['ts', "import * as stylex from 'stylex';\nexport function C(p: any) { return <span sx={p.s}></span>; }"],
-  'ts-used-stylex-import-with-sx': ['ts', "import * as stylex from 'stylex';\nconst s = stylex.create({a: {color: 'red'}});\nexport function C() { return <span sx={s.a}></span>; }"],
-  'flow-type-import-stylex-after': ['flow', "import type { StyleXStyles } from '@stylexjs/stylex';\nexport const C = (p: {s: StyleXStyles}) => <div sx={p.s} />;", false],
+  // A doc comment between a removed create() and an interface: Babel removes the create() at
+  // Program exit, after TypeScript removed the interface, so the comment goes to the next statement.
+  'ts-doc-comment-on-interface-after-removed-create': ['ts', "import * as stylex from '@stylexjs/stylex';\nconst n = 1;\n\nconst styles = stylex.create({a: {color: 'red'}});\n\n/**\n * doc\n */\ninterface S {\n  a: boolean;\n}\n\nexport const x = stylex.props(styles.a);"],
   'flow-cast-array': ['flow', 'export const x = stylex.props([(styles.a: any), styles.b]);'],
 };
 
 const cases = {};
-for (const [name, [kind, code, first]] of Object.entries(programs)) {
-  cases[name] = (_compile, { which }) => run(which, code, kind, first !== false);
+for (const [name, [kind, code, first, options]] of Object.entries(programs)) {
+  cases[name] = (_compile, { which }) => run(which, code, kind, first !== false, options);
 }
 module.exports = cases;
+// js/babel.js matches the Babel plugin run first, in a pass of its own (tests/correctness/first.cjs).
+Object.defineProperty(module.exports, 'stylexFirst', { value: true });

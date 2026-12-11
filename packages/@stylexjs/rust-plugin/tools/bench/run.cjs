@@ -7,12 +7,11 @@
 
 'use strict';
 
-// One benchmark for Babel, oxs, the previous version of this package (`b`) and oj_stylex (`oj`)
-// on the same files.
+// One benchmark for Babel and oxs on the same files.
 //
 //   yarn workspace @stylexjs/rust-plugin bench [--sets fixtures,apps,lots,private]
-//     [--modes warm,cold,first,pool] [--engines babel,oxs,b,oj] [--reps 11] [--rounds 2]
-//     [--first-n 20] [--pool-threads 8] [--pool-iters 40] [--out .bench/run.json] [--write]
+//     [--modes warm,cold,first,pool] [--engines babel,oxs] [--reps 11] [--rounds 2]
+//     [--first-n 20] [--pool-threads 8] [--pool-iters 40] [--out .bench/run.json]
 //
 // Sets: the benchmark fixtures (perf + size, without lotsOfStyles), the example-app sources as
 // the apps fed the Babel plugin (record them once with tools/bench/record-apps.cjs), the 7.3 MB
@@ -25,16 +24,10 @@
 // Every call gets a unique trailing comment, so a cache of the last parse never answers it.
 // Timings on shared machines are unpinned: per file, Babel runs in its own block and the native
 // engines are interleaved in a fresh random order every rep, every pass is repeated (--rounds), and `oxs` also runs as a second
-// candidate `oxs~` so the A/A spread shows next to the results. --write puts the summary in
-// PERF.md between the bench markers.
+// candidate `oxs~` so the A/A spread shows next to the results.
 //
-// Where the other engines live:
-//   STYLEX_BENCH_B    the package dir of the previous version (packages/@stylexjs/rust-plugin of a worktree of
-//                     86aa3b917c, built with its own target dir).
-//                     Default .bench/b/packages/@stylexjs/rust-plugin. tools/bench/build-b.sh
-//                     makes it.
-//   STYLEX_BENCH_OJ   an oj_stylex build's entry (a module with transformSync and
-//                     processStylexRules).
+// Inputs:
+//   STYLEX_BENCH_ENGINES  a module that adds engines to compare (see ENGINES below).
 //   STYLEX_BENCH_OXS  the oxs entry to time (default js/index.js here). With OXS_ADDON, a
 //                     baseline build can be timed by the same harness.
 //   OXS_PRIVATE_CORPUS  a private corpus dir (manifest.json, babel-compiles.json, options.json).
@@ -62,8 +55,6 @@ for (let i = 2; i < process.argv.length; i++) {
 }
 
 const LOC = {
-  b: path.resolve(process.env.STYLEX_BENCH_B || path.join(PKG, '.bench/b/packages/@stylexjs/rust-plugin')),
-  oj: process.env.STYLEX_BENCH_OJ || null,
   oxs: path.resolve(process.env.STYLEX_BENCH_OXS || path.join(PKG, 'js/index.js')),
   private: process.env.OXS_PRIVATE_CORPUS || null,
   apps: path.resolve(args.apps || path.join(PKG, '.bench/apps')),
@@ -110,26 +101,9 @@ const ENGINES = {
       return (c, options) => mod.transformSync(c.code, { ...options, filename: c.filename });
     },
   },
-  b: {
-    available: () => (fs.existsSync(path.join(LOC.b, 'native', `stylex.${process.platform}-${process.arch}.node`)) ? null : `no build of the earlier SWC-based implementation at ${LOC.b} (tools/bench/build-b.sh)`),
-    load() {
-      const mod = require(path.join(LOC.b, 'index.js'));
-      return (c, options) => mod.transformSync(c.code, { ...strip(options, ['flowParserOptions', 'flow']), filename: c.filename });
-    },
-  },
-  oj: {
-    available: () => (LOC.oj && fs.existsSync(LOC.oj) ? null : 'set STYLEX_BENCH_OJ'),
-    load() {
-      const mod = require(LOC.oj);
-      return (c, options) => {
-        const o = strip(options, ['flowParserOptions', 'flow']);
-        // oj rejects this name. false is the default, so leaving it out changes nothing.
-        if (!o.enableDebugClassNames) delete o.enableDebugClassNames;
-        return mod.transformSync(c.code, { ...o, filename: c.filename });
-      };
-    },
-  },
 };
+// STYLEX_BENCH_ENGINES: a module that adds engines, called with { PKG, REPO, strip }.
+if (process.env.STYLEX_BENCH_ENGINES) Object.assign(ENGINES, require(path.resolve(process.env.STYLEX_BENCH_ENGINES))({ PKG, REPO, strip }));
 
 // ---------------------------------------------------------------- sets
 
@@ -477,7 +451,7 @@ function markdown(result) {
 async function main() {
   const sets = (args.sets || 'fixtures,apps,lots,private').split(',');
   const modes = (args.modes || 'warm,cold,first,pool').split(',');
-  let engines = (args.engines || 'babel,oxs,b,oj').split(',');
+  let engines = (args.engines || Object.keys(ENGINES).join(',')).split(',');
   const notes = [];
   engines = engines.filter((e) => {
     const why = ENGINES[e.replace(/~$/, '')].available();
@@ -528,14 +502,6 @@ async function main() {
   // Synchronous, so the summary is out before worker teardown, even into a pipe.
   fs.writeSync(1, `${md}\n`);
   console.error(`wrote ${path.relative(process.cwd(), out)}`);
-  if (args.write) {
-    const perf = path.join(PKG, 'PERF.md');
-    const text = fs.readFileSync(perf, 'utf8');
-    const a = '<!-- bench:start -->';
-    const b = '<!-- bench:end -->';
-    if (!text.includes(a)) throw new Error('PERF.md has no bench markers');
-    fs.writeFileSync(perf, `${text.slice(0, text.indexOf(a) + a.length)}\n${md}\n${text.slice(text.indexOf(b))}`);
-  }
 }
 
 if (process.argv.includes('--child-first')) firstChild(args['child-first']);

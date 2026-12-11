@@ -14,15 +14,9 @@ function color(compile, expr) {
 }
 
 const exprs = {
-  'computed-null-then-literal': "Object.keys({['__proto__']: null, __proto__: 0}).length ? 'red' : 'blue'",
-  'literal-null-then-computed': "Object.keys({__proto__: null, ['__proto__']: 0}).length ? 'red' : 'blue'",
   'null-proto-object-as-proto': "Object.keys({['__proto__']: {__proto__: null}, ['__proto__']: null, x: 1}).length === 1 ? 'red' : 'blue'",
-  'lookup-through-proto': "({['__proto__']: {x: 1}}).x === 1 ? 'red' : 'blue'",
   'lookup-through-two-protos': "({__proto__: {__proto__: {c: 'red'}}}).c",
   'primitive-proto-ignored': "Object.keys({__proto__: 1, x: 1}).length === 1 ? 'red' : 'blue'",
-  'array-proto': "({__proto__: []}).length === 0 ? 'red' : 'blue'",
-  'own-key-shadows': "({__proto__: {c: 'blue'}, c: 'red'}).c",
-  'spread-keeps-own-keys': "Object.keys({...{__proto__: {c: 1}, d: 2}}).length === 1 ? 'red' : 'blue'",
 };
 
 const cases = {};

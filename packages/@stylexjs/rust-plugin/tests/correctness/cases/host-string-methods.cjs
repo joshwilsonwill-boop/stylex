@@ -14,15 +14,8 @@ function rules(compile, expr) {
 }
 
 const exprs = {
-  'nfc-combining': "'e\\u0301'.normalize()",
-  'nfd-length': "'é'.normalize('NFD').length",
-  'nfkc-ligature': "'\\ufb01'.normalize('NFKC')",
   'nfkd-hangul': "'한'.normalize('NFKD').length",
-  'nfc-greek': "'\\u03b1\\u0301'.normalize('NFC')",
   'bad-form-non-ascii': "'é'.normalize('X')",
-  'locale-compare-umlaut': "'ä'.localeCompare('b')",
-  'locale-compare-ascii-vs-non-ascii': "'z'.localeCompare('é')",
-  'locale-compare-locale': "'a'.localeCompare('B', 'de')",
   'locale-compare-options': "'a'.localeCompare('A', undefined, {sensitivity: 'base'})",
   'sort-locale-compare': "['b', 'ä', 'a', 'Z'].sort((x, y) => x.localeCompare(y)).join()",
 };

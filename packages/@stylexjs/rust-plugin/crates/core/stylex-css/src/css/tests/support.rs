@@ -5,7 +5,7 @@ use std::{
   panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use stylex_structures::stylex_state_options::StyleXStateOptions;
+use crate::structures::stylex_state_options::StyleXStateOptions;
 
 use crate::css::common::normalize_css_property_value;
 
@@ -15,7 +15,10 @@ pub(super) fn default_options() -> StyleXStateOptions {
 
 /// Defaults with font-size pixel-to-rem conversion switched on.
 pub(super) fn rem_enabled_options() -> StyleXStateOptions {
-  StyleXStateOptions::default().with_enable_font_size_px_to_rem(true)
+  StyleXStateOptions {
+    enable_font_size_px_to_rem: true,
+    ..Default::default()
+  }
 }
 
 /// The message of a rejection caught by `catch_unwind`; panics if the call did not reject.

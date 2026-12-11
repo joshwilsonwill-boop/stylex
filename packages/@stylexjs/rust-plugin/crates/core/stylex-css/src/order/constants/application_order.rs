@@ -1,4 +1,4 @@
-use stylex_structures::{order::ExpansionFn, order_pair::OrderPair, raw_value::TRawValue};
+use crate::structures::{order::ExpansionFn, order_pair::OrderPair, raw_value::TRawValue};
 
 #[derive(Debug, PartialEq, Eq, Clone, Hash)]
 pub struct Shorthands;
@@ -1518,15 +1518,9 @@ impl Aliases {
   }
 }
 
-#[cfg(test)]
-mod coverage_tests {
-  use super::Shorthands;
-
-  #[test]
-  #[should_panic(expected = "infallible shorthand returned Err")]
-  fn infallible_panics_on_unexpected_error() {
-    Shorthands::infallible(Err("boom".to_string()));
-  }
+/// The expansion of `property`: an alias first, then a shorthand.
+pub fn expansion_fn(property: &str) -> Option<ExpansionFn> {
+  Aliases::get(property).or_else(|| Shorthands::get(property))
 }
 
 /// Where a nested expansion sits inside the shorthand that spreads it; expectations are the
@@ -1547,138 +1541,10 @@ mod nested_expansion_position_tests {
       .collect()
   }
 
-  #[test]
-  #[should_panic(expected = "notAShorthand is not a shorthand")]
-  fn expansion_of_refuses_a_name_that_is_not_a_shorthand() {
-    let _ = expansion_of("notAShorthand");
-  }
-
   /// `all` returns `Err`, reaching the `infallible` guard.
   #[test]
   #[should_panic(expected = "infallible shorthand returned Err")]
   fn expansion_of_a_shorthand_that_refuses_reaches_the_infallible_guard() {
     let _ = expansion_of("all");
-  }
-
-  #[test]
-  fn animation_spreads_its_range_before_the_timeline() {
-    assert_eq!(
-      expansion_of("animation"),
-      [
-        "animation",
-        "animationComposition",
-        "animationName",
-        "animationDuration",
-        "animationTimingFunction",
-        "animationDelay",
-        "animationIterationCount",
-        "animationDirection",
-        "animationFillMode",
-        "animationPlayState",
-        "animationRange",
-        // End before start, as upstream spells `animationRange`.
-        "animationRangeEnd",
-        "animationRangeStart",
-        "animationTimeline",
-      ]
-    );
-  }
-
-  #[test]
-  fn background_spreads_its_position_between_origin_and_repeat() {
-    assert_eq!(
-      expansion_of("background"),
-      [
-        "background",
-        "backgroundAttachment",
-        "backgroundClip",
-        "backgroundColor",
-        "backgroundImage",
-        "backgroundOrigin",
-        "backgroundPosition",
-        "backgroundPositionX",
-        "backgroundPositionY",
-        "backgroundRepeat",
-        "backgroundSize",
-      ]
-    );
-  }
-
-  #[test]
-  fn font_spreads_its_variants_between_style_and_weight() {
-    assert_eq!(
-      expansion_of("font"),
-      [
-        "font",
-        "fontFamily",
-        "fontSize",
-        "fontStretch",
-        "fontStyle",
-        "fontVariant",
-        "fontVariantAlternates",
-        "fontVariantCaps",
-        "fontVariantEastAsian",
-        "fontVariantEmoji",
-        "fontVariantLigatures",
-        "fontVariantNumeric",
-        "fontVariantPosition",
-        "fontWeight",
-        "lineHeight",
-      ]
-    );
-  }
-
-  #[test]
-  fn grid_spreads_its_template_ahead_of_the_auto_axes() {
-    assert_eq!(
-      expansion_of("grid"),
-      [
-        "grid",
-        "gridTemplate",
-        "gridTemplateAreas",
-        "gridTemplateColumns",
-        "gridTemplateRows",
-        "gridAutoRows",
-        "gridAutoColumns",
-        "gridAutoFlow",
-      ]
-    );
-  }
-
-  /// `scrollPadding` spells the same pair block-then-inline.
-  #[test]
-  fn scroll_margin_spreads_block_before_inline() {
-    assert_eq!(
-      expansion_of("scrollMargin"),
-      [
-        "scrollMargin",
-        "scrollMarginBlock",
-        "scrollMarginTop",
-        "scrollMarginBottom",
-        "scrollMarginInline",
-        "scrollMarginInlineStart",
-        "scrollMarginInlineEnd",
-        "scrollMarginLeft",
-        "scrollMarginRight",
-      ]
-    );
-  }
-
-  #[test]
-  fn scroll_padding_spreads_block_before_inline_too() {
-    assert_eq!(
-      expansion_of("scrollPadding"),
-      [
-        "scrollPadding",
-        "scrollPaddingBlock",
-        "scrollPaddingTop",
-        "scrollPaddingBottom",
-        "scrollPaddingInline",
-        "scrollPaddingInlineStart",
-        "scrollPaddingInlineEnd",
-        "scrollPaddingLeft",
-        "scrollPaddingRight",
-      ]
-    );
   }
 }

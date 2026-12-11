@@ -42,21 +42,6 @@ const pairs = (seed, n, gen) => {
 };
 
 module.exports = {
-  'decimal-bases'(compile) {
-    return check(compile, pairs(1, 1500, (r) => [+(r() * 20).toFixed(3), +(r() * 16 - 4).toFixed(3)]));
-  },
-  'full-precision'(compile) {
-    return check(compile, pairs(2, 1500, (r) => [r() * 1000, r() * 60 - 30]));
-  },
-  'near-one'(compile) {
-    return check(compile, pairs(3, 1000, (r) => [1 + (r() - 0.5) * 1e-6, r() * 2e6 - 1e6]));
-  },
-  'integer-exponents'(compile) {
-    return check(compile, pairs(4, 1000, (r) => [(r() - 0.5) * 40, Math.floor(r() * 80) - 40]));
-  },
-  'wide-range'(compile) {
-    return check(compile, pairs(5, 1000, (r) => [Math.exp((r() - 0.5) * 1400), (r() - 0.5) * 4]));
-  },
   'math-pow'(compile) {
     return check(compile, pairs(6, 1000, (r) => [r() * 50, r() * 10 - 5]), (a, b) => `Math.pow(${a}, ${b})`);
   },

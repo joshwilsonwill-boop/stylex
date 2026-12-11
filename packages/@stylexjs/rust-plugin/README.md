@@ -1,90 +1,51 @@
 # @stylexjs/rust-plugin
 
-A StyleX compiler written in Rust on [oxc](https://oxc.rs). It ships as a Node addon
-with a `transformSync` API and a drop-in replacement for `@stylexjs/babel-plugin`. It is
-private and not published.
+A StyleX compiler written in Rust on [oxc](https://oxc.rs). It takes the same options and
+produces the same output as `@stylexjs/babel-plugin`.
 
-## Status
+## Usage
 
-- Passes 1045 of 1045 tests that the Babel plugin passes in its own Jest suite, with the plugin
-  swapped for this one. Golden fixtures pass 8 of 8.
-- Agrees with the Babel plugin on 100% of 30,000 fuzzed programs over two seeds.
-- Eight example apps (Vite, Vite React, Vite RSC, webpack, Next.js, esbuild, Rspack, React
-  Router) build byte-identical CSS and JS bundles.
-- Per file, 45x to 70x faster than the Babel plugin on the benchmark fixtures and example apps,
-  warm or with a new `classNamePrefix` per call. [PERF.md](PERF.md) has the numbers and the
-  comparison with other native StyleX compilers.
-- `yarn workspace @stylexjs/rust-plugin build:pgo` makes an opt-in profile-guided build, 10 to
-  20% faster with byte-identical output.
+Use it in place of `@stylexjs/babel-plugin` in your Babel config:
 
-## Build and test
-
-You need Node and a Rust toolchain (1.97 or later, which oxc requires). From the repo root,
-after `yarn install`:
-
-```sh
-yarn workspace @stylexjs/babel-plugin build   # the reference the tests compare against
-yarn workspace @stylexjs/rust-plugin build     # cargo build --release, copies js/stylex_oxc.node
-yarn workspace @stylexjs/rust-plugin test
+```js
+// babel.config.js
+module.exports = {
+  plugins: [['@stylexjs/rust-plugin/babel', stylexOptions]],
+};
 ```
 
-`test` runs cargo test, the golden fixtures, the Flow fixtures and fuzzers, the js tests, a
-fuzz run against the built Babel plugin, and the Babel plugin's Jest suite run twice. One run
-uses the real plugin and one uses `js/babel.js`, and every test must end the same way. The root
-`build` and `test:packages` scripts skip this package, because it needs Rust.
-
-`.github/workflows/rust-compiler.yml` runs cargo fmt, clippy `-D warnings`, the build and `test` on
-Linux, macOS and Windows. The addon embeds no build-machine paths, and two builds of one commit
-are byte-identical (`scripts/check-binary-paths.cjs`). After a `Cargo.lock` change, run
-`node scripts/licenses.cjs` to regenerate `THIRD_PARTY_NOTICES.md` and `LICENSE_PROVENANCE.json`.
-`test` fails until you do.
-
-Use it from Node or from a Babel config:
+Or call it directly:
 
 ```js
 const { transformSync, processStylexRules } = require('@stylexjs/rust-plugin');
-const { code, metadata } = transformSync(source, { filename, ...stylexOptions });
-// or in babel.config.js, in place of '@stylexjs/babel-plugin', with the same options
-plugins: [['@stylexjs/rust-plugin/babel', stylexOptions]];
+
+const { code, map, metadata } = transformSync(source, { filename, ...stylexOptions });
+const css = processStylexRules(metadata.stylex, { useLayers: true });
 ```
 
-`yarn workspace @stylexjs/rust-plugin fuzz --count 5000` runs the fuzzer. `bench` compares speed
-with the Babel plugin and other native compilers (see [PERF.md](PERF.md)). `build:pgo` needs `rustup component add llvm-tools` and a built Babel
-plugin. It trains on the Babel plugin's test inputs and the Flow fixtures, not on the files the
-speed numbers come from.
+`transformSync` splices its output into the source, so formatting can differ from Babel's. The
+Babel plugin applies the compiler's edits to Babel's own AST and lets Babel print the file.
 
 ## Flow
 
-Flow files are detected like Babel's Flow plugin does it. Their types are blanked with Flow's
-own Rust parser, and `component`, `hook`, `match` and records are lowered the way
-hermes-parser does. See [FLOW.md](FLOW.md). The parser comes from facebook/flow as a git
-dependency, because it is not on crates.io yet. It builds on stable Rust.
+Files with a `@flow` pragma or a `.js.flow` extension are parsed with Flow's own parser, or with
+oxc when they only use type syntax TypeScript shares with Flow (the same result, faster).
+`component`, `hook` and `match` are lowered the way hermes-parser does it. Set `flow: 'all'` or
+`flow: false` to override detection.
 
-## Layout
+## Building
 
-- `crates/core` is the parser-independent StyleX core.
-- `crates/stylex_oxc` is the oxc front end and the napi addon.
-- `crates/flow_blank` is Flow type blanking and lowering.
-- `js` holds the Node API and the Babel plugin.
-- `tests` and `tools` hold the golden runner, the Flow corpora, the fuzzers and the benchmark.
+You need Node and a Rust toolchain. From the repo root, after `yarn install`:
 
-The compiler's internal name is oxs. It shows up in code, test names and tool output.
-Function options and `env` values cross to Rust through one callback, described in
-[docs/host-bridge.md](docs/host-bridge.md).
+```sh
+yarn workspace @stylexjs/babel-plugin build   # the tests compare against it
+yarn workspace @stylexjs/rust-plugin build
+yarn workspace @stylexjs/rust-plugin test
+```
 
-## Provenance
+After a `Cargo.lock` change, run `node scripts/licenses.cjs` to regenerate the license files.
 
-`crates/core` comes from the previous version of this package (meta/stylex 86aa3b917c, built
-on SWC), with the SWC parts removed. Those crates come from
-[Dwlad90/stylex-swc-plugin](https://github.com/Dwlad90/stylex-swc-plugin) under the MIT
-license. `crates/core/LICENSE`, `NOTICE.md` and `PROVENANCE.md` keep the license, the
-third-party notices and the upstream tree ids. `THIRD_PARTY_NOTICES.md` has the license texts
-of every crate the addon is built from. The rest was written for this package, with
-the Babel plugin as the behavioral spec. It does not use code from any other oxc-based StyleX
-compiler.
+`crates/core` comes from [stylex-swc-plugin](https://github.com/Dwlad90/stylex-swc-plugin) under
+the MIT license. See its [NOTICE](crates/core/NOTICE.md).
 
-## Known differences
-
-Output matches the Babel plugin except where [DIFFERENCES.md](DIFFERENCES.md) says otherwise.
-Through `transformSync` the output is spliced into the source, so formatting can differ.
-Through `js/babel.js` Babel prints it.
+Known differences from the Babel plugin are listed in [DIFFERENCES.md](DIFFERENCES.md).

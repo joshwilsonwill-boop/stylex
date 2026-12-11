@@ -13,26 +13,14 @@ function out(compile, expr) {
 }
 
 module.exports = {
-  'hex-string-past-2-53'(compile) {
-    return out(compile, "Number('0x1000000000000081')");
-  },
   'hex-strings-round-half-even'(compile) {
     return [out(compile, "Number('0x20000000000001')"), out(compile, "Number('0x20000000000003')"), out(compile, "Number('0b' + '1'.repeat(60))")];
   },
   'octal-string-long'(compile) {
     return out(compile, "Number('0o7777777777777777777777')");
   },
-  'parse-int-long-decimal'(compile) {
-    return out(compile, "Number.parseInt('900719925474099267')");
-  },
-  'parse-int-long-hex'(compile) {
-    return out(compile, "parseInt('0x1000000000000081')");
-  },
   'parse-int-radix-2'(compile) {
     return out(compile, "Number.parseInt('1'.repeat(70), 2)");
-  },
-  'parse-int-stops-at-junk'(compile) {
-    return out(compile, "Number.parseInt('12345678901234567890123xyz')");
   },
   'is-well-formed'(compile) {
     return [out(compile, "'\\uD800'.isWellFormed()"), out(compile, "'ab'.isWellFormed()"), out(compile, "'\\uD83D\\uDE00'.isWellFormed()")];

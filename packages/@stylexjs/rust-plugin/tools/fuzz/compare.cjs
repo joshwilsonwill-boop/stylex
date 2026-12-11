@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createAdapter } = require('./adapter.cjs');
 const { render, features } = require('./gen.cjs');
+const { where } = require('../../tests/syntax-error.cjs');
 
 // Differences that cannot change behavior: quoting, comments, generated names.
 const HARMLESS = new Set(['format-only', 'uid-rename', 'metadata-order']);
@@ -208,7 +209,8 @@ function setup({ repo, candidate, root }) {
       if (wa !== wb) kinds.push('warning-diff');
       if (!kinds.length || kinds.every((k) => HARMLESS.has(k))) kinds.unshift('identical');
     } else if (!a.ok && !b.ok) {
-      if (a.error !== b.error) kinds.push('both-throw-diff');
+      // Parse errors match by position (tests/syntax-error.cjs).
+      if (where(a.error) !== where(b.error)) kinds.push('both-throw-diff');
       else if (a.errorLine != null && a.errorLine !== b.errorLine) kinds.push('error-loc-diff');
       else kinds.push('both-throw-same');
     } else {

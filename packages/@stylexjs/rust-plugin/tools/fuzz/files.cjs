@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { setup } = require('./compare.cjs');
+const { where } = require('../../tests/syntax-error.cjs');
 
 const M = path.resolve(__dirname, '../../../../..');
 const args = {};
@@ -75,7 +76,7 @@ for (const f of files) {
       }
       if (a.css !== b.css) kinds.push('css-diff');
     } else if (!a.ok && !b.ok) {
-      if (a.error !== b.error) kinds.push('both-throw-diff');
+      if (where(a.error) !== where(b.error)) kinds.push('both-throw-diff');
     } else kinds.push(a.ok ? 'candidate-only-error' : 'babel-only-error');
     if (!kinds.length) {
       report.same++;

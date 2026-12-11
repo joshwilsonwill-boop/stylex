@@ -7,8 +7,8 @@
 //!
 //! [value scanner]: postcss_value_parser
 
-use postcss_value_parser::{NodeKind, parse};
-use stylex_constants::constants::common::{CSS_CONTENT_FUNCTIONS, CSS_CONTENT_KEYWORDS};
+use crate::constants::common::{CSS_CONTENT_FUNCTIONS, CSS_CONTENT_KEYWORDS};
+use crate::postcss_value_parser::{NodeKind, parse};
 
 #[cfg(test)]
 #[path = "tests/content_test.rs"]

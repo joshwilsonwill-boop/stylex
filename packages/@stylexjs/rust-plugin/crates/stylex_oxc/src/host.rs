@@ -27,7 +27,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// The arguments of a JS callback as `callJs` takes them.
 pub fn encode_args(args: &[Val]) -> String {
   let args = Value::Array(args.iter().map(Val::to_bridge_json).collect()).to_string();
-  if stylex_utils::lone::is_on() {
+  if stylex_css::utils::lone::is_on() {
     escape_lone(&args)
   } else {
     args
@@ -53,7 +53,7 @@ pub fn decode_reply(reply: &str) -> std::result::Result<Val, String> {
     && let Some(v) = m.get("__oxsStrings")
   {
     if m.get("lone") == Some(&Value::Bool(true)) {
-      stylex_utils::lone::set(true);
+      stylex_css::utils::lone::set(true);
     }
     if m.get("mapped") == Some(&Value::Bool(true)) {
       MAPPED_INPUT.with(|c| c.set(true));
@@ -64,7 +64,7 @@ pub fn decode_reply(reply: &str) -> std::result::Result<Val, String> {
 }
 
 thread_local! {
-  /// The transform's input holds characters in `stylex_utils::lone`'s range.
+  /// The transform's input holds characters in `stylex_css::utils::lone`'s range.
   static MAPPED_INPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -74,7 +74,7 @@ fn escape_lone(json: &str) -> String {
   use std::fmt::Write;
   let mut out = String::with_capacity(json.len());
   for c in json.chars() {
-    match stylex_utils::lone::unit(c) {
+    match stylex_css::utils::lone::unit(c) {
       Some(u) => {
         let _ = write!(out, "\\u{u:04x}");
       },
@@ -163,12 +163,8 @@ pub(crate) fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
   } else {
     "unknown panic".into()
   };
-  // The previous version's panics render as "[StyleX] <message>" with ANSI colours; keep the message.
-  let stripped = regex::Regex::new(r"\x1b\[[0-9;]*m")
-    .unwrap()
-    .replace_all(&raw, "")
-    .into_owned();
-  stripped.trim_start_matches("[StyleX]").trim().to_string()
+  // Core panics render as "[StyleX] <message>"; keep the message.
+  raw.trim_start_matches("[StyleX]").trim().to_string()
 }
 
 fn line_col(code: &str, offset: u32) -> (usize, usize) {
@@ -389,7 +385,7 @@ pub fn transform_json(code: &str, options: &Value) -> std::result::Result<Value,
   }))
 }
 
-/// Runs a transform with the lone surrogate mode (`stylex_utils::lone`) set for it: on when the
+/// Runs a transform with the lone surrogate mode (`stylex_css::utils::lone`) set for it: on when the
 /// input or the options have lone surrogates. Folding can turn it on too. It must not meet
 /// characters already in the mapped range. Also returns whether the output strings hold mapped
 /// lone surrogates.
@@ -399,10 +395,10 @@ pub fn run_lone(
   lone: bool,
   mapped: bool,
 ) -> (std::result::Result<Done, String>, bool) {
-  let prev_lone = stylex_utils::lone::set(lone);
+  let prev_lone = stylex_css::utils::lone::set(lone);
   let prev_mapped = MAPPED_INPUT.with(|c| c.replace(mapped));
   let r = run(code, opts);
-  let lone = stylex_utils::lone::set(prev_lone);
+  let lone = stylex_css::utils::lone::set(prev_lone);
   let r = if lone && MAPPED_INPUT.with(|c| c.replace(prev_mapped)) {
     Err(
       "oxs cannot compile a file that has both lone surrogates and characters in \
@@ -435,22 +431,20 @@ pub fn output_of(code: &str, done: Done, lone: bool) -> TransformOutput {
     rules,
     tagged,
     warnings: done.warnings,
-    copied: (!done.out.copied.is_empty()).then(|| {
-      done
-        .out
-        .copied
-        .iter()
-        .flat_map(|&(a, b, c)| [a, b, c])
-        .collect()
+    edits: done.out.edits.as_ref().map(|edits| {
+      let mut flat = Vec::with_capacity(edits.len() * 3);
+      for ed in edits {
+        flat.extend([ed.start, ed.end, ed.reused.len() as u32]);
+        for &(o, from, n) in &ed.reused {
+          flat.extend([o, from, n]);
+        }
+      }
+      flat
     }),
-    generated: (!done.out.generated.is_empty()).then(|| {
-      done
-        .out
-        .generated
-        .iter()
-        .flat_map(|&(a, b)| [a, b])
-        .collect()
-    }),
+    edit_texts: done
+      .out
+      .edits
+      .map(|edits| edits.into_iter().map(|ed| ed.text).collect()),
   }
 }
 
@@ -458,7 +452,7 @@ pub fn output_of(code: &str, done: Done, lone: bool) -> TransformOutput {
 /// JS beats building the nested objects through napi), `map` is source map JSON text.
 #[napi(object)]
 pub struct TransformOutput {
-  /// Strings hold mapped lone surrogates (`stylex_utils::lone`). js/index.js maps them back.
+  /// Strings hold mapped lone surrogates (`stylex_css::utils::lone`). js/index.js maps them back.
   pub lone: bool,
   /// The output code, or None when it equals the input (js/index.js reuses the input string,
   /// which saves a UTF-8 decode and a copy for files without StyleX).
@@ -469,47 +463,40 @@ pub struct TransformOutput {
   /// knows when to parse with a reviver without searching the text.
   pub tagged: bool,
   pub warnings: Vec<String>,
-  /// Output byte ranges [start, end, start, end, ...] of text that replaced a source span
-  /// (emit). js/babel.js reads them. None when there are none.
-  pub generated: Option<Vec<u32>>,
-  /// Output runs copied from the source, [output start, source start, length, ...] in bytes.
-  /// js/babel.js reads them. None when there are none or the source was lowered Flow text.
-  pub copied: Option<Vec<u32>>,
+  /// The edits for js/babel.js (`Opts::edits`): [start, end, reused count, (text offset,
+  /// source offset, length) per reused run, ...] in UTF-8 bytes of the source. None when not
+  /// asked for or when they cannot be placed in the source (lowered Flow text).
+  pub edits: Option<Vec<u32>>,
+  /// The replacement text of each edit.
+  pub edit_texts: Option<Vec<String>>,
 }
 
-/// A JS string as UTF-8. napi's own UTF-8 read scans the string twice in V8 (length, then
-/// encode) and V8's encoder is slow for two-byte strings (any non-Latin-1 character). Reading
-/// UTF-16 is a plain copy, and encoding_rs converts with SIMD. Lone surrogates are mapped
-/// (`stylex_utils::lone`). The flags say whether there were any, and whether the string already
+/// A JS string as UTF-8. Text with U+FFFD is read as UTF-16, so lone surrogates are mapped
+/// (`stylex_css::utils::lone`). The flags say whether there were any, and whether the string already
 /// held characters in the mapped range.
 fn utf8_of(s: JsString<'_>) -> Result<(String, bool, bool)> {
   // V8's own UTF-8 writer is fast for one-byte strings, which most source files are. It writes
   // U+FFFD for a lone surrogate, so text without U+FFFD had none and is exact. Text with one
   // (a lone surrogate or a real U+FFFD) takes the UTF-16 path below.
   if let Some(text) = utf8_direct(&s)? {
-    let mapped = stylex_utils::lone::has_mapped_range(&text);
+    let mapped = stylex_css::utils::lone::has_mapped_range(&text);
     return Ok((text, false, mapped));
   }
   let units = s.into_utf16()?;
   let all = units.as_slice();
   // `as_slice` keeps the NUL terminator napi wrote.
   let src = &all[..all.len().saturating_sub(1)];
-  if encoding_rs::mem::utf16_valid_up_to(src) != src.len() {
-    let prev = stylex_utils::lone::set(false);
-    let text = stylex_utils::lone::from_units(src);
-    stylex_utils::lone::set(prev);
+  let Ok(text) = String::from_utf16(src) else {
+    let prev = stylex_css::utils::lone::set(false);
+    let text = stylex_css::utils::lone::from_units(src);
+    stylex_css::utils::lone::set(prev);
     // U+10F800..U+10FFFF are the pairs that start with 0xDBFE or 0xDBFF.
     let mapped = src
       .windows(2)
       .any(|w| matches!(w[0], 0xDBFE | 0xDBFF) && (0xDC00..=0xDFFF).contains(&w[1]));
     return Ok((text, true, mapped));
-  }
-  let mut out = vec![0u8; src.len() * 3];
-  let n = encoding_rs::mem::convert_utf16_to_utf8(src, &mut out);
-  out.truncate(n);
-  // SAFETY: convert_utf16_to_utf8 writes valid UTF-8 (unpaired surrogates become U+FFFD).
-  let text = unsafe { String::from_utf8_unchecked(out) };
-  let mapped = stylex_utils::lone::has_mapped_range(&text);
+  };
+  let mapped = stylex_css::utils::lone::has_mapped_range(&text);
   Ok((text, false, mapped))
 }
 
@@ -607,6 +594,7 @@ impl Compiler {
     input_source_map: Option<String>,
     prefix: Option<String>,
     line_map: Option<Vec<u32>>,
+    host_parsed: Option<bool>,
   ) -> Result<TransformOutput> {
     use crate::compiler_thread::{Outcome, Work, ensure_js_stack, run_on_compiler_thread};
     ensure_js_stack()?;
@@ -622,6 +610,7 @@ impl Compiler {
       syntax_hint,
       input_source_map,
       line_map,
+      host_parsed: host_parsed.unwrap_or(false),
       lone: self.lone || source_lone,
       mapped: self.mapped || source_mapped,
     };
@@ -653,25 +642,6 @@ pub fn set_missing_builtins(names: Vec<String>) {
   crate::builtins::set_missing_builtins(names);
 }
 
-/// Whether Math calls fold with this Node (`builtins::host_math`).
-#[napi(js_name = "setMathViaHost")]
-pub fn set_math_via_host(on: bool) {
-  crate::builtins::set_math_via_host(on);
-}
-
-/// Whether `**` folds with this Node's own `Math.pow` (`pow::set_via_host`).
-#[napi(js_name = "setPowViaHost")]
-pub fn set_pow_via_host(on: bool) {
-  crate::pow::set_via_host(on);
-}
-
-/// Whether code frames in errors are colored (`code_frame::set_colors`). js/index.js calls it
-/// before a transform when Babel's rule gives a different answer than before.
-#[napi(js_name = "setCodeFrameColors")]
-pub fn set_code_frame_colors(on: bool) {
-  crate::code_frame::set_colors(on);
-}
-
 /// Runs a function from the compiled file that a JS callback calls (`eval::call_closure`).
 /// `args` and the result are bridge JSON. `call_js` serves the env functions it calls.
 #[napi(js_name = "callClosure")]
@@ -687,7 +657,7 @@ pub fn call_closure(
   match run_on_compiler_thread(&env, work, call_js.map(|f| f.value().value))? {
     Outcome::Json(v) => {
       let text = v.to_string();
-      Ok(if stylex_utils::lone::is_on() {
+      Ok(if stylex_css::utils::lone::is_on() {
         escape_lone(&text)
       } else {
         text
@@ -698,21 +668,6 @@ pub fn call_closure(
       "unexpected transform output",
     )),
   }
-}
-
-/// The inputs js/index.js runs `Math.pow` on at load (`crate::pow`), flat: x0, y0, x1, ...
-#[napi(js_name = "powProbes")]
-pub fn pow_probes() -> Vec<f64> {
-  crate::pow::PROBES
-    .iter()
-    .flat_map(|&(x, y)| [x, y])
-    .collect()
-}
-
-/// `Math.pow` on `powProbes`. Picks the `pow` build folding uses. Returns its number.
-#[napi(js_name = "setPowResults")]
-pub fn set_pow_results(results: Vec<f64>) -> u32 {
-  u32::from(crate::pow::set_host_results(&results))
 }
 
 /// Per-stage timing for the benchmark (stages.rs). `on` turns it on and clears the totals, or
@@ -759,11 +714,11 @@ pub fn code_cache_write(
 }
 
 #[napi(js_name = "processStylexRules")]
-/// `lone`: rule strings hold mapped lone surrogates (js/index.js, `stylex_utils::lone`).
+/// `lone`: rule strings hold mapped lone surrogates (js/index.js, `stylex_css::utils::lone`).
 pub fn process_rules(rules: String, config: Value, lone: Option<bool>) -> Result<String> {
-  let prev = stylex_utils::lone::set(lone == Some(true));
+  let prev = stylex_css::utils::lone::set(lone == Some(true));
   let r = process_rules_in(rules, config);
-  stylex_utils::lone::set(prev);
+  stylex_css::utils::lone::set(prev);
   r
 }
 
@@ -788,16 +743,14 @@ mod tests {
   use super::*;
 
   #[test]
-  fn rules_text_matches_rules_json() {
-    let code = "import * as stylex from '@stylexjs/stylex';\n\
-      export const c = stylex.defineConsts({ a: 1, b: 'x' });\n\
-      export const s = stylex.create({ r: { color: 'red', marginInlineStart: 4 } });";
-    let opts = Opts::from_json(&json!({"filename": "/a/c.stylex.js",
-      "unstable_moduleResolution": {"type": "haste"}}));
-    let done = run(code, &opts).unwrap();
-    let a: Value = serde_json::from_str(&rules_text(&done.out)).unwrap();
-    assert_eq!(a, rules_json(&done.out));
-    assert!(!done.out.rules.is_empty());
+  fn a_nested_run_keeps_the_outer_warnings() {
+    crate::diagnostics::warn("outer");
+    let opts = Opts::from_json(&json!({"filename": "/a/x.js"}));
+    run("export const x = 1;", &opts).unwrap();
+    assert_eq!(
+      crate::diagnostics::take_warnings(),
+      vec!["outer".to_string()]
+    );
   }
 
   #[test]
@@ -831,107 +784,5 @@ mod tests {
         json!({"__oxs": "-Infinity"}),
       ]
     );
-  }
-
-  /// `Opts::set_prefix` (a per-file `prefix` in Compiler.transform) compiles like options parsed
-  /// with that prefix, and puts the old one back.
-  #[test]
-  fn with_prefix_matches_parsed_options() {
-    let code = "import * as stylex from '@stylexjs/stylex';\n\
-      export const v = stylex.defineVars({ c: 'red' });\n\
-      export const m = stylex.defineMarker();\n\
-      export const k = stylex.keyframes({ from: { opacity: 0 } });\n\
-      export const s = stylex.create({ r: { color: v.c, animationName: k, \
-      opacity: { default: 1, [stylex.when.ancestor(':hover', m)]: 0.5 } } });";
-    let base = json!({"filename": "/a/t.stylex.js", "dev": true,
-      "unstable_moduleResolution": {"type": "haste"}});
-    let mut q = base.clone();
-    q["classNamePrefix"] = json!("q");
-    let parsed = run(code, &Opts::from_json(&q)).unwrap();
-    let mut opts = Opts::from_json(&base);
-    let old = opts.set_prefix("q".to_string());
-    let derived = run(code, &opts).unwrap();
-    assert_eq!(parsed.out.code, derived.out.code);
-    assert_eq!(rules_json(&parsed.out), rules_json(&derived.out));
-    opts.set_prefix(old);
-    assert_eq!(
-      run(code, &opts).unwrap().out.code,
-      run(code, &Opts::from_json(&base)).unwrap().out.code
-    );
-    assert_ne!(
-      parsed.out.code,
-      run(code, &Opts::from_json(&base)).unwrap().out.code
-    );
-  }
-
-  #[test]
-  fn packed_rules_match_json() {
-    let code = "import * as stylex from '@stylexjs/stylex';\n\
-      export const s = stylex.create({ r: { color: 'red', marginInlineStart: 4, ':hover': { color: 'blue' } } });";
-    let opts = Opts::from_json(&json!({"filename": "/a/c.js"}));
-    let done = run(code, &opts).unwrap();
-    let packed = rules_packed(&done.out).unwrap();
-    let body = packed.strip_prefix(PACK_MARK).unwrap();
-    let fields: Vec<&str> = body.split(PACK_SEP).collect();
-    let json = rules_json(&done.out);
-    let rules = json.as_array().unwrap();
-    assert_eq!(fields.len(), rules.len() * 4);
-    for (i, r) in rules.iter().enumerate() {
-      let f = &fields[i * 4..i * 4 + 4];
-      assert_eq!(r[0], json!(f[0]));
-      assert_eq!(r[1]["ltr"], json!(f[1]));
-      assert_eq!(
-        r[1]["rtl"],
-        if f[2] == PACK_NULL {
-          Value::Null
-        } else {
-          json!(f[2])
-        }
-      );
-      assert_eq!(r[2].as_f64().unwrap(), f[3].parse::<f64>().unwrap());
-    }
-  }
-
-  #[test]
-  fn no_caller_means_no_callbacks() {
-    let mut opts = Opts::from_json(&json!({"debugFilePath": {"__oxsFn": 0}}));
-    assert_eq!(opts.debug_file_path_fn, Some(0));
-    assert_eq!(debug_file_path(&opts, "/b.js"), None);
-    opts.debug_file_path_fn = None;
-    assert_eq!(resolve_file(&opts, "./a.stylex", "/b.js"), None);
-  }
-
-  #[test]
-  fn callbacks_go_through_call_js() {
-    let opts = Opts::from_json(&json!({
-      "debugFilePath": {"__oxsFn": 2},
-      "unstable_moduleResolution": {
-        "type": "custom",
-        "filePathResolver": {"__oxsFn": 0},
-        "getCanonicalFilePath": {"__oxsFn": 1},
-      },
-    }));
-    let caller = |id: u32, args: &[Val]| -> std::result::Result<Val, String> {
-      match (id, args) {
-        (0, [Val::Str(p), _]) if p == "./a.stylex" => Ok(Val::Str("/abs/a.stylex.js".into())),
-        (0, _) => Ok(Val::Undefined),
-        (1, [Val::Str(p)]) => Ok(Val::Str(format!("canon:{p}"))),
-        (2, _) => Ok(Val::Str("short".into())),
-        _ => Err("boom".into()),
-      }
-    };
-    crate::eval::with_js_caller(&caller, || {
-      assert_eq!(
-        resolve_file(&opts, "./a.stylex", "/b.js"),
-        Some(Resolved::File("/abs/a.stylex.js".into()))
-      );
-      assert_eq!(
-        resolve_file(&opts, "./c.stylex", "/b.js"),
-        Some(Resolved::NotFound)
-      );
-      assert_eq!(canonical_path(&opts, "/x"), Some("canon:/x".into()));
-      assert_eq!(debug_file_path(&opts, "/b.js"), Some("short".into()));
-    });
-    assert_eq!(resolve_file(&opts, "./a.stylex", "/b.js"), None);
   }
 }

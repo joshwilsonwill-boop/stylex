@@ -8,7 +8,7 @@
 //! [value scanner]: postcss_value_parser
 
 use crate::css::common::nests_too_deeply;
-use postcss_value_parser::{Node, NodeKind, ValueParser};
+use crate::postcss_value_parser::{Node, NodeKind, ValueParser};
 
 /// The parts of `css_string`, in the order the expansion consumes them; empty parts are kept.
 pub fn split_value_parts(css_string: &str) -> Vec<String> {

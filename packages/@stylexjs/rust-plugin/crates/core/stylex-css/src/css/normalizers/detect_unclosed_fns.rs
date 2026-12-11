@@ -1,9 +1,9 @@
 //! Ported normalizer 1 of 9 in upstream's order; `normalize_value.rs` has the run order.
 
-use postcss_value_parser::{NodeKind, ValueParser};
-use stylex_constants::constants::messages::LINT_UNCLOSED_FUNCTION;
+use crate::constants::messages::LINT_UNCLOSED_FUNCTION;
+use crate::postcss_value_parser::{NodeKind, ValueParser};
 
-use stylex_macros::stylex_panic;
+use crate::stylex_panic;
 
 /// Rejects a value carrying a function that was never closed, with Babel's bare message.
 pub fn detect_unclosed_fns(ast: &mut ValueParser, _key: &str) {

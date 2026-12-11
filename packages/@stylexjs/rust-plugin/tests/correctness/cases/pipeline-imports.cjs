@@ -10,14 +10,15 @@ const ROOT = path.resolve(__dirname, '../../..');
 const SM = process.env.STYLEX_MAIN || path.resolve(ROOT, '../../..');
 const babel = require(require.resolve('@babel/core', { paths: [SM] }));
 const real = require(path.join(SM, 'packages/@stylexjs/babel-plugin/lib/index.js'));
+const { stylexFirst: firstPass } = require('../first.cjs');
 const oxsBabel = require(path.join(path.dirname(require.resolve(process.env.OXS || path.join(ROOT, 'js/index.js'))), 'babel.js'));
 const rest = require.resolve('@babel/plugin-transform-object-rest-spread', { paths: [SM] });
 const jsx = require.resolve('@babel/plugin-transform-react-jsx', { paths: [SM] });
 
 function run(which, code, options, others, stylexAt = 0) {
-  const plugin = which === 'babel' ? real.default ?? real : oxsBabel;
+  const plugin = which !== 'oxs' && which !== 'oxs-babel' ? real.default ?? real : oxsBabel;
   try {
-    return babel.transformSync(code, {
+    return (which.startsWith('babel-') ? firstPass(babel, real, which === 'babel-alone') : babel).transformSync(code, {
       filename: '/app/src/a.js',
       babelrc: false,
       configFile: false,
@@ -29,14 +30,8 @@ function run(which, code, options, others, stylexAt = 0) {
   }
 }
 
-const S = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}});\n";
 const programs = {
-  'sx-after-rest': ['export const C = (p) => { const {...r} = p; return <div sx={styles.a} />; };', { sxPropName: 'sx' }, [rest]],
-  'sx-before-rest': ['export const C = (p) => <div sx={styles.a}>{((q) => { const {...r} = q; return r; })(p)}</div>;', { sxPropName: 'sx' }, [rest]],
   'sx-with-classic-jsx': ['export const C = (p) => <div {...p} sx={styles.a} />;', { sxPropName: 'sx' }, [[jsx, { runtime: 'classic' }]]],
-  'inject-after-rest': [S + 'export const C = (p) => { const {...r} = p; return stylex.props(styles.a); };', { runtimeInjection: true }, [rest]],
-  'inject-before-rest': [S + 'export function f(p) { const {...r} = p; return r; }', { runtimeInjection: true }, [rest]],
-  'inject-and-sx': [S + 'export const C = (p) => { const {...r} = p; return <div sx={styles.a} />; };', { runtimeInjection: true, sxPropName: 'sx' }, [rest]],
 };
 
 // A conditional sx value folds to an indexed object; StyleX after the classic JSX transform,
@@ -57,3 +52,5 @@ for (const [name, [code, options, others, at]] of Object.entries(programs)) {
   cases[name] = (_compile, { which }) => run(which, code, options, others, at);
 }
 module.exports = cases;
+// js/babel.js matches the Babel plugin run first, in a pass of its own (tests/correctness/first.cjs).
+Object.defineProperty(module.exports, 'stylexFirst', { value: true });

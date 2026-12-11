@@ -16,56 +16,17 @@ const ADDON = process.env.OXS_ADDON || path.join(__dirname, 'stylex_oxc.node');
 // Loaded with this module, as napi packages usually do: loading the native code (about 1 ms)
 // is part of startup, not of the first file's transform.
 const native = require(ADDON);
-function addon() {
-  return native;
-}
-// Folding computes as this Node does (crates/stylex_oxc/src/pow, builtins.rs). `**` uses the
-// port of the `pow` this Node runs, or asks this Node where no port is exact: a `pow` none of
-// the known ones, and Windows, where node.exe links its own C runtime. Math functions always
-// ask this Node: builds with fused multiply-adds (macOS arm64, some GCC builds) round the last
-// digit of V8's fdlibm differently on inputs no probe list covers. Built-ins this Node lacks
-// (String.prototype.isWellFormed on Node 18, Math.f16round before Node 24) deopt, as Babel's
-// evaluation does here. Every compiler gets a callback for these folds (`makeCallJs`).
+// Math functions and `**` fold with this Node's own Math (crate::builtins::host_math): their
+// last digit depends on how Node was built. Every compiler gets a callback for these folds
+// (`makeCallJs`). Built-ins this Node lacks (String.prototype.isWellFormed on Node 18,
+// Math.f16round before Node 24) deopt, as Babel's evaluation does here.
 {
-  // OXS_FOLD_WITH_NODE=1 asks Node for every fold it can (tests use it to run the Windows and
-  // macOS paths anywhere).
-  const force = process.env.OXS_FOLD_WITH_NODE === '1';
-  const p = native.powProbes();
-  const results = [];
-  for (let i = 0; i < p.length; i += 2) results.push(Math.pow(p[i], p[i + 1]));
-  const variant = native.setPowResults(results);
-  // 2: none of the known pows; 3: the C library's (Node 24's --use-std-math-pow).
-  const powViaHost = force || variant === 2 || (variant === 3 && process.platform === 'win32');
-  native.setPowViaHost(powViaHost);
-  native.setMathViaHost(true);
   const missing = native.builtinNames().filter((name) => {
     let v = globalThis;
     for (const part of name.split('.')) v = v == null ? undefined : v[part];
     return typeof v !== 'function';
   });
   native.setMissingBuiltins(missing);
-}
-
-// Code frames in errors are colored by @babel/code-frame's rule: picocolors' check, made once
-// when the module loads (NO_COLOR or --no-color turn it off; FORCE_COLOR, --color, Windows, a
-// TTY stdout or CI turn it on), unless FORCE_COLOR is "0" or "false" when the frame is made.
-const PICOCOLORS_SUPPORTED = (() => {
-  const p = process || {};
-  const argv = p.argv || [];
-  const env = p.env || {};
-  return (
-    !(!!env.NO_COLOR || argv.includes('--no-color')) &&
-    (!!env.FORCE_COLOR || argv.includes('--color') || p.platform === 'win32' || ((p.stdout || {}).isTTY && env.TERM !== 'dumb') || !!env.CI)
-  );
-})();
-let codeFrameColors = null;
-function syncCodeFrameColors() {
-  const force = process.env.FORCE_COLOR;
-  const on = force === '0' || force === 'false' ? false : PICOCOLORS_SUPPORTED;
-  if (on !== codeFrameColors) {
-    codeFrameColors = on;
-    native.setCodeFrameColors(on);
-  }
 }
 
 // Keys the harness adds to the plugin options. Real callers never pass them.
@@ -90,7 +51,15 @@ function mockedModuleResolve() {
   return null;
 }
 
-// callJs(id, argsJson) -> resultJson, the one callback Rust uses.
+// callJs(id, argsJson) -> resultJson, the one callback Rust uses. It is left out when the
+// options hold no functions and no host values.
+//
+// `id` indexes `fns`, which encodeValue fills while it encodes the options. HOST_OP asks about
+// a host value instead: ["get", id, key], ["string", id], ["static", name, ...args] for an
+// `Object` static, or ["math", name, ...args]. `argsJson` is a JSON array of bridge values
+// (see encodeValue in options.js). The reply is one bridge value, or
+// {__oxsStrings: value, lone, mapped} when its strings needed surrogate mapping, or
+// {__oxsErr: message} when the call failed.
 //
 // A throw from a caller's function (env function, resolver, getCanonicalFilePath,
 // debugFilePath) is kept here as thrown, and `run` throws that value when the transform
@@ -263,7 +232,7 @@ function build(options) {
   }
   const host = { thrown: NO_THROW };
   return {
-    compiler: new (addon().Compiler)(JSON.stringify(nativeOptions)),
+    compiler: new (native.Compiler)(JSON.stringify(nativeOptions)),
     errors,
     host,
     fns,
@@ -440,7 +409,7 @@ function inputMapText(m) {
 }
 
 // Strings from the compiler hold lone surrogates as U+10F800 + (unit - 0xD800) when `lone` is
-// set (stylex_utils::lone). Map them back to code units.
+// set (stylex_css::utils::lone). Map them back to code units.
 const MAPPED = /[\u{10F800}-\u{10FFFF}]/gu;
 const unmapChar = (c) => String.fromCharCode(c.codePointAt(0) - 0x10f800 + 0xd800);
 const unmap = (t) => (t == null ? t : t.replace(MAPPED, unmapChar));
@@ -449,6 +418,7 @@ function unmapLone(out) {
   out.map = unmap(out.map);
   out.rules = unmap(out.rules);
   out.warnings = out.warnings.map(unmap);
+  if (out.editTexts != null) out.editTexts = out.editTexts.map(unmap);
 }
 
 // Non-finite numbers in defineConsts values arrive tagged (host.rs const_val_json).
@@ -542,7 +512,6 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
   const host = entry.host;
   const saved = host.thrown;
   host.thrown = NO_THROW;
-  syncCodeFrameColors();
   try {
     out = entry.compiler.transform(
       code,
@@ -554,6 +523,8 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
       inputMapText(inputSourceMap),
       prefix,
       lineMap,
+      // Through js/babel.js, Babel parsed the text and raised its early errors already.
+      !prefixHostThrows,
     );
   } catch (e) {
     failure = e;
@@ -566,7 +537,8 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
   }
   if (failure !== null) throw toError(failure);
   if (out.lone) unmapLone(out);
-  if (VERIFY_OUTPUT && out.code != null && out.code !== code) verifyOutput(out.code, filename, syntaxHint);
+  // js/babel.js applies the edits to Babel's AST and does not read the text.
+  if (VERIFY_OUTPUT && out.code != null && out.code !== code && out.edits == null) verifyOutput(out.code, filename, syntaxHint);
   const mapText = out.map;
   const result = {
     code: out.code ?? code,
@@ -583,10 +555,9 @@ function run(entry, prefix, code, filename, syntaxHint, inputSourceMap, prefixHo
       get: () => (parsed === undefined ? (parsed = JSON.parse(mapText)) : parsed),
     });
   }
-  // UTF-8 byte ranges [start, end, ...] of text that replaced a source span (js/babel.js).
-  if (out.generated != null) Object.defineProperty(result, 'generated', { value: out.generated });
-  // Runs copied from the source [output start, source start, length, ...] in bytes (js/babel.js).
-  if (out.copied != null) Object.defineProperty(result, 'copied', { value: out.copied });
+  // The edits as applied (js/babel.js): [start, end, reused count, (text offset, source offset,
+  // length) per reused run, ...] in UTF-8 bytes, and each edit's text.
+  if (out.edits != null) Object.defineProperty(result, 'edits', { value: { list: out.edits, texts: out.editTexts } });
   return result;
 }
 
@@ -665,7 +636,7 @@ function processStylexRules(rules, config = {}) {
     ];
   });
   const text = withStringFlags(() => JSON.stringify(normalized, (_k, v) => (typeof v === 'string' ? encodeLoneString(v) : v)));
-  const css = addon().processStylexRules(text.value, config ?? null, text.lone);
+  const css = native.processStylexRules(text.value, config ?? null, text.lone);
   return text.lone ? unmap(css) : css;
 }
 

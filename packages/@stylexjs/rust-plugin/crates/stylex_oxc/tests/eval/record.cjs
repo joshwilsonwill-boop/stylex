@@ -79,11 +79,14 @@ for (const c of cases) {
     code,
     options: { ...options, filename },
     jsOnly: hasFunctions(options) || undefined,
-    expected: babelResult,
+    // eval_babel.rs compares metadata and errors, not Babel's code.
+    expected: { ...babelResult, code: undefined },
   });
 }
 // Paths inside this directory are stored as {{DIR}} so any checkout can replay them.
-fs.writeFileSync(path.join(__dirname, 'expected.json'), JSON.stringify(out, null, 1).split(__dirname).join('{{DIR}}') + '\n');
+// One case per line.
+const text = `[\n${out.map((c) => JSON.stringify(c)).join(',\n')}\n]\n`;
+fs.writeFileSync(path.join(__dirname, 'expected.json'), text.split(__dirname).join('{{DIR}}'));
 console.log(`recorded ${out.length} cases`);
 
 if (process.argv.includes('--compare')) {

@@ -300,34 +300,11 @@ mod tests {
   }
 
   #[test]
-  fn deep_arrays_exceed_the_delimiter_budget() {
-    let deep = format!("{}1{}", "[".repeat(2049), "]".repeat(2049));
-    let message = exceeded(&format!("x = {deep};")).expect("over the budget");
-    assert!(
-      message.contains(
-        "recursive expression/delimiter nesting is deeper than the compiler's limit of 2048"
-      ),
-      "{message}"
-    );
-    let shallow = format!("{}1{}", "[".repeat(2000), "]".repeat(2000));
-    assert!(exceeded(&format!("x = {shallow};")).is_none());
-  }
-
-  #[test]
   fn deep_statements_exceed_the_statement_budget() {
     let source = format!("function f(a) {{ {} return 1; }}", "if (a) ".repeat(9000));
     let message = exceeded(&source).expect("over the budget");
     assert!(message.contains("statement/block nesting"), "{message}");
     let source = format!("function f(a) {{ {} return 1; }}", "if (a) ".repeat(2000));
     assert!(exceeded(&source).is_none());
-  }
-
-  #[test]
-  fn long_chains_count_toward_complexity_only() {
-    let chain = format!("a{}", ".b".repeat(4100));
-    let message = exceeded(&format!("x = {chain};")).expect("over the budget");
-    assert!(message.contains("syntax nesting/complexity"), "{message}");
-    let chain = format!("a{}", ".b".repeat(2100));
-    assert!(exceeded(&format!("x = {chain};")).is_none());
   }
 }

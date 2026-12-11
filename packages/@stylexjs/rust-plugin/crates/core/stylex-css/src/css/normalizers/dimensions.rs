@@ -1,6 +1,6 @@
 //! The walk two of the ported normalizers share.
 
-use postcss_value_parser::{Dimension, Node, NodeKind, ValueParser, unit};
+use crate::postcss_value_parser::{Dimension, Node, NodeKind, ValueParser, unit};
 
 /// Visits every word node that splits into a number and a unit; `visit` returns a replacement.
 ///

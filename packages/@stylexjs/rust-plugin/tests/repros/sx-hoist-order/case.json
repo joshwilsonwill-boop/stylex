@@ -1,7 +1,0 @@
-{
-  "note": "a bailed props() spread before a bailed sx prop on one element: Babel hoists their objects in attribute order (_temp for the spread), oxs hoisted the sx one first",
-  "filename": "$ROOT/src/App.js",
-  "options": {},
-  "files": [],
-  "code": "import * as $x from \"@stylexjs/stylex\";\nexport function C() {\n  return <span {...$x.props(a, $x.defaultMarker())} sx={[b, $x.defaultMarker()]} />;\n}\n"
-}

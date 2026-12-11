@@ -4,18 +4,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod media;
-mod numbers;
 mod process;
 
 pub use process::{process_stylex_rules, process_stylex_rules_checked};
 
 pub(crate) const LOGICAL_FLOAT_START_VAR: &str = "--stylex-logical-start";
 pub(crate) const LOGICAL_FLOAT_END_VAR: &str = "--stylex-logical-end";
-
-/// The priority of a rule key, as the compiler core assigns it.
-pub(crate) fn get_priority(key: &str) -> f64 {
-  stylex_css::css::common::get_priority(key)
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RuleFields {

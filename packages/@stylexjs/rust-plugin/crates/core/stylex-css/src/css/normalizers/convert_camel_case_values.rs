@@ -2,8 +2,8 @@
 
 use std::borrow::Cow;
 
-use postcss_value_parser::{NodeKind, ValueParser};
-use stylex_utils::string::dashify;
+use crate::postcss_value_parser::{NodeKind, ValueParser};
+use crate::utils::string::dashify;
 
 /// Rewrites a camel-cased property name in a value (`transitionProperty: 'backgroundColor'`)
 /// into CSS spelling.

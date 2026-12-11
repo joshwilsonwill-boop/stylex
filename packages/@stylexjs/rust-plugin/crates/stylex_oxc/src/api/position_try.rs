@@ -10,7 +10,7 @@ use crate::eval::{Eval, Scope};
 use crate::options::Opts;
 use crate::transform::Cx;
 use crate::value::{Obj, Val, js_string};
-use stylex_utils::hash::create_hash;
+use stylex_css::utils::hash::create_hash;
 
 pub fn stylex_position_try(style: &Obj, opts: &Opts) -> Res<(String, Injectable)> {
   let expanded = preprocess_flat(style, opts, true)?;
@@ -36,7 +36,7 @@ pub fn stylex_position_try(style: &Obj, opts: &Opts) -> Res<(String, Injectable)
   };
   let ltr_s = build(ltr_pairs);
   let rtl_s = build(rtl_pairs);
-  let name = format!("--{}{}", opts.prefix, create_hash(&ltr_s));
+  let name = format!("--{}{}", opts.css.class_name_prefix, create_hash(&ltr_s));
   let ltr = format!("@position-try {name} {{{ltr_s}}}");
   let rtl = if ltr_s == rtl_s {
     None

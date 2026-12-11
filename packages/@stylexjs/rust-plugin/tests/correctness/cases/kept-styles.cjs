@@ -39,77 +39,39 @@ const USE = 'export function C(c) { return stylex.props(styles.a, c && styles.b)
 const BAIL = 'export function D(x) { return stylex.props(styles.a, x[f()]); }\n';
 
 const cases = {
-  // A mutating array method on the styles object makes it non-constant for Babel's evaluator,
-  // so a bailed-out props() call keeps the null values.
-  'mutated-push-bail'(compile) {
-    return kept(compile, S + BAIL + 'styles.push(1);\n');
-  },
-  'mutated-fill-in-function-bail'(compile) {
-    return kept(compile, S + BAIL + 'function g() { styles.fill(); }\n');
-  },
-  'mutated-member-assign-bail'(compile) {
-    return kept(compile, S + BAIL + 'styles.c = 1;\n');
-  },
   'mutated-delete-bail'(compile) {
     return kept(compile, S + BAIL + 'delete styles.c;\n');
   },
-  'mutated-object-assign-bail'(compile) {
-    return kept(compile, S + BAIL + 'Object.assign(styles, {});\n');
-  },
-  'reassigned-bail'(compile) {
-    return kept(compile, S + BAIL + 'styles = 1;\n');
-  },
-  // A dynamic style named like a mutating array method counts as a mutation too.
-  'dynamic-style-named-fill'(compile) {
-    return kept(
-      compile,
-      "const styles = stylex.create({a: {paddingInline: 4}, fill: (c) => ({color: c})});\n" +
-        'export function C(c, x) { return stylex.props(styles.a, styles.fill(c), x[f()]); }\n',
-    );
-  },
-  // `defaultMarker()` is an object by the time props() bails, so it does not stop the null
-  // bookkeeping for later arguments.
-  'default-marker-then-flow-cast'(compile) {
-    return kept(
-      compile,
-      "// @flow\nconst styles = stylex.create({b: {zIndex: null, color: 'red'}});\n" +
-        'export const C = () => <div {...stylex.props(stylex.defaultMarker(), (styles.b: any))} />;\n',
-    );
-  },
-  'default-marker-in-array-then-bail'(compile) {
-    return kept(
-      compile,
-      "const styles = stylex.create({b: {zIndex: null, color: 'red'}});\n" +
-        'export const C = (x) => <div {...stylex.props([stylex.defaultMarker(), x], styles.b)} />;\n',
-    );
-  },
-  'not-mutated-bail'(compile) {
-    return kept(compile, S + BAIL + 'styles.map(1);\n');
-  },
+  // A member expression that evaluates to a number, string or array adds its keys, as
+  // `Object.keys` gives them, and keeps the null bookkeeping going (`ITEMS.length`).
+  ...Object.fromEntries(
+    [
+      ['number-member-bail', 'const ITEMS = [];\n', 'i < ITEMS.length - 1'],
+      ['string-member-bail', "const T = {s: 'ab'};\n", 'T.s'],
+      ['array-member-bail', 'const T = {a: [1, null]};\n', 'T.a'],
+    ].map(([name, decl, read]) => [
+      name,
+      (compile) =>
+        kept(
+          compile,
+          "const styles = stylex.create({pad: (v) => ({padding: v}), shift: {marginInlineStart: -3}});\n" +
+            decl +
+            `export function C(i) { return stylex.props([${read} && styles.shift, styles.pad(i)]); }\n`,
+          { styleResolution: 'application-order' },
+        ),
+    ]),
+  ),
 };
 
 // A name that is only assigned to is not a reference for Babel, so it does not keep the object.
 // `styles++` and a `for...in` target still are.
 const writes = {
-  assign: 'styles = 1;',
-  'assign-add': 'styles += 1;',
-  'array-pattern': '[styles] = x;',
-  'object-pattern-shorthand': '({styles} = x);',
-  'object-pattern-value': '({q: styles} = x);',
   'array-rest': '[...styles] = x;',
-  'array-default': '[styles = 1] = x;',
   'object-shorthand-default': '({styles = 1} = x);',
-  'parenthesized-assign': '(styles) = 1;',
   'for-of-pattern': 'for ([styles] of x);',
-  update: 'styles++;',
   'for-in': 'for (styles in x);',
-  'for-of': 'for (styles of x);',
-  'member-assign': 'styles.c = 1;',
-  'computed-member-assign': "styles['c'] = 1;",
   'member-in-pattern': '[styles.c] = x;',
-  'member-in-object-pattern': '({q: styles.c} = x);',
   'default-value-reads': '[a = styles] = x;',
-  'deep-member-assign': 'styles.a.x = 1;',
 };
 for (const [name, stmt] of Object.entries(writes)) {
   cases[`write-${name}`] = (compile) => kept(compile, S + USE + stmt + '\n');

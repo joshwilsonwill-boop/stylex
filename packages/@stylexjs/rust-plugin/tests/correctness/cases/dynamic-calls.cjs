@@ -14,19 +14,26 @@ function outcome(compile, code) {
 
 const use = (call) => `export function C({p}) { return <div {...stylex.props(p ? [${call}] : null)} />; }\n`;
 const programs = {
-  'unknown-global-before-unit': 'export const styles = stylex.create({root: (v) => ({width: Math})});\n' + use('styles.root()'),
-  'unknown-global-no-unit': 'export const styles = stylex.create({root: (v) => ({color: Math})});\n' + use('styles.root()'),
-  'unit-wrapper': 'export const styles = stylex.create({root: (v) => ({width: v})});\n' + use('styles.root(1)'),
-  'no-unit': "export const styles = stylex.create({root: (v) => ({color: v})});\n" + use("styles.root('red')"),
-  'global-then-unit': 'export const styles = stylex.create({root: (v) => ({color: Math, width: v})});\n' + use('styles.root(1)'),
   'static-part-first': "export const styles = stylex.create({root: (v) => ({color: 'red', width: v})});\n" + use('styles.root(1)'),
   // Typed parameters: the arrow still runs.
   'typed-unit-wrapper': 'export const styles = stylex.create({root: (v: number) => ({height: v})});\n' + use('styles.root()'),
-  'typed-no-unit': 'export const styles = stylex.create({root: (v: string) => ({color: v})});\n' + use("styles.root('red')"),
-  'maybe-typed-no-unit': 'export const styles = stylex.create({root: (v: ?string) => ({color: v})});\n' + use("styles.root('red')"),
-  'typed-default': 'export const styles = stylex.create({root: (v: number = 1) => ({color: v})});\n' + use('styles.root()'),
 };
 
 const cases = {};
 for (const [name, code] of Object.entries(programs)) cases[name] = (compile) => outcome(compile, code);
+// Babel prints a folded array value as an object keyed by index (convertObjectToAST).
+cases['array-value-printed'] = (compile) => {
+  const path = require('node:path');
+  const SM = process.env.STYLEX_MAIN || path.resolve(__dirname, '../../../../../..');
+  const parser = require(require.resolve('@babel/parser', { paths: [SM] }));
+  const code = compile(H + "export const styles = stylex.create({root: (v) => ({textShadow: [v, '-1']})});\n" + use('styles.root(1)')).code;
+  let found = null;
+  const walk = (n) => {
+    if (n == null || typeof n !== 'object') return;
+    if (n.type === 'ObjectProperty' && (n.key.value ?? n.key.name) === '--x-textShadow') found = n.value.type;
+    for (const v of Object.values(n)) (Array.isArray(v) ? v : [v]).forEach(walk);
+  };
+  walk(parser.parse(code, { sourceType: 'module', plugins: ['jsx'] }).program);
+  return found;
+};
 module.exports = cases;

@@ -5,15 +5,15 @@ use crate::fx::IndexMap;
 use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
-use stylex_constants::constants::{
+use stylex_css::constants::{
   length_units::LENGTH_UNITS, number_properties::NUMBER_PROPERTY_SUFFIXIES,
 };
 use stylex_css::css::common::get_number_suffix;
-use stylex_utils::hash::create_hash;
+use stylex_css::utils::hash::create_hash;
 
-use stylex_css::order::structures::legacy_expand_shorthands_order::LegacyExpandShorthandsOrder;
+use stylex_css::order::constants::legacy_expand_shorthands_order;
 
-use crate::css::{ClassPaths, Compiled, Injectable, Order, TRawValue};
+use crate::css::{ClassPaths, Compiled, Injectable, TRawValue};
 use crate::diagnostics::{Res, bail};
 use crate::eval::Eval;
 use crate::value::{Obj, Val, js_key, js_string};
@@ -202,7 +202,16 @@ pub fn evaluate_create_arg<'b, 'a>(
         let end = annotation_end(original, name_end as usize, limit as usize);
         original.get(start as usize..end).map_or_else(
           || source_of(p.span.start, p.span.end),
-          |t| t.trim_end().to_string(),
+          |t| {
+            let t = t.trim_end();
+            // The parameter node Babel's plugin reuses: its tokens map to themselves.
+            let start = start as usize;
+            if lowered.is_none() && code.get(start..start + t.len()) == Some(t) {
+              crate::emit::reused_text(code, start, start + t.len())
+            } else {
+              t.to_string()
+            }
+          },
         )
       })
       .collect::<Vec<_>>()
@@ -409,7 +418,7 @@ fn dynamic_styles<'b, 'a>(
     } else {
       key.as_str()
     };
-    let expanded: Vec<String> = match LegacyExpandShorthandsOrder::get_expansion_fn(bare) {
+    let expanded: Vec<String> = match legacy_expand_shorthands_order::expansion_fn(bare) {
       None => vec![bare.to_string()],
       Some(f) => match f(Some(TRawValue::String("p".into()))) {
         Ok(pairs) => pairs
@@ -456,7 +465,10 @@ pub fn build_fn(
   // included.
   let text = |e: &Expression| {
     let start = leading_comments_start(code, comments, e.span().start);
-    format!("({})", &code[start as usize..e.span().end as usize])
+    format!(
+      "({})",
+      crate::emit::reused_text(code, start as usize, e.span().end as usize)
+    )
   };
   // Every other use is the original node, so its comments print only at the first use in the
   // output. These are marked here and filled in, in output order, at the end.
@@ -615,12 +627,18 @@ fn fill_originals(out: &str, spans: &[(u32, u32)], code: &str) -> String {
   res.push_str(parts.next().unwrap_or(""));
   while let (Some(idx), Some(rest)) = (parts.next(), parts.next()) {
     let (s, e) = spans[idx.parse::<usize>().unwrap_or(0)];
-    let src = &code[s as usize..e as usize];
     res.push('(');
     if seen.insert((s, e)) {
-      res.push_str(src);
+      res.push_str(&crate::emit::reused_text(code, s as usize, e as usize));
     } else {
-      res.push_str(&without_comments(src));
+      // The source text without its comments: each piece is reused source text.
+      for (a, b) in without_comments(&code[s as usize..e as usize]) {
+        res.push_str(&crate::emit::reused_text(
+          code,
+          s as usize + a,
+          s as usize + b,
+        ));
+      }
     }
     res.push(')');
     res.push_str(rest);
@@ -653,27 +671,28 @@ fn leading_comments_start(code: &str, comments: &[oxc_ast::Comment], start: u32)
   }
 }
 
-/// `src` (an expression) with its comments removed.
-fn without_comments(src: &str) -> std::borrow::Cow<'_, str> {
+/// `src` (an expression) with its comments removed, as the ranges of `src` to keep.
+fn without_comments(src: &str) -> Vec<(usize, usize)> {
   if !src.contains("//") && !src.contains("/*") {
-    return src.into();
+    return vec![(0, src.len())];
   }
   let allocator = oxc_allocator::Allocator::default();
   let wrapped = format!("({src}\n)");
   let ret = oxc_parser::Parser::new(&allocator, &wrapped, oxc_span::SourceType::tsx()).parse();
   if ret.diagnostics.has_errors() || ret.program.comments.is_empty() {
-    return src.into();
+    return vec![(0, src.len())];
   }
-  let mut out = String::with_capacity(src.len());
+  let mut out = vec![];
   let mut pos = 1usize;
   for c in ret.program.comments.iter() {
     let (a, b) = (c.span.start as usize, c.span.end as usize);
     if a < pos || b > wrapped.len() - 2 {
       continue;
     }
-    out.push_str(&wrapped[pos..a]);
+    out.push((pos - 1, a - 1));
     pos = b;
   }
-  out.push_str(&wrapped[pos..wrapped.len() - 2]);
-  out.into()
+  out.push((pos - 1, wrapped.len() - 3));
+  out.retain(|(a, b)| a < b);
+  out
 }

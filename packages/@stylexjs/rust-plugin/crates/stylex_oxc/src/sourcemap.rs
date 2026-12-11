@@ -10,7 +10,6 @@
 
 use crate::fx::HashMap;
 use std::borrow::Cow;
-use std::hash::{BuildHasherDefault, Hasher};
 
 use serde_json::Value;
 
@@ -23,37 +22,6 @@ pub(crate) struct InputMap {
 }
 
 const NONE: u32 = u32::MAX;
-
-/// FxHash. Names are short identifiers, and SipHash showed up in profiles.
-#[derive(Default)]
-pub(crate) struct Fx(u64);
-impl Hasher for Fx {
-  fn write(&mut self, bytes: &[u8]) {
-    for chunk in bytes.chunks(8) {
-      let mut v = 0u64;
-      for (i, b) in chunk.iter().enumerate() {
-        v |= (*b as u64) << (8 * i);
-      }
-      self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-    }
-  }
-  fn write_u8(&mut self, i: u8) {
-    self.write_u64(i as u64);
-  }
-  fn write_u32(&mut self, i: u32) {
-    self.write_u64(i as u64);
-  }
-  fn write_u64(&mut self, i: u64) {
-    self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-  }
-  fn write_usize(&mut self, i: usize) {
-    self.write_u64(i as u64);
-  }
-  fn finish(&self) -> u64 {
-    self.0
-  }
-}
-pub(crate) type FxMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<Fx>>;
 
 impl InputMap {
   /// Accepts a flat v3 map as a JSON object or string. Anything else is ignored (None).
@@ -320,7 +288,7 @@ impl<'c> Lowering<'c> {
     let off =
       (crate::parse::to_original(&self.segs, lowered as u32) as usize).min(self.original.len());
     let line = self.starts.partition_point(|&s| s <= off) - 1;
-    let col = stylex_utils::lone::units(&self.original[self.starts[line]..off]).count();
+    let col = stylex_css::utils::lone::units(&self.original[self.starts[line]..off]).count();
     (line as u32, col as u32)
   }
 }
@@ -334,10 +302,6 @@ pub(crate) struct SourceInfo<'c> {
   pub(crate) idents: Vec<(u32, u32)>,
   /// Comment spans, sorted. Copied comments get no segments, as in Babel's maps.
   pub(crate) comments: Vec<(u32, u32)>,
-  /// A segment at the end of each token and at each comment too (js/babel.js): the map becomes
-  /// Babel's input map, which its generator traces node ends and comments through, and a lookup
-  /// inside a token would land on the token's start.
-  pub(crate) word_ends: bool,
 }
 
 /// Builds a source map while the output is spliced together.
@@ -358,7 +322,7 @@ pub(crate) struct MapWriter<'c> {
   prev: [i64; 5],
   last: Option<(u32, u32, [u32; 4])>,
   names: Vec<Cow<'c, str>>,
-  name_ids: FxMap<Cow<'c, str>, u32>,
+  name_ids: HashMap<Cow<'c, str>, u32>,
   /// Composed sources: input source index -> output source index.
   src_ids: HashMap<u32, u32>,
   sources: Vec<u32>,
@@ -383,7 +347,7 @@ impl<'c> MapWriter<'c> {
       prev: [0; 5],
       last: None,
       names: vec![],
-      name_ids: FxMap::default(),
+      name_ids: HashMap::default(),
       src_ids: HashMap::default(),
       sources: vec![],
       index: SpanIndex::default(),
@@ -509,6 +473,13 @@ impl<'c> MapWriter<'c> {
       return;
     }
     self.seek(start);
+    // Reused text (`generated`) can send the copy back before comments already passed.
+    if self.comment_i > 0 && self.info.comments[self.comment_i - 1].1 as usize > start {
+      self.comment_i = self
+        .info
+        .comments
+        .partition_point(|c| (c.1 as usize) <= start);
+    }
     let code = self.code.as_bytes();
     let mut prev_class = Class::Space;
     let mut prev_byte = 0u8;
@@ -517,21 +488,9 @@ impl<'c> MapWriter<'c> {
       let b = code[i];
       let c = class(b);
       if c == Class::Space {
-        // The end of a token (`SourceInfo::word_ends`).
-        if self.info.word_ends && prev_class != Class::Space {
-          let (l, col) = (self.cur.line, self.cur.col);
-          self.segment(l, col, None);
-        }
         // Whitespace: only line breaks change more than the columns.
         if b == b'\n' || b == b'\r' {
           self.advance_out(i, i + 1);
-          // Babel's printer marks the start of each line a token spans (JSX text, template
-          // literals), so the input map gives each copied line a segment at its start.
-          if self.info.word_ends && b == b'\n' && i + 1 < end && class(code[i + 1]) == Class::Space
-          {
-            let (l, col) = (self.cur.line, self.cur.col);
-            self.segment(l, col, None);
-          }
         } else {
           self.cur.col += 1;
           self.cur.cr = false;
@@ -553,27 +512,8 @@ impl<'c> MapWriter<'c> {
         if let Some(&(s, e)) = cs.get(k)
           && s as usize == i
         {
-          // Babel's printer marks a comment's start, which the input map must resolve.
-          if self.info.word_ends {
-            let (l, col) = (self.cur.line, self.cur.col);
-            self.segment(l, col, None);
-          }
           let stop = (e as usize).min(end);
-          if self.info.word_ends {
-            // And the start of each line of the comment, where Babel's printer marks too.
-            let mut from = i;
-            while let Some(nl) = self.code[from..stop].find('\n') {
-              self.advance_out(from, from + nl + 1);
-              from += nl + 1;
-              if from < stop {
-                let (l, col) = (self.cur.line, self.cur.col);
-                self.segment(l, col, None);
-              }
-            }
-            self.advance_out(from, stop);
-          } else {
-            self.advance_out(i, stop);
-          }
+          self.advance_out(i, stop);
           prev_class = Class::Space;
           i = stop;
           continue;
@@ -581,14 +521,7 @@ impl<'c> MapWriter<'c> {
       }
       let starts = match c {
         Class::Word => prev_class != Class::Word,
-        // Every punctuator, for Babel's input map: its printer marks `?:` of an optional
-        // member's type at the colon.
-        _ => {
-          prev_class != Class::Punct
-            || lone_punct(b)
-            || lone_punct(prev_byte)
-            || self.info.word_ends
-        },
+        _ => prev_class != Class::Punct || lone_punct(b) || lone_punct(prev_byte),
       };
       if starts {
         let name = if c == Class::Word {
@@ -686,7 +619,7 @@ impl<'c> MapWriter<'c> {
     self.seek(start);
     self.mark = self.cur;
     let mut index = std::mem::take(&mut self.index);
-    index.reset(&self.code[start..end], self.info.word_ends);
+    index.reset(&self.code[start..end]);
     let t = text.as_bytes();
     let mut anchor = start;
     let mut search_from = 0usize;
@@ -723,9 +656,7 @@ impl<'c> MapWriter<'c> {
       };
       let tok = &text[i..tok_end];
       let found = match c {
-        Class::Word if !b.is_ascii_digit() || self.info.word_ends => {
-          index.find_tok(tok, false, search_from)
-        },
+        Class::Word if !b.is_ascii_digit() => index.find_tok(tok, false, search_from),
         Class::Punct if b == b'"' || b == b'\'' => index.find_tok(
           &tok[1..tok.len().saturating_sub(1).max(1)],
           true,
@@ -753,16 +684,6 @@ impl<'c> MapWriter<'c> {
         let (l, col) = (self.cur.line, self.cur.col);
         self.segment(l, col, name);
         line_open = false;
-        // The anchored token's end, as in copied text (`SourceInfo::word_ends`).
-        if self.info.word_ends && found.is_some() {
-          let len = tok.len();
-          out.push_str(tok);
-          self.advance_gen(tok);
-          chunk_start = tok_end;
-          self.seek(anchor + len);
-          let (l, col) = (self.cur.line, self.cur.col);
-          self.segment(l, col, None);
-        }
       }
       i = tok_end;
     }
@@ -841,30 +762,9 @@ impl<'c> MapWriter<'c> {
   }
 }
 
-/// Appends `s` as a JSON string. Copies unescaped runs in bulk.
+/// Appends `s` as a JSON string.
 fn json_str(out: &mut String, s: &str) {
-  out.push('"');
-  let b = s.as_bytes();
-  let mut run = 0;
-  for (i, &c) in b.iter().enumerate() {
-    if c >= 0x20 && c != b'"' && c != b'\\' {
-      continue;
-    }
-    out.push_str(&s[run..i]);
-    match c {
-      b'"' => out.push_str("\\\""),
-      b'\\' => out.push_str("\\\\"),
-      b'\n' => out.push_str("\\n"),
-      b'\r' => out.push_str("\\r"),
-      b'\t' => out.push_str("\\t"),
-      0x08 => out.push_str("\\b"),
-      0x0c => out.push_str("\\f"),
-      _ => out.push_str(&format!("\\u{:04x}", c)),
-    }
-    run = i + 1;
-  }
-  out.push_str(&s[run..]);
-  out.push('"');
+  out.push_str(&serde_json::to_string(s).unwrap_or_default());
 }
 
 /// Word and string-literal tokens of a replaced span, for anchoring generated tokens.
@@ -875,15 +775,14 @@ fn json_str(out: &mut String, s: &str) {
 struct SpanIndex<'s> {
   /// (token, offset in span, is string). Strings hold their content without quotes.
   toks: Vec<(&'s str, usize, bool)>,
-  first: FxMap<(&'s str, bool), usize>,
+  first: HashMap<(&'s str, bool), usize>,
   first_built: bool,
 }
 
 const SCAN_AHEAD: usize = 24;
 
 /// Calls `f(start, end, is_string)` for each word and string-literal token of `src`.
-/// `numbers`: number tokens too (`SourceInfo::word_ends`).
-fn tokens(src: &str, numbers: bool, mut f: impl FnMut(usize, usize, bool)) {
+fn tokens(src: &str, mut f: impl FnMut(usize, usize, bool)) {
   let s = src.as_bytes();
   let mut i = 0;
   while i < s.len() {
@@ -902,7 +801,7 @@ fn tokens(src: &str, numbers: bool, mut f: impl FnMut(usize, usize, bool)) {
       while j < s.len() && class(s[j]) == Class::Word {
         j += 1;
       }
-      if numbers || !b.is_ascii_digit() {
+      if !b.is_ascii_digit() {
         f(i, j, false);
       }
       i = j;
@@ -913,12 +812,12 @@ fn tokens(src: &str, numbers: bool, mut f: impl FnMut(usize, usize, bool)) {
 }
 
 impl<'s> SpanIndex<'s> {
-  fn reset(&mut self, src: &'s str, numbers: bool) {
+  fn reset(&mut self, src: &'s str) {
     self.toks.clear();
     self.first.clear();
     self.first_built = false;
     let toks = &mut self.toks;
-    tokens(src, numbers, |a, b, is_str| {
+    tokens(src, |a, b, is_str| {
       if is_str {
         toks.push((&src[a + 1..b - 1], a, true));
       } else {

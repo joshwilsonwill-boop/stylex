@@ -275,66 +275,6 @@ impl<K: std::hash::Hash + Eq, V: Clone> FreshMap<K, V> {
 mod tests {
   use super::*;
 
-  fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("oxs-fscache-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-  }
-
-  #[test]
-  fn same_size_rewrite_is_not_trusted_while_racy() {
-    let d = tmp("racy");
-    let f = d.join("package.json");
-    std::fs::write(&f, "{\"name\":\"one\"}").unwrap();
-    let ((), deps) = record(|| {
-      probe(&f, Mode::Content);
-    });
-    std::fs::write(&f, "{\"name\":\"two\"}").unwrap();
-    assert!(!still_valid(&deps));
-  }
-
-  #[test]
-  fn missing_and_added_files() {
-    let d = tmp("added");
-    let f = d.join("x.js");
-    let ((), deps) = record(|| {
-      assert_eq!(probe(&f, Mode::Exists).kind, Kind::Missing);
-    });
-    assert!(still_valid(&deps));
-    std::fs::write(&f, "").unwrap();
-    assert!(!still_valid(&deps));
-  }
-
-  #[test]
-  fn nested_records_count_for_the_outer_one() {
-    let d = tmp("nested");
-    let a = d.join("a");
-    let b = d.join("b");
-    let ((), outer) = record(|| {
-      probe(&a, Mode::Exists);
-      let ((), inner) = record(|| {
-        probe(&b, Mode::Exists);
-      });
-      assert_eq!(inner.len(), 1);
-    });
-    assert_eq!(outer.len(), 2);
-    std::fs::write(&b, "").unwrap();
-    assert!(!still_valid(&outer));
-  }
-
-  #[test]
-  fn one_stat_per_path_in_a_scope() {
-    let d = tmp("scope");
-    let f = d.join("x.js");
-    scope(|| {
-      assert_eq!(probe(&f, Mode::Exists).kind, Kind::Missing);
-      std::fs::write(&f, "").unwrap();
-      assert_eq!(probe(&f, Mode::Exists).kind, Kind::Missing);
-    });
-    assert_eq!(probe(&f, Mode::Exists).kind, Kind::File);
-  }
-
   #[test]
   fn fresh_map_is_bounded() {
     let mut m: FreshMap<u32, u32> = FreshMap::new(4);

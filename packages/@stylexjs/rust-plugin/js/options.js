@@ -258,7 +258,7 @@ const checkAliases = z.unionOf(z.nullish(), z.objectOf(z.unionOf(z.string(), z.a
 // ({fn, self}: `self` is the object holding it, Babel's `this` for the call). Values JSON
 // cannot hold become {"__oxs": "undefined" | "NaN" | "Infinity" | "-Infinity" | "-0"}.
 // Lone surrogates cannot cross as JSON text into Rust. Each becomes the private-use character
-// U+10F800 + (unit - 0xD800), and the compiler maps them back (stylex_utils::lone).
+// U+10F800 + (unit - 0xD800), and the compiler maps them back (stylex_css::utils::lone).
 // `stringFlags` records whether a value needed that, or already held that range.
 const SURROGATE = /[\uD800-\uDFFF]/;
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
@@ -305,6 +305,15 @@ function hostRef(value, fns) {
 // value in two more). Deeper objects and arrays cross as references and are read live.
 const MAX_JSON_DEPTH = 100;
 
+// Bridge JSON, the format of values that cross between JS and Rust. It is plain JSON plus
+// single-key objects for what JSON cannot hold:
+//   {__oxsFn: id}                   a JS function, `fns[id]` is {fn, self}
+//   {__oxsRef: id, t}               a value read live through HOST_OP, `t` is 'object' or 'symbol'
+//   {__oxsClosure: [owner, index]}  a function from the compiled file (see runClosure in main.js)
+//   {__oxs: 'undefined'}            also 'NaN', 'Infinity', '-Infinity' and '-0'
+// Lone surrogates cannot cross as JSON text. encodeString maps each lone UTF-16 unit to
+// U+10F800 + (unit - 0xD800), and Rust maps it back (stylex_css::utils::lone).
+// The Rust side is Val::to_bridge_json and from_bridge_json in crates/stylex_oxc/src/value.rs.
 function encodeValue(value, fns, self = undefined, seen = new Set(), depth = 0) {
   switch (typeof value) {
     case 'string':
@@ -524,20 +533,12 @@ function normalizeOptions(input) {
   };
   if (envStrings.lone) native.__oxsLone = true;
   if (envStrings.mapped) native.__oxsMapped = true;
-  // oxs only, set by babel.js: mark folded JSX props for the adapter (Opts::jsx_fold_marker).
-  if (options.__oxsJsxFoldMarker === true) native.jsxFoldMarker = true;
+  // oxs only, set by babel.js: report the edits as runs copied from the source (Opts::edits).
+  if (options.__oxsEdits === true) native.edits = true;
   // oxs only, set by babel.js: Babel parsed the file as a script (Opts::script).
   if (options.__oxsScript === true) native.script = true;
-  // oxs only, set by babel.js: a type-stripping plugin shares the pass (Opts::types_stripped).
-  if (options.__oxsTypesStripped === true) native.typesStripped = true;
-  // oxs only, set by babel.js: React Compiler shares the pass (Opts::fold_marker_all).
-  if (options.__oxsFoldMarkerAll === true) native.foldMarkerAll = true;
-  // oxs only, set by babel.js: other plugins share the pass (Opts::exit_hoist_marker).
-  if (options.__oxsExitHoists === true) native.exitHoistMarker = true;
-  // oxs only, set by babel.js: the destructuring transform shares the pass.
-  if (options.__oxsDestructuringClones === true) native.destructuringClones = true;
-  // oxs only, set by babel.js: the arrow functions transform shares the pass.
-  if (options.__oxsArrowsTransformed === true) native.arrowsTransformed = true;
+  // oxs only, set by babel.js: hermes-parser parsed the file (FlowOptions::hermes).
+  if (options.__oxsHermesParsed === true) native.hermesParsed = true;
   // Babel's own `sourceMaps` (true, 'inline' or 'both') asks for a map (emit). Off by default.
   if (options.sourceMaps === true || options.sourceMaps === 'inline' || options.sourceMaps === 'both') native.sourceMaps = true;
   return { native, errors, fns, aliases };

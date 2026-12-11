@@ -29,6 +29,13 @@ pub struct StxErr {
 pub type Res<T> = Result<T, StxErr>;
 
 impl StxErr {
+  pub fn new(msg: impl Into<String>, span: Option<(u32, u32)>) -> StxErr {
+    StxErr {
+      msg: msg.into(),
+      span,
+    }
+  }
+
   /// Points the code frame at `span` unless the error already has a more precise one.
   pub fn or_span(mut self, span: (u32, u32)) -> StxErr {
     if self.span.is_none() {
@@ -54,17 +61,11 @@ pub fn at_call<T>(span: oxc_span::Span, r: Res<T>) -> Res<T> {
 }
 
 pub fn bail<T>(message: &str) -> Res<T> {
-  Err(StxErr {
-    msg: message.to_string(),
-    span: None,
-  })
+  Err(StxErr::new(message.to_string(), None))
 }
 
 pub fn bail_at<T>(message: &str, span: (u32, u32)) -> Res<T> {
-  Err(StxErr {
-    msg: message.to_string(),
-    span: Some(span),
-  })
+  Err(StxErr::new(message.to_string(), Some(span)))
 }
 
 pub fn non_static(f: &str) -> String {

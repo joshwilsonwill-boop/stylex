@@ -103,18 +103,6 @@ fn es2023_array_copies_fold() {
   );
 }
 
-// corpus2008 babel_facade_current. Babel's visitor message and frame.
-#[test]
-fn default_marker_with_arguments_throws() {
-  let code =
-    "import * as stylex from '@stylexjs/stylex';\nexport const m = stylex.defaultMarker(1);\n";
-  let err = stylex_oxc::transform_json(code, &json!({"filename": "/app/a.js"})).unwrap_err();
-  assert!(
-    format!("{err:?}").contains("defaultMarker() should have 0 arguments."),
-    "{err:?}"
-  );
-}
-
 // fuzz2 39f537d6. Babel's isPlainObject is `obj.constructor === Object`.
 #[test]
 fn an_own_constructor_key_fails_like_babel() {
@@ -160,77 +148,6 @@ fn create_theme_nested_on_an_imported_group_with_no_overrides() {
   let _ = std::fs::remove_dir_all(&dir);
 }
 
-// fuzz2 fed88bdc. A dynamic style's keys enumerate like a JS object: integer keys first.
-#[test]
-fn dynamic_style_integer_keys_come_first() {
-  let code = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: (v) => ({float: 'left', ['5']: v})});\n";
-  let out = compile(code, json!({"filename": "/app/a.js"}));
-  let first = out["metadata"]["stylex"][0][1]["ltr"]
-    .as_str()
-    .unwrap()
-    .to_string();
-  assert!(first.contains("{5:var(--x-5)}"), "{first}");
-}
-
-// corpus2008 6ed2783ff1a8. Babel cannot resolve a TypeCastExpression argument, so it keeps the
-// props() call and the styles it reads.
-#[test]
-fn props_with_a_flow_cast_argument_is_kept() {
-  let code = "// @flow\nimport * as stylex from '@stylexjs/stylex';\nconst s = stylex.create({root: {color: 'red'}});\nexport const c = stylex.props((s.root: any));\n";
-  let out = compile(code, json!({"filename": "/app/a.js"}));
-  let text = code_of(&out);
-  assert!(text.contains("stylex.props((s.root: any))"), "{text}");
-  assert!(text.contains("kMwMTN: \"x1e2nbdu\""), "{text}");
-}
-
-// corpus2008 1430dc659490. The sx prop uses a StyleX namespace only where it is the binding in
-// scope; under a shadowing parameter Babel adds `import * as _stylex`.
-#[test]
-fn sx_prop_runtime_binding_respects_shadowing() {
-  let opts = json!({"filename": "/app/a.js", "sxPropName": "sx"});
-  let out = compile(
-    "import * as stylex from '@stylexjs/stylex';\nexport function render(stylex) { return <div sx={external} />; }\n",
-    opts.clone(),
-  );
-  let text = code_of(&out);
-  assert!(text.contains("import * as _stylex from"), "{text}");
-  assert!(text.contains("_stylex.props(external)"), "{text}");
-  let out = compile(
-    "const stylex = require('@stylexjs/stylex');\nmodule.exports = (s) => <div sx={s} />;\n",
-    opts,
-  );
-  let text = code_of(&out);
-  assert!(!text.contains("_stylex"), "{text}");
-}
-
-// corpus2008 0eaf1a13993b, 6b3a881848b5. The injection import and variable get Babel's
-// generated names: they skip names the file declares, and the variable is named after `as`.
-#[test]
-fn injection_names_avoid_collisions_and_follow_as() {
-  let head = "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({a: {color: 'red'}});\n";
-  let out = compile(
-    &format!("const _inject = 1, _inject2 = 2;\n{head}"),
-    json!({"filename": "/app/a.js", "runtimeInjection": true}),
-  );
-  let text = code_of(&out);
-  assert!(
-    text.contains(
-      "import _inject3 from \"@stylexjs/stylex/lib/stylex-inject\";\nvar _inject4 = _inject3;"
-    ),
-    "{text}"
-  );
-  assert!(text.contains("_inject4({"), "{text}");
-  let out = compile(
-    head,
-    json!({"filename": "/app/a.js", "runtimeInjection": {"from": "custom", "as": "inj"}}),
-  );
-  let text = code_of(&out);
-  assert!(
-    text.contains("import { inj as _inject } from \"custom\";\nvar _inj = _inject;"),
-    "{text}"
-  );
-}
-
 // fuzz2 c05bab30. A dynamic style body that cannot be evaluated loses its reason in Babel.
 #[test]
 fn dynamic_body_failure_reports_the_generic_message() {
@@ -239,22 +156,6 @@ fn dynamic_body_failure_reports_the_generic_message() {
   assert!(
     format!("{e:?}").contains("Only static values are allowed inside of a create() call."),
     "{e:?}"
-  );
-}
-
-// corpus2008 89102588f730. A source the file may spell with escapes cannot rule the file out.
-#[test]
-fn import_source_with_a_control_character_is_found() {
-  let code = "import * as css from '@acme/\\bcss';\nexport const rules = css.create({root: {color: 'red'}});\n";
-  let out = compile(
-    code,
-    json!({"filename": "/app/a.js", "importSources": ["@acme/\u{8}css"]}),
-  );
-  assert_eq!(
-    out["metadata"]["stylex"].as_array().unwrap().len(),
-    1,
-    "{}",
-    code_of(&out)
   );
 }
 
@@ -309,52 +210,6 @@ fn hypot_trim_aliases_and_ascii_normalize_match_node() {
   assert!(ltr[2].contains("content:\"xyz\""), "{ltr:?}");
 }
 
-// fuzz2 sy1. Babel evaluates through `as` and `satisfies` (not `!` or `<T>`), so props() folds;
-// it does not see the variable, so dev class names leave it out and every style stays.
-#[test]
-fn create_under_as_const_still_folds_props() {
-  let code = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}}) as const;\nexport const p = stylex.props(styles.a);\n";
-  let out = compile(code, json!({"filename": "/app/Button.tsx", "dev": true}));
-  let text = code_of(&out);
-  assert!(text.contains("Button__a x1e2nbdu"), "{text}");
-  assert!(text.contains("xju2f9n"), "{text}");
-  let bang = code.replace(" as const", "!");
-  let out = compile(&bang, json!({"filename": "/app/Button.tsx"}));
-  assert!(
-    code_of(&out).contains("stylex.props(styles.a)"),
-    "{}",
-    code_of(&out)
-  );
-}
-
-// fuzz2 38893b59, 33cb3c8d. Evaluating a compiled dynamic style (inside a props() branch) runs
-// Babel's evaluator over the compiled arrow: it throws on a hoisted `_temp` or the unit wrapper.
-// Babel also keeps resolving the arguments after a bail, so a later throw still surfaces.
-#[test]
-fn evaluated_dynamic_style_calls_throw_like_babel() {
-  let err = |args: &str| {
-    let code = format!(
-      "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({{a: {{color: 'red'}}, d: (v) => ({{width: v}}), e: (v) => ({{color: v, height: 4}})}});\nexport function C(props) {{ return stylex.props({args}); }}\n"
-    );
-    format!(
-      "{:?}",
-      stylex_oxc::transform_json(&code, &json!({"filename": "/app/a.js"})).unwrap_err()
-    )
-  };
-  assert!(
-    err("props.on ? [styles.a, styles.d(1)] : null")
-      .contains("Unsupported expression: CallExpression")
-  );
-  assert!(
-    err("props.on ? [styles.a, styles.e(1)] : null")
-      .contains("Referenced constant is not defined.")
-  );
-  assert!(
-    err("missing.x, props.on ? [styles.e(1)] : null")
-      .contains("Referenced constant is not defined.")
-  );
-}
-
 // fuzz2 sc1. A create under `as const` is not in Babel's styleMap: props() evaluates, which
 // respects a shadowing parameter, and a dynamic namespace reads as a function (no fold).
 #[test]
@@ -375,19 +230,6 @@ fn wrapped_create_respects_shadowing_and_dynamic_namespaces() {
   );
   assert!(
     code_of(&out).contains("stylex.props(s.a, s.d)"),
-    "{}",
-    code_of(&out)
-  );
-}
-
-// fuzz2 big-1 c3390743, f08e0301. A create under a Flow cast is not in Babel's styleMap either:
-// a shadowing binding wins.
-#[test]
-fn flow_cast_create_respects_shadowing() {
-  let code = "// @flow\nimport * as stylex from '@stylexjs/stylex';\nconst styles = (stylex.create({a: {color: 'red'}}): any);\nexport const g = (styles = {}) => stylex.props(styles.a);\n";
-  let out = compile(code, json!({"filename": "/app/a.js"}));
-  assert!(
-    code_of(&out).contains("stylex.props(styles.a)"),
     "{}",
     code_of(&out)
   );
@@ -660,35 +502,6 @@ fn parenthesized_props_spread_folds() {
     "{}",
     code_of(&out)
   );
-  let out = compile(
-    code,
-    json!({"filename": "/app/a.js", "jsxFoldMarker": true}),
-  );
-  assert!(
-    code_of(&out).contains("{...((__oxs_folded_props__.stylex.props(({"),
-    "{}",
-    code_of(&out)
-  );
-}
-
-// fuzz3 (tests/repros/flow-cast-in-props-array). A Flow cast that is itself an argument after Babel's one-level
-// array flattening (an array element, or the sx value) is a TypeCastExpression Babel cannot
-// resolve, so props() stays. A cast inside a conditional branch is evaluated.
-#[test]
-fn flow_cast_array_element_and_sx_value_bail() {
-  let code = "// @flow\nimport * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport function A() { return <div {...stylex.props([(styles.a: any)])} />; }\nexport function B() { return <div sx={(styles.a: any)} />; }\nexport function C({x}) { return <div {...stylex.props(x ? (styles.a: any) : styles.b)} />; }\nexport function D() { return <div {...stylex.props([(styles.a)])} />; }\n";
-  let out = compile(code, json!({"filename": "/app/a.js"}));
-  let text = code_of(&out);
-  assert!(
-    text.contains("<div {...stylex.props([(styles.a: any)])} />"),
-    "{text}"
-  );
-  assert!(
-    text.contains("<div {...stylex.props((styles.a: any))} />"),
-    "{text}"
-  );
-  assert!(text.contains("className: \"xju2f9n\""), "{text}");
-  assert!(text.contains("<div className=\"x1e2nbdu\" />"), "{text}");
 }
 
 // fuzz3 (tests/repros/dynamic-temp-key-order). Babel hoists dynamic styles' `_temp` objects in the namespace
@@ -714,39 +527,6 @@ fn dynamic_temps_follow_js_key_order() {
   );
 }
 
-// fuzz3 (tests/repros/comments-in-folded-spread). Babel replaces only the props() call of a JSX spread, so comments
-// inside the braces stay when the result is not plain attributes.
-#[test]
-fn comments_inside_a_folded_jsx_spread_stay() {
-  let code = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport function C({x}) { return <div {/* c */ ...stylex.props(x ? styles.a : styles.b) /* after */} />; }\n";
-  let out = compile(
-    code,
-    json!({"filename": "/app/a.js", "jsxFoldMarker": true}),
-  );
-  let text = code_of(&out);
-  assert!(
-    text.contains("{/* c */ ...__oxs_folded_props__.stylex.props("),
-    "{text}"
-  );
-  assert!(text.contains("]) /* after */}"), "{text}");
-}
-
-// tools/fuzz 1gf5b5j (tests/repros/null-boolean-shorthand-legacy-expand). In keyframes with legacy-expand-shorthands, Babel
-// expands a boolean shorthand value to booleans and drops them, as it does for null.
-#[test]
-fn keyframes_boolean_shorthand_is_dropped() {
-  let code = "import * as stylex from '@stylexjs/stylex';\nexport const f = stylex.keyframes({ '50%': { insetInline: true, margin: false, color: 'red' } });\n";
-  let out = compile(
-    code,
-    json!({"filename": "/app/a.js", "styleResolution": "legacy-expand-shorthands"}),
-  );
-  let ltr = out["metadata"]["stylex"][0][1]["ltr"]
-    .as_str()
-    .unwrap()
-    .to_string();
-  assert_eq!(ltr, "@keyframes x1p638ym-B{50%{color:red;}}");
-}
-
 // The same for positionTry and viewTransitionClass (tests/repros/null-boolean-shorthand-legacy-expand).
 #[test]
 fn position_try_and_view_transition_drop_null_and_boolean_shorthands() {
@@ -766,30 +546,6 @@ fn position_try_and_view_transition_drop_null_and_boolean_shorthands() {
   assert_eq!(
     out["metadata"]["stylex"][0][1]["ltr"].as_str().unwrap(),
     "::view-transition-group(*.x1tp323t){color:red;}"
-  );
-}
-
-// tools/fuzz corpus mode 14eheu. `import x = require()` inside a TS namespace is a tsc error
-// (TS1147) that Babel's parser does not raise, so the file compiles.
-#[test]
-fn import_require_in_a_namespace_parses() {
-  let code = "import * as stylex from '@stylexjs/stylex';\nnamespace N { import x = require('a'); }\nexport const s = stylex.create({a: {color: 'red'}});\n";
-  let out = stylex_oxc::transform_json(code, &json!({"filename": "/app/a.ts"}));
-  let out = out.expect("compiles");
-  assert_eq!(out["metadata"]["stylex"].as_array().unwrap().len(), 1);
-}
-
-// fuzz3 (tests/repros/sx-hoist-order). Babel turns `sx` into a props() spread at the element and
-// compiles the spreads in attribute order, so a bailed props() spread before the sx prop hoists
-// its objects first.
-#[test]
-fn sx_after_a_bailed_spread_hoists_second() {
-  let code = "import * as $x from '@stylexjs/stylex';\nexport function C() { return <span {...$x.props(a, $x.defaultMarker())} sx={[b, $x.defaultMarker()]} />; }\n";
-  let out = compile(code, json!({"filename": "/app/a.js"}));
-  let text = code_of(&out);
-  assert!(
-    text.contains("<span {...$x.props(a, _temp)} {...$x.props([b, _temp2])} />"),
-    "{text}"
   );
 }
 

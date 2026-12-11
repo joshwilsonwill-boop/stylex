@@ -28,8 +28,8 @@ use crate::value::{
   Obj, Val, is_index_key, js_order, js_pow, js_str, less_than, loose_eq, strict_eq, to_int32,
   to_number, to_primitive, to_uint32,
 };
-use stylex_types::traits::WhenMarkerValue;
-use stylex_utils::hash::create_hash;
+use stylex_css::types::traits::WhenMarkerValue;
+use stylex_css::utils::hash::create_hash;
 
 // Babel's `evaluation-errors.js`.
 pub const IMPORT_FILE_PARSING_ERROR: &str = "There was error when attempting to parse the imported file.\nPlease ensure that the 'babelrc' file is configured to be able to parse this file.\n";
@@ -88,8 +88,9 @@ pub struct Scope<'p, 'a> {
 pub enum DynCall {
   /// It throws (a hoisted `_temp` it has no binding for, the unit wrapper call).
   Throw(&'static str),
-  /// It runs the arrow (its text here) and gets the style array.
-  Run(String),
+  /// It runs the arrow (its text here) and gets the style array. The arrow sits in the
+  /// `create()` call that starts at the offset: names it does not bind are the file's there.
+  Run(String, u32),
 }
 
 /// Why evaluation stopped: Babel's `deoptReason` and the span of its `deoptPath`.
@@ -131,9 +132,6 @@ pub struct Eval<'s, 'p, 'a> {
   id: u32,
   /// Babel's `disableImports` (props, defineConsts): imported names are not evaluated.
   pub disable_imports: bool,
-  /// The expression is a position-less clone in Babel (`Cx::unpositioned`): no
-  /// used-before-declaration check.
-  pub positionless: bool,
   /// defineVars evaluates `stylex.types.color(v)` calls (inside function values a call made).
   pub types_calls: bool,
   /// Nodes whose evaluation failed in the current Babel `evaluate()` call. Babel's `seen` map
@@ -142,13 +140,16 @@ pub struct Eval<'s, 'p, 'a> {
   /// The API whose Babel visitor configured `evaluate()`: it decides which StyleX helpers
   /// (`firstThatWorks`, `keyframes`, ...) can be called. See `helper_allowed`.
   pub api: &'static str,
+  /// Names the evaluated program does not bind, read in another program (a compiled dynamic
+  /// style runs as text of its own, its free names are the file's).
+  outer: Option<&'s mut dyn FnMut(&str) -> Res<(Option<Val>, Option<Deopt>)>>,
 }
 
-/// A literal's value. Lone surrogates survive (`stylex_utils::lone`).
+/// A literal's value. Lone surrogates survive (`stylex_css::utils::lone`).
 pub(crate) fn str_of(s: oxc_str::JSStr) -> String {
   s.as_str().map(String::from).unwrap_or_else(|| {
     let units: Vec<u16> = s.encode_utf16().collect();
-    stylex_utils::lone::from_units(&units)
+    stylex_css::utils::lone::from_units(&units)
   })
 }
 
@@ -213,7 +214,7 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
   );
   let key = format!(
     "{}|{:?}|{}",
-    opts.prefix,
+    opts.css.class_name_prefix,
     opts
       .module_resolution
       .as_ref()
@@ -234,6 +235,7 @@ fn file_exports(path: &PathBuf, opts: &Opts) -> Result<HashMap<String, FileExpor
   let code = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
   let mut file_opts = opts.clone();
   file_opts.filename = Some(path.to_string_lossy().into_owned());
+  file_opts.host_parsed = false;
   let allocator = oxc_allocator::Allocator::default();
   let mut exports = HashMap::default();
   let parse_error = match crate::parse::parse(&allocator, &code, &file_opts) {
@@ -322,36 +324,17 @@ fn babel_parse_error(code: &str, e: &StxErr, path: &std::path::Path) -> String {
       }
     }
   }
-  let msg = babel_parse_message(&msg);
   let Some(off) = offset else {
     return format!("unknown: {msg}");
   };
   let (line, col) = crate::code_frame::line_col(code, off as usize);
-  let index = stylex_utils::lone::units(&code[..(off as usize).min(code.len())]).count();
+  let index = stylex_css::utils::lone::units(&code[..(off as usize).min(code.len())]).count();
   // After NUL: the position in the imported file, which js/main.js makes the error's `loc`
   // (Babel's parse error carries it, with code BABEL_PARSE_ERROR).
   format!(
     "unknown: {msg} ({line}:{col})\n\n{}\u{0}parse:{line}:{col}:{index}",
     crate::code_frame::code_frame(code, line, col)
   )
-}
-
-/// Babel's wording for the oxc parse errors it shares.
-fn babel_parse_message(oxc: &str) -> String {
-  // `Expected `,` but found `;`` -> `Unexpected token, expected ","`.
-  if let Some(rest) = oxc.strip_prefix("Expected `")
-    && let Some((want, _)) = rest.split_once("` but found")
-  {
-    // oxc lists alternatives (`,` or `}`). Babel names the first one.
-    let want = want.split("` or `").next().unwrap_or(want);
-    return format!("Unexpected token, expected \"{want}\"");
-  }
-  match oxc {
-    "Unterminated string" => "Unterminated string constant.".into(),
-    "Unterminated template" => "Unterminated template.".into(),
-    "Unterminated regular expression" => "Unterminated regular expression.".into(),
-    _ => oxc.to_string(),
-  }
 }
 
 // ---- Babel node type names ------------------------------------------------------------------
@@ -423,7 +406,7 @@ fn static_key<'m>(m: &'m MemberExpression) -> Option<std::borrow::Cow<'m, str>> 
         None => Cow::Owned(str_of(s.value)),
       }),
       Expression::NumericLiteral(n) => {
-        Some(Cow::Owned(stylex_utils::number::to_js_string(n.value)))
+        Some(Cow::Owned(stylex_css::utils::number::to_js_string(n.value)))
       },
       _ => None,
     },
@@ -467,10 +450,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       activations: 0,
       id: EVAL_IDS.fetch_add(1, Ordering::Relaxed),
       disable_imports: false,
-      positionless: false,
       types_calls: false,
       failed: vec![],
       api: "create",
+      outer: None,
     }
   }
 
@@ -506,18 +489,15 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   pub fn error_or(&self, fallback: &str) -> StxErr {
     match &self.deopt {
       // A deopt path without a node (an array hole, `let x;`) gives Babel no code frame.
-      Some(d) if !d.reason.is_empty() => StxErr {
-        msg: d.reason.clone(),
-        span: d.span.or(Some(crate::diagnostics::NO_FRAME)),
-      },
-      Some(d) => StxErr {
-        msg: fallback.to_string(),
-        span: d.span.or(Some(crate::diagnostics::NO_FRAME)),
-      },
-      None => StxErr {
-        msg: fallback.to_string(),
-        span: None,
-      },
+      Some(d) if !d.reason.is_empty() => StxErr::new(
+        d.reason.clone(),
+        d.span.or(Some(crate::diagnostics::NO_FRAME)),
+      ),
+      Some(d) => StxErr::new(
+        fallback.to_string(),
+        d.span.or(Some(crate::diagnostics::NO_FRAME)),
+      ),
+      None => StxErr::new(fallback.to_string(), None),
     }
   }
 
@@ -547,7 +527,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   /// A vars group's class name: the prefix and the hash of `file//export`.
   fn proxy_hash(&self, file: &str, export: &str) -> String {
     [
-      self.opts.prefix.as_str(),
+      self.opts.css.class_name_prefix.as_str(),
       &create_hash(&[file, "//", export].concat()),
     ]
     .concat()
@@ -580,7 +560,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
 
   fn literal_key(&self, key: &PropertyKey<'a>) -> String {
     match key {
-      PropertyKey::NumericLiteral(n) => stylex_utils::number::to_js_string(n.value),
+      PropertyKey::NumericLiteral(n) => stylex_css::utils::number::to_js_string(n.value),
       PropertyKey::BigIntLiteral(b) => b.value.to_string(),
       // A UTF-8 name copies straight in. Only a name with a lone surrogate needs `display`.
       k => k
@@ -605,8 +585,11 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       return Val::Str(["var(", key, ")"].concat());
     }
     let export_id = [file, "//", export].concat();
-    let name =
-      stylex_utils::hash::create_authored_or_hashed_key(&self.opts.prefix, &export_id, key);
+    let name = stylex_css::utils::hash::create_authored_or_hashed_key(
+      &self.opts.css.class_name_prefix,
+      &export_id,
+      key,
+    );
     Val::Str(["var(--", &name, ")"].concat())
   }
 
@@ -679,12 +662,12 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       },
       Val::Str(s) => {
         if key == "length" {
-          Val::Num(stylex_utils::lone::units(s).count() as f64)
+          Val::Num(stylex_css::utils::lone::units(s).count() as f64)
         } else if is_index_key(key) {
           let i: usize = key.parse().unwrap();
-          stylex_utils::lone::units(s)
+          stylex_css::utils::lone::units(s)
             .nth(i)
-            .map(|c| Val::Str(stylex_utils::lone::from_units(&[c])))
+            .map(|c| Val::Str(stylex_css::utils::lone::from_units(&[c])))
             .unwrap_or(Val::Undefined)
         } else {
           Val::Undefined
@@ -755,7 +738,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   fn default_marker(&self) -> Val {
-    let m = format!("{}-default-marker", self.opts.prefix);
+    let m = format!("{}-default-marker", self.opts.css.class_name_prefix);
     let mut o = Obj::default();
     o.insert(m.clone(), Val::Str(m));
     o.insert("$$css".into(), Val::Bool(true));
@@ -911,10 +894,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
                 }
               },
               Some(Val::Str(st)) => {
-                for (i, c) in stylex_utils::lone::units(&st).enumerate() {
+                for (i, c) in stylex_css::utils::lone::units(&st).enumerate() {
                   out.insert(
                     i.to_string(),
-                    Val::Str(stylex_utils::lone::from_units(&[c])),
+                    Val::Str(stylex_css::utils::lone::from_units(&[c])),
                   );
                 }
               },
@@ -977,9 +960,13 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
   }
 
   fn ident(&mut self, id: &IdentifierReference<'a>) -> Res<Option<Val>> {
-    let name = id.name.as_str();
-    let pos = id.span.start;
-    let here = Some(sp(id.span));
+    self.ident_at(id.name.as_str(), id.span)
+  }
+
+  /// The identifier `name` read at `span`.
+  fn ident_at(&mut self, name: &str, span: oxc_span::Span) -> Res<Option<Val>> {
+    let pos = span.start;
+    let here = Some(sp(span));
     // Babel's `functions.identifiers`, checked by name before any binding.
     for frame in self.locals.iter().rev() {
       if let Some(v) = frame.get(name) {
@@ -1001,6 +988,13 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       return Ok(Some(Val::Obj(o.into())));
     }
     let Some(b) = self.scope.bindings.lookup(name, pos) else {
+      if let Some(outer) = self.outer.as_mut() {
+        let (v, d) = outer(name)?;
+        if self.deopt.is_none() {
+          self.deopt = d;
+        }
+        return Ok(v);
+      }
       if self.shadowed.contains(name) {
         return self.fail(unsupported_expression("Identifier"), here);
       }
@@ -1045,19 +1039,19 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
     if b.violated || b.mutated {
       return self.fail(NON_CONSTANT, Some(b.decl));
     }
-    if pos < b.decl.1 && !self.positionless {
+    if pos < b.decl.1 {
       return self.fail(USED_BEFORE_DECLARATION, Some(b.decl));
     }
     if matches!(name, "undefined" | "Infinity" | "NaN") {
       return self.fail(UNINITIALIZED_CONST, Some(b.decl));
     }
     let mut visited = vec![];
-    match self.resolve_ident(name, sp(id.span), &mut visited) {
+    match self.resolve_ident(name, sp(span), &mut visited) {
       // `path.resolve()` came back to the identifier itself.
       None => self.fail(UNDEFINED_CONST, here),
       Some(Resolved::Expr(init)) => {
         if let Expression::Identifier(other) = init
-          && other.span == id.span
+          && other.span == span
         {
           return self.fail(UNDEFINED_CONST, here);
         }
@@ -1544,7 +1538,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           Some(Ok(v)) => Ok(v),
           Some(Err(msg)) => Err(builtins::thrown(msg)),
           None => Err(builtins::thrown(
-            "stylex.env functions need the host bridge (see docs/host-bridge.md)".into(),
+            "stylex.env functions need the JS host callback (js/main.js callJs)".into(),
           )),
         }
       },
@@ -1684,7 +1678,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
       };
       return match call {
         DynCall::Throw(msg) => Err(builtins::thrown(msg.to_string())),
-        DynCall::Run(text) => run_compiled_arrow(&text, args, self.opts),
+        DynCall::Run(text, at) => run_compiled_arrow(&text, at, args, self),
       };
     }
     // What Babel's `func` and `context` end up as.
@@ -1885,7 +1879,7 @@ pub fn host_op(args: &[Val]) -> Res<Val> {
     Some(Ok(v)) => Ok(v),
     Some(Err(msg)) => Err(builtins::thrown(msg)),
     None => Err(builtins::thrown(
-      "host values need the host bridge (see docs/host-bridge.md)".into(),
+      "host values need the JS host callback (js/main.js callJs)".into(),
     )),
   }
 }
@@ -1916,8 +1910,15 @@ fn same_object(l: &Val, r: &Val) -> Option<bool> {
 }
 
 /// Runs a compiled dynamic style arrow (`(v) => [v !== undefined && {...}, {...}]`) on evaluated
-/// arguments, as Babel's evaluator does when a props() branch calls it.
-fn run_compiled_arrow(text: &str, args: Vec<Val>, opts: &Opts) -> Res<Option<Val>> {
+/// arguments, as Babel's evaluator does when a props() branch calls it. Babel's arrow sits in
+/// the file's `create()` call at `at`, so `file` reads the names it does not bind there.
+fn run_compiled_arrow(
+  text: &str,
+  at: u32,
+  args: Vec<Val>,
+  file: &mut Eval<'_, '_, '_>,
+) -> Res<Option<Val>> {
+  let opts = file.opts;
   let allocator = oxc_allocator::Allocator::default();
   let src = allocator.alloc_str(&format!("const __f = {text};"));
   let ret = oxc_parser::Parser::new(&allocator, src, oxc_span::SourceType::mjs()).parse();
@@ -1936,8 +1937,15 @@ fn run_compiled_arrow(text: &str, args: Vec<Val>, opts: &Opts) -> Res<Option<Val
   let Some(init) = d.declarations.first().and_then(|d| d.init.as_ref()) else {
     return Ok(None);
   };
+  let mut outer = move |name: &str| {
+    let saved = file.deopt.take();
+    let v = file.ident_at(name, oxc_span::Span::new(at, at));
+    let d = std::mem::replace(&mut file.deopt, saved);
+    Ok((v?, d))
+  };
   let scope = crate::imports::build_scope(&program, opts);
   let mut ev = Eval::new(&scope, opts);
+  ev.outer = Some(&mut outer);
   let Some(f) = ev.eval(init)? else {
     return Ok(None);
   };

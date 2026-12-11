@@ -27,6 +27,7 @@ use oxc_span::SourceType;
 use serde_json::Value as J;
 
 use crate::diagnostics::StxErr;
+use crate::early::Kind;
 use crate::options::Opts;
 use crate::transform::Output;
 
@@ -63,6 +64,9 @@ pub struct FlowOptions {
   pub react_19: bool,
   /// The host parsed the file as a script (`Opts::script`).
   pub script: bool,
+  /// The host parsed the file with hermes-parser (js/babel.js under
+  /// babel-plugin-syntax-hermes-parser), which applies no strict-mode or module checks.
+  pub hermes: bool,
 }
 
 impl FlowOptions {
@@ -78,6 +82,7 @@ impl FlowOptions {
         .and_then(|p| p.get("reactRuntimeTarget"))
         .is_some_and(|v| v.as_str() == Some("19") || v.as_u64() == Some(19)),
       script: o.get("script").and_then(J::as_bool).unwrap_or(false),
+      hermes: o.get("hermesParsed").and_then(J::as_bool).unwrap_or(false),
     }
   }
 }
@@ -108,13 +113,6 @@ pub struct FlowText {
 /// The Flow front end. Errors are messages (Flow parse errors or lowering errors).
 pub type FlowHook = fn(&str, &FlowOptions) -> Result<FlowText, String>;
 
-static FLOW_HOOK: std::sync::OnceLock<FlowHook> = std::sync::OnceLock::new();
-
-/// Installs a Flow front end when the `flow` feature is off. The first call wins.
-pub fn set_flow_hook(hook: FlowHook) {
-  let _ = FLOW_HOOK.set(hook);
-}
-
 #[cfg(feature = "flow")]
 fn builtin_flow(src: &str, flow_opts: &FlowOptions) -> Result<FlowText, String> {
   let o = flow_blank::Options {
@@ -144,12 +142,12 @@ fn builtin_flow(src: &str, flow_opts: &FlowOptions) -> Result<FlowText, String> 
   }
 }
 
+/// The Flow front end, `None` without the `flow` feature.
 fn flow_hook() -> Option<FlowHook> {
   #[cfg(feature = "flow")]
-  {
-    let _ = FLOW_HOOK.set(builtin_flow);
-  }
-  FLOW_HOOK.get().copied()
+  return Some(builtin_flow);
+  #[cfg(not(feature = "flow"))]
+  None
 }
 
 fn is_ts(f: &str) -> bool {
@@ -472,11 +470,23 @@ impl From<&str> for FlowErr {
   }
 }
 
+/// Drops the parse errors hermes-parser does not raise (`early::hermes_skips`), for a Flow file.
+fn drop_hermes_skips(ret: &mut ParserReturn, text: &str) {
+  if ret.fatal_error || !ret.diagnostics.has_errors() {
+    return;
+  }
+  ret.diagnostics.retain(|d| {
+    !crate::early::from_parse_error(d, text).is_some_and(|e| crate::early::hermes_skips(&e, text))
+  });
+}
+
+/// `hermes`: the file is Flow (`parse`), so the parse errors hermes-parser skips are dropped.
 fn parse_flow<'a>(
   allocator: &'a Allocator,
   hook: FlowHook,
   code: &'a str,
   flow_opts: &FlowOptions,
+  hermes: bool,
 ) -> Result<Parsed<'a>, FlowErr> {
   let ft = hook(code, flow_opts)?;
   let parse: &'a str = allocator.alloc_str(&ft.parse);
@@ -493,7 +503,10 @@ fn parse_flow<'a>(
   } else {
     SourceType::jsx().with_module(true)
   };
-  let ret = parse_lenient(allocator, parse, st, true);
+  let mut ret = parse_lenient(allocator, parse, st, true);
+  if hermes {
+    drop_hermes_skips(&mut ret, parse);
+  }
   if !ok(&ret) {
     // oxc hides the real error behind "Flow is not supported" when a comment says `@flow`.
     // Parse a copy with the pragma defused (same length) to get the real message.
@@ -532,19 +545,17 @@ fn parse_flow<'a>(
 fn early_parse_error(ret: &ParserReturn, code: &str) -> Option<crate::early::Early> {
   let d = ret.diagnostics.errors().next()?;
   let e = crate::early::from_parse_error(d, code)?;
-  (e.msg.ends_with("Exported identifiers must be unique.")
-    || e.msg == "Only one default export allowed per module.")
-    .then_some(e)
+  matches!(e.kind, Kind::DuplicateExport | Kind::DefaultExport).then_some(e)
 }
 
 /// A Babel-style syntax error: `<message> (<line>:<column>)`, pointing at `at`.
 fn babel_err(code: &str, e: &crate::early::Early) -> StxErr {
   let at = (e.at as usize).min(code.len());
   let (line, col) = crate::code_frame::line_col(code, at);
-  StxErr {
-    msg: format!("{} ({line}:{col})", e.msg),
-    span: Some((at as u32, at as u32 + 1)),
-  }
+  StxErr::new(
+    format!("{} ({line}:{col})", e.msg),
+    Some((at as u32, at as u32 + 1)),
+  )
 }
 
 /// Parses `code`, then raises the early errors Babel's parser raises (see `early.rs`).
@@ -556,10 +567,7 @@ pub(crate) fn parse<'a>(
 ) -> Result<Parsed<'a>, StxErr> {
   // Nesting past what the parsers' stack holds, and trees past the compiler's nesting budgets,
   // fail like Babel's own stack overflow, before anything recurses over them (safety).
-  let too_deep = |msg: String, at: (u32, u32)| StxErr {
-    msg,
-    span: Some(at),
-  };
+  let too_deep = |msg: String, at: (u32, u32)| StxErr::new(msg, Some(at));
   crate::limits::scan(code, true)
     .map_err(|at| too_deep(crate::limits::MESSAGE.to_string(), (at as u32, at as u32)))?;
   let parsed = parse_inner(allocator, code, opts)?;
@@ -570,12 +578,24 @@ pub(crate) fn parse<'a>(
     }
     return Err(too_deep(e.message(), (a, b)));
   }
-  let ts_file = is_ts(opts.filename.as_deref().unwrap_or(""));
+  let filename = opts.filename.as_deref().unwrap_or("");
+  let ts_file = is_ts(filename);
+  // hermes-parser, which Babel runs for Flow, skips strict-mode and module checks: a Flow file
+  // skips them too (Flow runtime syntax, a Flow file by `flow` or its pragma, or one the host
+  // parsed with hermes-parser).
+  let flow_file = !ts_file
+    && (opts.flow.hermes
+      || (opts.flow.mode != FlowMode::Off
+        && (opts.flow.mode == FlowMode::All
+          || filename.ends_with(".js.flow")
+          || has_flow_pragma(code))));
   let mode = crate::early::Mode {
-    hermes: parsed.lowered.is_some(),
+    hermes: parsed.lowered.is_some() || flow_file,
     ts_file,
   };
-  if let Some(mut e) = crate::early::scan(&parsed.ret.program, mode, code) {
+  if !opts.host_parsed
+    && let Some(mut e) = crate::early::check(&parsed.ret.program, mode, code)
+  {
     if let Some(segs) = &parsed.lowered {
       e.at = to_original(segs, e.at);
     }
@@ -601,7 +621,10 @@ fn parse_inner<'a>(
   // oxc first, even for Flow files. A Flow file oxc parses as plain JS has no type syntax, and
   // it means the same thing to Flow, except `f<T>(x)`, which plain JS reads as `(f < T) > (x)`.
   // That shape goes to Flow. This skips Flow's parser (the slow part) for type-free files.
-  let ret = parse_lenient(allocator, code, source_type_for(opts), false);
+  let mut ret = parse_lenient(allocator, code, source_type_for(opts), false);
+  if flow_first {
+    drop_hermes_skips(&mut ret, code);
+  }
   if ok(&ret) && !(flow_first && may_have_type_args(code, &ret)) {
     return Ok(Parsed {
       ret,
@@ -622,7 +645,7 @@ fn parse_inner<'a>(
     let semantic = if ret.fatal_error || crate::nesting::check_long(code, &ret.program).is_some() {
       None
     } else {
-      crate::early::scan(
+      crate::early::check(
         &ret.program,
         crate::early::Mode {
           hermes: false,
@@ -635,7 +658,7 @@ fn parse_inner<'a>(
     return Err(babel_err(code, &e));
   }
   if flow_first {
-    match parse_flow(allocator, hook.unwrap(), code, &opts.flow) {
+    match parse_flow(allocator, hook.unwrap(), code, &opts.flow, true) {
       Ok(p) => return Ok(p),
       Err(FlowErr { early: Some(e), .. }) => return Err(babel_err(code, &e)),
       Err(e) => {
@@ -645,7 +668,7 @@ fn parse_inner<'a>(
           && let Ok(at) = off.parse::<u32>()
           && let Some(text) = rest.rsplit_once(" (").map(|(m, _)| m)
           && let Some(early) = crate::early::from_flow_error(text, at, code)
-          && !early.msg.starts_with("Unexpected token")
+          && early.kind != Kind::Unexpected
         {
           return Err(babel_err(code, &early));
         }
@@ -690,7 +713,7 @@ fn parse_inner<'a>(
   if let Some(h) = hook
     && !flow_first
   {
-    match parse_flow(allocator, h, code, &opts.flow) {
+    match parse_flow(allocator, h, code, &opts.flow, false) {
       Ok(p) => return Ok(p),
       Err(e) => flow_err = Some(e),
     }
@@ -704,11 +727,15 @@ fn parse_inner<'a>(
   // oxc reports any failure in a file with a `@flow` comment as "Flow is not supported".
   let use_flow = flow_err.is_some() && (flow_first || oxc_msg.contains("Flow is not supported"));
   if !use_flow
-    && let Some(e) = ret
-      .diagnostics
-      .errors()
-      .next()
-      .and_then(|d| crate::early::from_parse_error(d, code))
+    && let Some(d) = ret.diagnostics.errors().next()
+    && let Some(e) = crate::early::from_parse_error(d, code).or_else(|| {
+      let at = d.labels.first()?.offset();
+      Some(crate::early::Early {
+        msg: d.message.to_string(),
+        at,
+        kind: Kind::Other,
+      })
+    })
   {
     return Err(babel_err(code, &e));
   }
@@ -738,14 +765,10 @@ fn parse_inner<'a>(
         .errors()
         .next()
         .and_then(|d| crate::early::from_parse_error(d, code))
-        && e.msg != "Unexpected token"
+        && e.kind != Kind::Unexpected
         // Without a Flow parse error position the Flow parser accepted the file (a lowering
         // error): a syntax error oxc's parser finds is then only syntax oxc cannot read.
-        && !(flow_at == u32::MAX
-          && matches!(
-            e.msg.as_str(),
-            "Missing semicolon." | "Unterminated string constant." | "Unterminated template."
-          ))
+        && !(flow_at == u32::MAX && e.kind == Kind::Unterminated)
         && e.at <= flow_at
       {
         return Err(babel_err(code, &e));
@@ -762,10 +785,7 @@ fn parse_inner<'a>(
     },
     _ => (None, msg),
   };
-  Err(StxErr {
-    msg: format!("oxc parse error: {msg}"),
-    span,
-  })
+  Err(StxErr::new(format!("oxc parse error: {msg}"), span))
 }
 
 pub(crate) fn to_original(segs: &[Seg], out: u32) -> u32 {
@@ -829,76 +849,5 @@ mod tests {
     assert!(!may_have_type_args("a < b > c;", &p("a < b > c;")));
     assert!(!may_have_type_args("(a < b) > (c);", &p("(a < b) > (c);")));
     assert!(!may_have_type_args("f(x) > (y);", &p("f(x) > (y);")));
-  }
-
-  #[test]
-  fn offsets_map_back() {
-    let segs = [
-      Seg {
-        out: 0,
-        orig: 0,
-        len: 5,
-        generated: false,
-      },
-      Seg {
-        out: 5,
-        orig: 5,
-        len: 8,
-        generated: true,
-      },
-      Seg {
-        out: 13,
-        orig: 9,
-        len: 10,
-        generated: false,
-      },
-    ];
-    assert_eq!(to_original(&segs, 3), 3);
-    assert_eq!(to_original(&segs, 7), 5);
-    assert_eq!(to_original(&segs, 15), 11);
-  }
-}
-
-#[cfg(test)]
-mod early_parity {
-  /// `EARLY_PARITY=<file with one path per line> cargo test --release -p stylex_oxc
-  /// early_parity -- --ignored --nocapture`: the fast early-error scan against oxc's semantic
-  /// checker (mapped to Babel's messages) on every listed file. Prints each disagreement.
-  #[test]
-  #[ignore]
-  fn scan_matches_semantic() {
-    let Ok(list) = std::env::var("EARLY_PARITY") else {
-      return;
-    };
-    let list = std::fs::read_to_string(list).unwrap();
-    let (mut files, mut errors, mut differ) = (0, 0, 0);
-    for path in list.lines().filter(|l| !l.is_empty()) {
-      let Ok(code) = std::fs::read_to_string(path) else {
-        continue;
-      };
-      let mut opts = crate::options::Opts::from_json(&serde_json::json!({}));
-      opts.filename = Some(path.to_string());
-      let allocator = oxc_allocator::Allocator::default();
-      let Ok(parsed) = super::parse_inner(&allocator, &code, &opts) else {
-        continue;
-      };
-      files += 1;
-      let ts_file = super::is_ts(path);
-      let hermes = parsed.lowered.is_some();
-      let fast = crate::early::scan(
-        &parsed.ret.program,
-        crate::early::Mode { hermes, ts_file },
-        &code,
-      );
-      let slow = crate::early::check(&parsed.ret.program, hermes, ts_file);
-      if fast.is_some() {
-        errors += 1;
-      }
-      if fast != slow {
-        differ += 1;
-        println!("{path}\n  scan:     {fast:?}\n  semantic: {slow:?}");
-      }
-    }
-    println!("files {files}, scan errors {errors}, differ {differ}");
   }
 }

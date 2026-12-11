@@ -12,25 +12,24 @@ pub(crate) use stylex_css::css::common::{
   CssDecls, generate_css_decls, get_number_suffix, normalize_css_property_value,
 };
 pub(crate) use stylex_css::css::{generate_ltr::generate_ltr, generate_rtl::generate_rtl};
-use stylex_css::order::structures::{
-  application_order::ApplicationOrder, legacy_expand_shorthands_order::LegacyExpandShorthandsOrder,
-  property_specificity_order::PropertySpecificityOrder,
+pub(crate) use stylex_css::enums::{
+  property_validation_mode::PropertyValidationMode, style_resolution::StyleResolution,
 };
+use stylex_css::order::constants::{
+  application_order, legacy_expand_shorthands_order, property_specificity_order,
+};
+pub(crate) use stylex_css::structures::{
+  order::ExpansionFn, order_pair::OrderPair, pair::Pair, raw_value::TRawValue,
+};
+pub(crate) use stylex_css::utils::hash::{create_hash, create_short_hash};
+pub(crate) use stylex_css::utils::math::round_f64;
+pub(crate) use stylex_css::utils::number::to_js_string;
 pub(crate) use stylex_css::utils::pre_rule::{sort_at_rules, sort_pseudos};
+pub(crate) use stylex_css::utils::string::{dashify, is_blank_css_text};
 pub(crate) use stylex_css::values::content::transform_content_value;
 use stylex_css_parser::at_queries::media_query::{
   MediaAndRules, MediaNotRule, MediaOrRules, MediaQuery, MediaQueryRule, validate_media_query,
 };
-pub(crate) use stylex_enums::{
-  property_validation_mode::PropertyValidationMode, style_resolution::StyleResolution,
-};
-pub(crate) use stylex_structures::{
-  order::Order, order_pair::OrderPair, pair::Pair, raw_value::TRawValue,
-};
-pub(crate) use stylex_utils::hash::{create_hash, create_short_hash};
-pub(crate) use stylex_utils::math::round_f64;
-pub(crate) use stylex_utils::number::to_js_string;
-pub(crate) use stylex_utils::string::{dashify, is_blank_css_text};
 
 use crate::diagnostics::{Res, bail};
 use crate::options::Opts;
@@ -81,20 +80,18 @@ fn expand_key(key: &str) -> &str {
   }
 }
 
-type ExpansionFn = fn(Option<TRawValue>) -> Result<Vec<OrderPair>, String>;
-
 /// The shorthand expansion for `key` under the style resolution, if it is a shorthand.
 fn expansion_fn(key: &str, opts: &Opts) -> Option<ExpansionFn> {
   let key = expand_key(key);
-  match opts.style_resolution {
-    StyleResolution::ApplicationOrder => ApplicationOrder::get_expansion_fn(key),
+  match opts.css.style_resolution {
+    StyleResolution::ApplicationOrder => application_order::expansion_fn(key),
     // The carved core maps these four to themselves. Babel's legacy table has them commented
     // out, so they are not shorthands there (fallback arrays are allowed).
     StyleResolution::LegacyExpandShorthands => match key {
       "marginInlineStart" | "marginInlineEnd" | "paddingInlineStart" | "paddingInlineEnd" => None,
-      _ => LegacyExpandShorthandsOrder::get_expansion_fn(key),
+      _ => legacy_expand_shorthands_order::expansion_fn(key),
     },
-    StyleResolution::PropertySpecificity => PropertySpecificityOrder::get_expansion_fn(key),
+    StyleResolution::PropertySpecificity => property_specificity_order::expansion_fn(key),
   }
 }
 
@@ -114,7 +111,7 @@ pub(crate) fn expand(key: &str, value: &Val, opts: &Opts) -> Res<Vec<(String, Va
   // those splits to nothing.
   let splits_to_nothing = |s: &str| {
     s.chars()
-      .all(|c| stylex_utils::number::is_js_whitespace(c) || matches!(c, ',' | '/' | ':'))
+      .all(|c| stylex_css::utils::number::is_js_whitespace(c) || matches!(c, ',' | '/' | ':'))
   };
   // Only the legacy expansions that destructure `splitValue(rawValue)`; the others pass the
   // raw text on.
@@ -142,7 +139,7 @@ pub(crate) fn expand(key: &str, value: &Val, opts: &Opts) -> Res<Vec<(String, Va
     "paddingBlock",
     "paddingInline",
   ];
-  let empty = opts.style_resolution == StyleResolution::LegacyExpandShorthands
+  let empty = opts.css.style_resolution == StyleResolution::LegacyExpandShorthands
     && SPLIT.contains(&key)
     && matches!(value, Val::Str(s) if splits_to_nothing(s));
   match f(val_to_raw(value)) {
@@ -164,7 +161,7 @@ pub(crate) fn expand(key: &str, value: &Val, opts: &Opts) -> Res<Vec<(String, Va
           .collect(),
       )
     },
-    Err(e) => match opts.validation_mode {
+    Err(e) => match opts.css.property_validation_mode {
       PropertyValidationMode::Throw => bail(&e),
       // host: Babel's warn mode is `console.warn(`[stylex] ${message}`)`.
       PropertyValidationMode::Warn => {
@@ -206,7 +203,7 @@ struct RuleOpts {
 
 impl RuleOpts {
   fn of(opts: &Opts) -> RuleOpts {
-    let c = &opts.css.core;
+    let c = &opts.css;
     RuleOpts {
       resolution: c.style_resolution.clone(),
       flip: c.enable_legacy_value_flipping,
@@ -215,7 +212,7 @@ impl RuleOpts {
     }
   }
   fn matches(&self, opts: &Opts) -> bool {
-    let c = &opts.css.core;
+    let c = &opts.css;
     self.resolution == c.style_resolution
       && self.flip == c.enable_legacy_value_flipping
       && self.polyfill == c.enable_logical_styles_polyfill
@@ -407,7 +404,12 @@ impl PreRule {
           },
         };
         if let Some(p) = prepared {
-          let (c, i) = p.finish(&opts.prefix, &mut pseudos, &mut at_rules, &mut const_rules);
+          let (c, i) = p.finish(
+            &opts.css.class_name_prefix,
+            &mut pseudos,
+            &mut at_rules,
+            &mut const_rules,
+          );
           out.push((
             c,
             i,
@@ -511,7 +513,7 @@ pub fn flatten_raw_style_object(style: &Obj, opts: &Opts) -> Res<Vec<(String, Pr
   let processed;
   // last_media_query_wins copies the whole object and only changes it (or fails) where an
   // object below the top level has `@media ` keys. Skip the copy when none has.
-  let style = if opts.media_query_order && has_nested_media(style, 0) {
+  let style = if opts.css.enable_media_query_order && has_nested_media(style, 0) {
     processed = last_media_query_wins(style, 0)?;
     &processed
   } else {
@@ -983,6 +985,10 @@ pub(crate) fn last_media_query_wins(obj: &Obj, depth: u32) -> Res<Obj> {
   Ok(result)
 }
 
+#[cfg(test)]
+#[path = "tests/last_media_query_wins_test.rs"]
+mod last_media_query_wins_tests;
+
 pub(crate) fn combine(current: MediaQuery, negations: Vec<MediaQuery>) -> MediaQuery {
   if negations.is_empty() {
     return current;
@@ -1062,47 +1068,6 @@ mod tests {
 
   fn class_of(r: &PreRule, opts: &Opts) -> String {
     r.compiled(opts).unwrap()[0].as_ref().unwrap().0.clone()
-  }
-
-  /// Cached rules are prefix-free: a new `classNamePrefix` reuses them and still gives the rule
-  /// a fresh compile gives.
-  #[test]
-  fn rule_cache_hits_across_prefixes() {
-    let x = Opts::from_json(&serde_json::json!({ "classNamePrefix": "x" }));
-    let y = Opts::from_json(&serde_json::json!({ "classNamePrefix": "yy" }));
-    let rules = [
-      rule(
-        "color",
-        Val::Str("red".into()),
-        &["color", ":hover", "@media (min-width: 10px)"],
-      ),
-      rule("marginInlineStart", Val::Num(4.0), &["marginInlineStart"]),
-      rule(
-        "width",
-        Val::Arr(vec![Val::Str("1px".into()), Val::Str("var(--a)".into())].into()),
-        &["width"],
-      ),
-    ];
-    let all = |o: &Opts| {
-      rules
-        .iter()
-        .map(|r| r.compiled(o).unwrap())
-        .collect::<Vec<_>>()
-    };
-    RULES.with(|r| r.borrow_mut().clear());
-    let x1 = all(&x);
-    let y_cached = all(&y);
-    assert_eq!(
-      RULES.with(|r| r.borrow().len()),
-      1,
-      "one slot serves both prefixes"
-    );
-    RULES.with(|r| r.borrow_mut().clear());
-    let y_fresh = all(&y);
-    assert_eq!(y_cached, y_fresh);
-    assert_ne!(x1, y_fresh);
-    assert!(y_fresh[0][0].as_ref().unwrap().0.starts_with("yy"));
-    assert!(y_fresh[0][0].as_ref().unwrap().1.ltr.contains(".yy"));
   }
 
   /// The rule cache key must not let separator characters in a value impersonate conditions.

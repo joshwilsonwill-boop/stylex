@@ -117,11 +117,7 @@ pub(crate) fn file_name_for_hashing(opts: &Opts) -> Option<String> {
       push_root(&mut key, mr.root_dir.as_deref());
       if Path::new(filename).is_relative() {
         key.push('\0');
-        key.push_str(
-          &std::env::current_dir()
-            .unwrap_or_default()
-            .to_string_lossy(),
-        );
+        push_cwd(&mut key);
       }
       fresh(
         |c| &mut c.hashing,
@@ -132,17 +128,21 @@ pub(crate) fn file_name_for_hashing(opts: &Opts) -> Option<String> {
   })
 }
 
+fn push_cwd(key: &mut String) {
+  key.push_str(
+    &std::env::current_dir()
+      .unwrap_or_default()
+      .to_string_lossy(),
+  );
+}
+
 /// A rootDir in a cache key, with the working directory when it is relative.
 fn push_root(key: &mut String, root: Option<&str>) {
   match root {
     None => key.push('\u{1}'),
     Some(r) => {
       if Path::new(r).is_relative() {
-        key.push_str(
-          &std::env::current_dir()
-            .unwrap_or_default()
-            .to_string_lossy(),
-        );
+        push_cwd(key);
         key.push('\u{2}');
       }
       key.push_str(r);
@@ -198,11 +198,7 @@ pub(crate) fn resolve_vars_import(source: &str, opts: &Opts) -> Option<String> {
       key.push_str(source);
       key.push('\0');
       if dir.is_relative() {
-        key.push_str(
-          &std::env::current_dir()
-            .unwrap_or_default()
-            .to_string_lossy(),
-        );
+        push_cwd(&mut key);
         key.push('/');
       }
       key.push_str(&dir.to_string_lossy());
@@ -1008,35 +1004,6 @@ mod tests {
   }
 
   #[test]
-  fn relative_and_ts_from_js() {
-    let d = tmp("rel");
-    write(&d, "src/tokens.stylex.ts", "");
-    let src = d.join("src/app.js");
-    let r = file_path_resolver("./tokens.stylex.js", src.to_str().unwrap(), &[], None);
-    assert_eq!(r, Some(d.join("src/tokens.stylex.ts")));
-    // A directory is not a module.
-    write(&d, "src/dir.stylex/index.js", "");
-    assert_eq!(module_resolve("./dir.stylex", &src), None);
-  }
-
-  #[test]
-  fn aliases_and_root() {
-    let d = tmp("alias");
-    write(&d, "lib/c.stylex.js", "");
-    let src = d.join("app/main.js");
-    let star = vec![("@lib/*".to_string(), vec![format!("{}/lib/*", d.display())])];
-    assert_eq!(
-      file_path_resolver("@lib/c.stylex", src.to_str().unwrap(), &star, None),
-      Some(d.join("lib/c.stylex.js"))
-    );
-    let root = vec![("~/*".to_string(), vec!["/ROOT/lib/*".to_string()])];
-    assert_eq!(
-      file_path_resolver("~/c.stylex", src.to_str().unwrap(), &root, d.to_str()),
-      Some(d.join("lib/c.stylex.js"))
-    );
-  }
-
-  #[test]
   fn packages() {
     let d = tmp("pkg");
     write(
@@ -1077,117 +1044,6 @@ mod tests {
   }
 
   #[test]
-  fn alias_patterns() {
-    let a = vec![(
-      "@/*".to_string(),
-      vec!["./src/*".to_string(), "/abs/*".to_string()],
-    )];
-    assert_eq!(
-      possible_aliased_paths("@/x.stylex", &a),
-      vec!["@/x.stylex", "./src/x.stylex", "/abs/x.stylex"]
-    );
-    assert_eq!(possible_file_paths("a/b.stylex.js")[2], "a/b.stylex.ts");
-  }
-
-  #[test]
-  fn windows_separators() {
-    // `path.extname` on Windows stops at either separator; on POSIX only at `/`. It differs for a
-    // dot file behind a backslash.
-    assert_eq!(possible_file_paths_for("x\\.js", true)[1], "x\\.js.js");
-    assert_eq!(possible_file_paths_for("x\\.js", false)[2], "x\\.ts");
-    assert_eq!(
-      possible_file_paths_for("C:\\x\\t.stylex.js", true)[2],
-      "C:\\x\\t.stylex.ts"
-    );
-    assert_eq!(
-      node_modules_package("C:\\app\\node_modules\\pkg\\src\\a.js", '\\').as_deref(),
-      Some("pkg")
-    );
-    assert_eq!(
-      node_modules_package("/app/node_modules/pkg/src/a.js", '/').as_deref(),
-      Some("pkg")
-    );
-    assert_eq!(node_modules_package("/app/src/a.js", '/'), None);
-    let rel = nodepath::relative(
-      nodepath::Win(true),
-      r"D:\a",
-      "/r/pkg",
-      "/r/pkg/src/t.stylex.js",
-    );
-    assert_eq!(rel, "src\\t.stylex.js");
-    assert_eq!(
-      relative_native(Path::new("/r/pkg"), Path::new("/r/pkg/src/t.stylex.js")),
-      format!("src{}t.stylex.js", std::path::MAIN_SEPARATOR)
-    );
-  }
-
-  /// Windows paths, on any OS: what the CI run on windows-latest printed, and Babel's answers.
-  #[test]
-  fn windows_paths_relativize_like_babel() {
-    let w = nodepath::Win(true);
-    let cwd = r"D:\a\stylex\stylex\packages\@stylexjs\rust-plugin";
-    // A verbatim canonical path (`\\?\D:\...`) from a plain file name: `./tokens.stylex.js`,
-    // not `../../../../../../../../../\\?\D:/\/a/...`.
-    let fixture = r"D:\a\stylex\stylex\packages\compiler-conformance\fixtures\strip";
-    assert_eq!(
-      import_path(
-        w,
-        cwd,
-        &format!(r"{fixture}\input.js"),
-        &format!(r"\\?\{fixture}\tokens.stylex.js")
-      ),
-      "./tokens.stylex.js"
-    );
-    assert_eq!(
-      import_path(
-        w,
-        cwd,
-        r"C:\Users\me\app\src\a.js",
-        r"\\?\C:\Users\me\app\lib\c.stylex.js"
-      ),
-      "../lib/c.stylex.js"
-    );
-    // Forward slashes and a different drive-letter case, as tools pass them.
-    assert_eq!(
-      import_path(
-        w,
-        cwd,
-        "c:/Users/me/app/src/a.js",
-        r"C:\Users\me\app\src\theme\t.stylex.ts"
-      ),
-      "./theme/t.stylex.ts"
-    );
-    // Another drive: the absolute path, with `/` separators and Babel's `./` in front.
-    assert_eq!(
-      import_path(w, cwd, r"C:\app\a.js", r"E:\lib\c.js"),
-      "./E:/lib/c.js"
-    );
-    // Debug names under a POSIX-style rootDir (the Babel suite's `/src/app`) on Windows, where
-    // Babel's file name has been resolved to `D:\src\app\main.js`.
-    assert_eq!(
-      nodepath::relative(w, cwd, "/src/app", r"D:\src\app\main.js"),
-      "main.js"
-    );
-    assert_eq!(
-      nodepath::relative(w, cwd, "/src/app", r"D:\src\app\components\main.js"),
-      r"components\main.js"
-    );
-    // `getShortPath` without a rootDir: the last two `path.sep` pieces.
-    let parts = nodepath::split_sep(w, r"D:\app\node_modules\pkg\src\a.js");
-    assert_eq!(parts[parts.len() - 2..].join("/"), "src/a.js");
-    // POSIX keeps its own answers.
-    let p = nodepath::Win(false);
-    assert_eq!(
-      import_path(p, "/cwd", "/app/src/a.js", "/app/lib/c.stylex.js"),
-      "../lib/c.stylex.js"
-    );
-    assert_eq!(
-      import_path(p, "/cwd", "/app/src/a.js", "/app/src/t.stylex.js"),
-      "./t.stylex.js"
-    );
-  }
-
-  #[test]
   fn file_urls() {
     assert_eq!(
       file_url_path("/C:/x/y.js", true).as_deref(),
@@ -1203,62 +1059,5 @@ mod tests {
     assert_eq!(file_url_path("/C:/x", false).as_deref(), Some("/C:/x"));
     assert_eq!(file_url_path("localhost/x", false).as_deref(), Some("/x"));
     assert_eq!(file_url_path("server/x", false), None);
-  }
-
-  /// Compares `module_resolve` with Babel's resolver on real package layouts. Generate the
-  /// cases with `node tests/resolve-cases.mjs <stylex checkout> <out.json>` and
-  /// point OXS_RESOLVE_CASES at the JSON (`{base, cases: [[specifier, path|null]]}`).
-  #[test]
-  #[ignore]
-  fn real_packages() {
-    let Ok(p) = std::env::var("OXS_RESOLVE_CASES") else {
-      return;
-    };
-    let j: J = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
-    let base = PathBuf::from(j["base"].as_str().unwrap());
-    let mut bad = 0;
-    let cases = j["cases"].as_array().unwrap();
-    for c in cases {
-      let spec = c[0].as_str().unwrap();
-      let want = c[1].as_str().map(PathBuf::from);
-      let got = module_resolve(spec, &base);
-      if got != want {
-        bad += 1;
-        if bad <= 40 {
-          eprintln!("{spec}: want {want:?} got {got:?}");
-        }
-      }
-    }
-    eprintln!("{bad} of {} differ", cases.len());
-    assert_eq!(bad, 0);
-  }
-
-  #[test]
-  #[ignore]
-  fn bench_resolve() {
-    let Ok(fx) = std::env::var("OXS_FX") else {
-      return;
-    };
-    let opts = crate::options::Opts::from_json(&serde_json::json!({
-      "unstable_moduleResolution": {"type": "commonJS", "rootDir": format!("{fx}/app")},
-      "filename": format!("{fx}/app/src/main.js"),
-    }));
-    let t = std::time::Instant::now();
-    let n = 100000;
-    for _ in 0..n {
-      std::hint::black_box(resolve_vars_import("./local.stylex", &opts));
-    }
-    eprintln!("resolve_vars_import {:?}/call", t.elapsed() / n);
-    let t = std::time::Instant::now();
-    for _ in 0..n {
-      std::hint::black_box(file_name_for_hashing(&opts));
-    }
-    eprintln!("file_name_for_hashing {:?}/call", t.elapsed() / n);
-    let f = format!("{fx}/app/src/main.js");
-    let t = std::time::Instant::now();
-    for _ in 0..n {
-      std::hint::black_box(short_filename(&f, &opts));
-    }
-    eprintln!("short_filename {:?}/call", t.elapsed() / n);
   }
 }

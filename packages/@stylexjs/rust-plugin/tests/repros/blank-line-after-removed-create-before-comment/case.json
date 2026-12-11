@@ -1,8 +1,0 @@
-{
-  "note": "a create() between the imports and a doc comment, removed because props() folds every use: Babel prints the comment right after the import, oxs keeps the blank line. 47 files of vjeux/video-editor and several of azu/irodr, mirrorz-help and squawk differ only in such blank lines",
-  "filename": "$ROOT/src/X.tsx",
-  "syntax": "tsx",
-  "options": {},
-  "files": [],
-  "code": "import * as stylex from \"@stylexjs/stylex\";\n\nconst styles = stylex.create({\n  a: { color: \"red\" },\n});\n\n/** doc */\nexport function X() {\n  return <canvas {...stylex.props(styles.a)} />;\n}\n"
-}

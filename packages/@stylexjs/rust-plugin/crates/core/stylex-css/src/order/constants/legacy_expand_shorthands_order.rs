@@ -1,10 +1,10 @@
+use crate::constants::common::{LOGICAL_FLOAT_END_VAR, LOGICAL_FLOAT_START_VAR};
+use crate::structures::{order::ExpansionFn, order_pair::OrderPair, raw_value::TRawValue};
+use crate::utils::string::json_stringify;
 use crate::values::{
   common::{split_value_required, value_parts},
   parser::split_value_parts,
 };
-use stylex_constants::constants::common::{LOGICAL_FLOAT_END_VAR, LOGICAL_FLOAT_START_VAR};
-use stylex_structures::{order::ExpansionFn, order_pair::OrderPair, raw_value::TRawValue};
-use stylex_utils::string::json_stringify;
 
 /// Whether `part` is spellable as a `list-style-type`.
 ///
@@ -60,7 +60,6 @@ pub struct Shorthands;
 
 impl Shorthands {
   /// Expansion functions always return `Ok`; `Err` exists only for the shared function type.
-  #[cfg_attr(coverage_nightly, coverage(off))]
   fn infallible(result: Result<Vec<OrderPair>, String>) -> Vec<OrderPair> {
     match result {
       Ok(v) => v,
@@ -741,4 +740,9 @@ impl Aliases {
       _ => None,
     }
   }
+}
+
+/// The expansion of `property`: an alias first, then a shorthand.
+pub fn expansion_fn(property: &str) -> Option<ExpansionFn> {
+  Aliases::get(property).or_else(|| Shorthands::get(property))
 }

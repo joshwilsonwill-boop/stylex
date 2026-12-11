@@ -1,6 +1,6 @@
 //! Ported normalizer 5 of 9 in upstream's order; `normalize_value.rs` has the run order.
 
-use postcss_value_parser::{NodeKind, ValueParser, unit};
+use crate::postcss_value_parser::{NodeKind, ValueParser, unit};
 
 const ANGLES: [&str; 4] = ["deg", "grad", "turn", "rad"];
 const TIMINGS: [&str; 2] = ["ms", "s"];

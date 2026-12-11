@@ -16,10 +16,10 @@ use crate::diagnostics::Res;
 use crate::eval::Scope;
 use crate::options::Opts;
 use crate::resolve::{EXTENSIONS, matches_file_suffix};
-use crate::sourcemap::{FxMap, InputMap, MapWriter, SourceInfo};
+use crate::sourcemap::{InputMap, MapWriter, SourceInfo};
 use crate::transform::{Cx, Output, Pass2};
 use crate::value::{Val, js_key, js_string, to_js};
-use stylex_utils::number::to_js_string;
+use stylex_css::utils::number::to_js_string;
 
 #[derive(Default)]
 pub(crate) struct Edits {
@@ -41,71 +41,228 @@ impl Edits {
   pub(crate) fn insert(&mut self, at: u32, text: String) {
     self.list.push((at, at, text));
   }
-  /// Splices the edits into `code`. Returns the output, the map JSON when `map` is given, the
-  /// output byte ranges of text that replaced a source span, and the runs copied from `code`
-  /// (output start, `code` start, length).
-  pub(crate) fn apply(
-    mut self,
-    code: &str,
-    map: Option<MapSpec<'_>>,
-  ) -> (
-    String,
-    Option<String>,
-    Vec<(u32, u32)>,
-    Vec<(u32, u32, u32)>,
-  ) {
+  /// Splices the edits into `code`. Returns the output, the map JSON when `map` is given and,
+  /// with `want_edits`, the edits as applied (sorted, none overlapping, reuse marks taken out).
+  pub(crate) fn apply(mut self, code: &str, map: Option<MapSpec<'_>>, want_edits: bool) -> Applied {
     // Stable sort keeps insertions at one point in the order they were made.
     self.list.sort_by_key(|(s, e, _)| (*s, *e));
+    let reused_in: Vec<Vec<(usize, usize, usize)>> = self
+      .list
+      .iter_mut()
+      .map(|(_, _, t)| take_reused(t))
+      .collect();
     let mut cap = code.len();
     for (s, e, t) in &self.list {
       cap = (cap + t.len()).saturating_sub((e - s) as usize);
     }
     let mut out = String::with_capacity(cap);
-    let mut generated = vec![];
-    let mut copied = vec![];
-    let note = |copied: &mut Vec<(u32, u32, u32)>, out: usize, from: usize, to: usize| {
-      if to > from {
-        copied.push((out as u32, from as u32, (to - from) as u32));
-      }
-    };
-    let Some(spec) = map else {
-      let mut pos = 0usize;
-      for (s, e, t) in &self.list {
-        let (s, e) = (*s as usize, *e as usize);
-        if s < pos {
-          continue; // overlapping edit: the outer one already replaced this range
-        }
-        note(&mut copied, out.len(), pos, s);
-        out.push_str(&code[pos..s]);
-        if s < e && !t.is_empty() {
-          generated.push((out.len() as u32, (out.len() + t.len()) as u32));
-        }
-        out.push_str(t);
-        pos = e;
-      }
-      note(&mut copied, out.len(), pos, code.len());
-      out.push_str(&code[pos..]);
-      return (out, None, generated, copied);
-    };
-    let mut map = MapWriter::new(code, spec.info, spec.input);
+    let mut edits = vec![];
+    let mut map = map.map(|spec| {
+      (
+        MapWriter::new(code, spec.info, spec.input),
+        spec.source_name,
+      )
+    });
     let mut pos = 0usize;
-    for (s, e, t) in &self.list {
+    for (k, (s, e, t)) in self.list.iter().enumerate() {
       let (s, e) = (*s as usize, *e as usize);
       if s < pos {
-        continue;
+        continue; // overlapping edit: the outer one already replaced this range
       }
-      note(&mut copied, out.len(), pos, s);
-      map.copied(&mut out, pos, s);
-      if s < e && !t.is_empty() {
-        generated.push((out.len() as u32, (out.len() + t.len()) as u32));
+      match &mut map {
+        Some((m, _)) => {
+          m.copied(&mut out, pos, s);
+          m.generated(&mut out, s, e, t);
+        },
+        None => {
+          out.push_str(&code[pos..s]);
+          out.push_str(t);
+        },
       }
-      map.generated(&mut out, s, e, t);
+      if want_edits {
+        edits.push(Edit {
+          start: s as u32,
+          end: e as u32,
+          text: t.clone(),
+          reused: reused_in[k]
+            .iter()
+            .filter(|&&(_, from, n)| code.get(from..from + n).is_some())
+            .map(|&(o, from, n)| (o as u32, from as u32, n as u32))
+            .collect(),
+        });
+      }
       pos = e;
     }
-    note(&mut copied, out.len(), pos, code.len());
-    map.copied(&mut out, pos, code.len());
-    (out, Some(map.finish(spec.source_name)), generated, copied)
+    let map = match map {
+      Some((mut m, name)) => {
+        m.copied(&mut out, pos, code.len());
+        Some(m.finish(name))
+      },
+      None => {
+        out.push_str(&code[pos..]);
+        None
+      },
+    };
+    Applied {
+      code: out,
+      map,
+      edits,
+    }
   }
+}
+
+/// One applied edit, for js/babel.js: `code[start..end]` became `text`, in which `reused` runs
+/// (text offset, source offset, length; bytes) are source text put there as it is.
+#[derive(Debug, Clone)]
+pub struct Edit {
+  pub start: u32,
+  pub end: u32,
+  pub text: String,
+  pub reused: Vec<(u32, u32, u32)>,
+}
+
+/// What `Edits::apply` returns.
+pub(crate) struct Applied {
+  pub(crate) code: String,
+  pub(crate) map: Option<String>,
+  pub(crate) edits: Vec<Edit>,
+}
+
+/// The edits in the original source's offsets when the compiler spliced lowered Flow text, or
+/// None when one starts or ends inside text the lowering generated (js/babel.js then reparses
+/// the output). An edit around lowered text replaces the original text it came from. Reused
+/// runs that are not the original's text are left out.
+fn edits_in_source(edits: Vec<Edit>, lowered: Option<&[crate::parse::Seg]>) -> Option<Vec<Edit>> {
+  let Some(segs) = lowered else {
+    return Some(edits);
+  };
+  // A lowered offset in copied text, or at the start of generated text (an insertion point).
+  let at = |p: u32| -> Option<u32> {
+    let i = segs.partition_point(|s| s.out <= p);
+    let prev = i.checked_sub(1).map(|i| segs[i]);
+    match prev {
+      None => Some(p),
+      Some(s) if !s.generated && p <= s.out + s.len => Some(s.orig + (p - s.out)),
+      Some(s) if s.generated && p == s.out => Some(s.orig),
+      Some(_) => None,
+    }
+  };
+  let span = |s: u32, e: u32| -> Option<(u32, u32)> {
+    let (a, b) = (at(s)?, at(e)?);
+    (b >= a).then_some((a, b))
+  };
+  let same_text = |s: u32, e: u32| span(s, e).filter(|&(a, b)| b - a == e - s);
+  edits
+    .into_iter()
+    .map(|mut ed| {
+      let (s, e) = span(ed.start, ed.end)?;
+      ed.start = s;
+      ed.end = e;
+      ed.reused.retain_mut(|r| match same_text(r.1, r.1 + r.2) {
+        Some((a, _)) => {
+          r.1 = a;
+          true
+        },
+        None => false,
+      });
+      Some(ed)
+    })
+    .collect()
+}
+
+// Source text the compiler puts into a replacement as it is (an expression or parameter Babel's
+// plugin reuses as the source node) is marked `REUSE_START offset REUSE_TEXT text REUSE_END`,
+// `offset` being where the text starts in the source. `Edits::apply` removes the marks; the map
+// anchors each token of such text at its own source position, as Babel's map marks the source
+// nodes it reuses.
+const REUSE_START: char = '\u{2}';
+const REUSE_TEXT: char = '\u{3}';
+const REUSE_END: char = '\u{4}';
+
+/// `code[start..end]`, marked as reused source text. A transform that does not return its edits,
+/// or a file that holds a mark character, gets the plain text.
+pub(crate) fn reused_text(code: &str, start: usize, end: usize) -> String {
+  let Some(text) = code.get(start..end) else {
+    return String::new();
+  };
+  if plain_text(code) {
+    return text.to_string();
+  }
+  format!("{REUSE_START}{start}{REUSE_TEXT}{text}{REUSE_END}")
+}
+
+thread_local! {
+  /// For the file being compiled: whether marks are wanted (only the edits js/babel.js asks for
+  /// read them), and the last text `plain_text` scanned (address, length) with its answer. A file
+  /// with many dynamic styles calls `reused_text` thousands of times. `start_marks` resets it.
+  static MARKS: std::cell::Cell<(bool, usize, usize, bool)> =
+    const { std::cell::Cell::new((true, 0, 0, false)) };
+}
+
+/// Whether `reused_text` gives plain text for `code`: marks are not wanted, or `code` holds a
+/// mark character.
+fn plain_text(code: &str) -> bool {
+  let (at, len) = (code.as_ptr() as usize, code.len());
+  MARKS.with(|m| {
+    let (want, a, l, marked) = m.get();
+    if !want || (a, l) == (at, len) {
+      return !want || marked;
+    }
+    let marked = memchr::memchr3(
+      REUSE_START as u8,
+      REUSE_TEXT as u8,
+      REUSE_END as u8,
+      code.as_bytes(),
+    )
+    .is_some();
+    m.set((want, at, len, marked));
+    marked
+  })
+}
+
+/// Resets `plain_text` at the start of a transform (a later file's text can reuse the address of
+/// an earlier one). `want`: the transform returns its edits.
+pub(crate) fn start_marks(want: bool) {
+  MARKS.with(|m| m.set((want, 0, 0, false)));
+}
+
+/// `t` without reuse marks.
+pub(crate) fn without_reuse_marks(t: &str) -> String {
+  let mut t = t.to_string();
+  take_reused(&mut t);
+  t
+}
+
+/// Removes the reuse marks from `t`. Returns the reused runs: (offset in the new `t`, source
+/// offset, length).
+fn take_reused(t: &mut String) -> Vec<(usize, usize, usize)> {
+  if !t.contains(REUSE_START) {
+    return vec![];
+  }
+  let mut out = String::with_capacity(t.len());
+  let mut runs = vec![];
+  let mut rest = t.as_str();
+  while let Some(i) = rest.find(REUSE_START) {
+    out.push_str(&rest[..i]);
+    let after = &rest[i + 1..];
+    let (Some(j), Some(k)) = (after.find(REUSE_TEXT), after.find(REUSE_END)) else {
+      rest = after;
+      continue;
+    };
+    if j > k {
+      rest = after;
+      continue;
+    }
+    let text = &after[j + 1..k];
+    if let Ok(from) = after[..j].parse::<usize>() {
+      runs.push((out.len(), from, text.len()));
+    }
+    out.push_str(text);
+    rest = &after[k + 1..];
+  }
+  out.push_str(rest);
+  *t = out;
+  runs
 }
 
 /// What `Edits::apply` needs to build a map.
@@ -134,9 +291,9 @@ struct Scan<'a, 'e> {
   texts: Vec<&'e str>,
   atoms: &'e HashSet<(u32, u32)>,
   /// Replaced span -> edit index (non-empty replacements only).
-  targets: FxMap<(u32, u32), usize>,
+  targets: HashMap<(u32, u32), usize>,
   /// Statement-removal span -> edit index (empty replacements).
-  removals: FxMap<(u32, u32), usize>,
+  removals: HashMap<(u32, u32), usize>,
   stack: Vec<AstKind<'a>>,
   /// Bit per source offset: some target starts there. Skips the map lookup for most nodes.
   starts: Vec<u64>,
@@ -492,14 +649,20 @@ fn is_primary(text: &str) -> bool {
 
 /// Runs the scan and applies the context fixes to `edits`. Returns identifier spans (sorted)
 /// when `want_idents`.
+/// Collects template literal text spans (`Scan::plain`) inside a replaced expression.
+/// What the scan finds for the map (`SourceInfo`): identifier spans.
+pub(crate) struct ScanInfo {
+  idents: Vec<(u32, u32)>,
+}
+
 pub(crate) fn scan_program(
   program: &Program<'_>,
   code: &str,
   edits: &mut Edits,
   want_idents: bool,
-) -> Option<Vec<(u32, u32)>> {
-  let mut targets = FxMap::default();
-  let mut removals = FxMap::default();
+) -> Option<ScanInfo> {
+  let mut targets = HashMap::default();
+  let mut removals = HashMap::default();
   for (i, (s, e, t)) in edits.list.iter().enumerate() {
     if s < e {
       if t.is_empty() {
@@ -534,7 +697,7 @@ pub(crate) fn scan_program(
     scan.visit_program(program);
     let idents = scan.idents.take().map(|mut v| {
       v.sort_unstable();
-      v
+      ScanInfo { idents: v }
     });
     (scan.fixes, idents)
   };
@@ -592,9 +755,8 @@ pub(crate) fn map_spec<'s>(
     source_name,
     info: SourceInfo {
       lowering: lowering.map(|(o, s)| crate::sourcemap::Lowering::new(o, s)),
-      idents: idents.unwrap_or_default(),
+      idents: idents.map(|i| i.idents).unwrap_or_default(),
       comments,
-      word_ends: opts.jsx_fold_marker,
     },
     input,
   })
@@ -1034,17 +1196,15 @@ impl<'c> Cx<'c> {
       &mut edits,
       lowering,
     );
-    let (code, map, generated, copied) = edits.apply(self.code, spec);
+    let applied = edits.apply(self.code, spec, self.opts.edits);
     Ok(Output {
-      code,
+      code: applied.code,
       rules: self.rules,
-      map,
-      generated,
-      // Only the Babel adapter reads them. Positions in lowered Flow text are not the file's.
-      copied: if self.lowered.is_some() || !self.opts.jsx_fold_marker {
-        vec![]
+      map: applied.map,
+      edits: if self.opts.edits {
+        edits_in_source(applied.edits, self.lowered)
       } else {
-        copied
+        None
       },
     })
   }
@@ -1310,8 +1470,7 @@ pub(crate) fn rewrite_only(
       code: code.to_string(),
       rules: vec![],
       map: None,
-      generated: vec![],
-      copied: vec![],
+      edits: None,
     };
   }
   let source_name = source_file_name(opts);
@@ -1323,16 +1482,15 @@ pub(crate) fn rewrite_only(
     &mut edits,
     lowered.map(|s| (original, s)),
   );
-  let (code, map, generated, copied) = edits.apply(code, spec);
+  let applied = edits.apply(code, spec, opts.edits);
   Output {
-    code,
+    code: applied.code,
     rules: vec![],
-    map,
-    generated,
-    copied: if lowered.is_some() || !opts.jsx_fold_marker {
-      vec![]
+    map: applied.map,
+    edits: if opts.edits {
+      edits_in_source(applied.edits, lowered)
     } else {
-      copied
+      None
     },
   }
 }

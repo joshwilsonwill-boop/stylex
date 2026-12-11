@@ -1,13 +1,8 @@
 //! Early errors: the SyntaxErrors Babel's parser raises on code that otherwise parses
 //! (redeclarations, `break` outside a loop, duplicate constructors, strict-mode rules, ...).
-//! oxc's parser leaves most of them to its semantic checker. oxs runs `scan`, a cheaper walk that
-//! raises the same errors, on every file it parses. Messages and positions are Babel's, so
-//! `(line:column)` and the code frame match.
-//!
-//! `check` runs oxc's semantic checker and maps the diagnostics that have a Babel counterpart
-//! (`babel_message`). It is the reference for `scan` (the `early_parity` test in parse.rs).
-//! `babel_message` also maps oxc parse errors (`from_parse_error`), and `from_flow_error` maps
-//! Flow's.
+//! oxc's parser leaves most of them to its semantic checker, which `check` runs. Only the
+//! diagnostics Babel also raises count, so a file errors exactly when Babel's parse does, at
+//! Babel's line and column. The message is oxc's (Flow's for Flow parse errors).
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
@@ -16,727 +11,526 @@ use oxc_semantic::SemanticBuilder;
 use oxc_span::GetSpan;
 use oxc_syntax::scope::ScopeFlags;
 
-/// A Babel early error: its message (no position) and the byte offset Babel reports.
+/// What an error is, where a rule depends on it (`hermes_skips`, `strict_only`, parse.rs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+  Other,
+  /// Raised only in strict code (`with`, legacy octals, assigning to `eval`, ...).
+  Strict,
+  /// A strict-mode reserved word used as a name.
+  Reserved,
+  ReservedLet,
+  Proto,
+  DefaultExport,
+  DuplicateExport,
+  ExportUndefined,
+  ArgumentClash,
+  FunctionInStatement,
+  Redeclared,
+  /// A name declared as a Flow enum and as something else: Babel's Flow plugin allows it.
+  RedeclaredEnum,
+  DuplicateConstructor,
+  /// A plain unexpected token, which Babel and the other parser may place differently.
+  Unexpected,
+  /// A missing semicolon or an unterminated string or template.
+  Unterminated,
+}
+
+/// An early error: its message (no position) and the byte offset Babel reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Early {
   pub msg: String,
   pub at: u32,
-  /// Babel raises this one only after the whole file parsed (`Export 'x' is not defined`).
-  pub late: bool,
+  pub kind: Kind,
+}
+
+impl Early {
+  fn new(msg: &str, at: u32, kind: Kind) -> Option<Early> {
+    Some(Early {
+      msg: msg.to_string(),
+      at,
+      kind,
+    })
+  }
+}
+
+/// What to check: the file kind decides which rules apply.
+#[derive(Clone, Copy)]
+pub(crate) struct Mode {
+  /// A Flow file, which Babel reads with hermes-parser: no strict-mode or module checks.
+  pub hermes: bool,
+  /// A TypeScript file (Babel's TypeScript plugin).
+  pub ts_file: bool,
 }
 
 /// Runs oxc's syntax checks over a parsed program and returns the error Babel would raise
-/// first, if any.
-///
-/// `hermes`: the file had Flow runtime syntax, which only hermes-parser reads. It does not apply
-/// strict-mode and module-level checks, so those are skipped (`HERMES_SKIPS`).
-///
-/// `ts_file`: the file is TypeScript (Babel's TypeScript plugin), not Flow or JS that oxc
-/// happened to parse in TSX mode.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn check(program: &Program<'_>, hermes: bool, ts_file: bool) -> Option<Early> {
-  // Capacity hints from the source length, so the builder skips its counting pass over the AST
-  // (about a third of its cost). Under- or overestimates only change allocation sizes.
-  let n = program.source_text.len() as u32;
-  let ret = SemanticBuilder::new()
-    .with_check_syntax_error(true)
-    .with_stats(oxc_semantic::Stats::new(
-      n / 6 + 16,
-      n / 256 + 4,
-      n / 128 + 8,
-      n / 32 + 8,
-    ))
-    .build(program);
+/// first, if any. `original`: the source before Flow types were blanked.
+pub(crate) fn check(program: &Program<'_>, mode: Mode, original: &str) -> Option<Early> {
+  let mut extra = extra(program, mode.ts_file);
+  // The semantic checker builds scopes and symbols for the whole file. `gate` is a cheap walk
+  // that finds nothing in most files, and then the checker would find nothing either.
+  let diagnostics = if gate(program) {
+    // Capacity hints from the source length, so the builder skips its counting pass.
+    let n = program.source_text.len() as u32;
+    let ret = SemanticBuilder::new()
+      .with_check_syntax_error(true)
+      .with_stats(oxc_semantic::Stats::new(
+        n / 6 + 16,
+        n / 256 + 4,
+        n / 128 + 8,
+        n / 32 + 8,
+      ))
+      .build(program);
+    // TypeScript, or JS that only the TSX parser read: oxc leaves these rules to TypeScript.
+    if program.source_type.is_typescript() {
+      ts_checks(program, &ret.semantic, &mut extra);
+    }
+    ret.diagnostics
+  } else {
+    oxc_diagnostics::Diagnostics::new()
+  };
   let text = program.source_text;
-  let escape = numeric_escape(program);
-  if ret.diagnostics.is_empty() && escape.is_none() {
+  if diagnostics.is_empty() && extra.is_empty() {
     return None;
   }
-  let ts = ts_file;
-  let sloppy = is_sloppy_script(program);
+  let sloppy = program.source_type.is_script()
+    && !program
+      .directives
+      .iter()
+      .any(|d| d.directive.as_str() == "use strict");
   first(
-    ret
-      .diagnostics
-      .into_iter()
-      .filter_map(|d| babel_message(&d, text, Some(program)))
-      .chain(escape)
+    diagnostics
+      .iter()
+      .filter_map(|d| locate(d, text, Some(program)))
+      .chain(extra)
       // Babel's TypeScript plugin does not check duplicate constructors (overloads).
-      .filter(|e| !(ts && e.msg == "Duplicate constructor in the same class."))
-      .filter(|e| !(hermes && hermes_skips(e, text)))
-      .filter(|e| !(sloppy && strict_only(e))),
+      .filter(|e| !(mode.ts_file && e.kind == Kind::DuplicateConstructor))
+      .filter(|e| !(!mode.ts_file && e.kind == Kind::RedeclaredEnum))
+      .filter(|e| !(mode.hermes && hermes_skips(e, text)))
+      .filter(|e| !(sloppy && matches!(e.kind, Kind::Strict | Kind::Reserved | Kind::ReservedLet)))
+      // `export { T }` of a blanked Flow type: an error only when `T` appears nowhere else.
+      .filter(|e| {
+        e.kind != Kind::ExportUndefined
+          || original == text
+          || quoted(&e.msg, '\'', '\'').is_none_or(|name| word_count(original, name) == 1)
+      }),
   )
 }
 
-/// Errors only strict code raises (a script without a `'use strict'` directive is sloppy).
-fn strict_only(e: &Early) -> bool {
-  e.msg.ends_with(" in strict mode.")
-    || e.msg == "Legacy octal literals are not allowed in strict mode."
-    || e.msg == "The only valid numeric escape in strict mode is '\\0'."
-    || [
-      "implements",
-      "interface",
-      "package",
-      "private",
-      "protected",
-      "public",
-      "static",
-      "let",
-      "yield",
-    ]
-    .iter()
-    .any(|w| e.msg == format!("Unexpected reserved word '{w}'."))
-}
-
 /// Early errors hermes-parser does not raise (it applies no strict-mode or module checks).
-fn hermes_skips(e: &Early, text: &str) -> bool {
-  const SKIPS: [&str; 9] = [
-    "'with' in strict mode.",
-    "Deleting local variable in strict mode.",
-    "Legacy octal literals are not allowed in strict mode.",
-    "The only valid numeric escape in strict mode is '\\0'.",
-    "Argument name clash.",
-    "Redefinition of __proto__ property.",
-    "Duplicate regular expression flag.",
-    "Only one default export allowed per module.",
-    "Deleting a private field is not allowed.",
-  ];
-  const STRICT_RESERVED: [&str; 9] = [
-    "implements",
-    "interface",
-    "package",
-    "private",
-    "protected",
-    "public",
-    "static",
-    "let",
-    "yield",
-  ];
-  SKIPS.contains(&e.msg.as_str())
-    || e.msg.ends_with(" in strict mode.")
-    || e.msg.starts_with("Export '")
-    || e.msg.ends_with("Exported identifiers must be unique.")
-    || STRICT_RESERVED.iter().any(|w| e.msg == format!("Unexpected reserved word '{w}'."))
+pub(crate) fn hermes_skips(e: &Early, text: &str) -> bool {
+  let before = &text[..skip_ws_back(text, e.at as usize)];
+  match e.kind {
+    Kind::Strict
+    | Kind::Reserved
+    | Kind::Proto
+    | Kind::DefaultExport
+    | Kind::DuplicateExport
+    | Kind::ExportUndefined => true,
+    Kind::ReservedLet => !(before.ends_with("let") || before.ends_with("const")),
+    Kind::ArgumentClash => !arrow_param(text, e.at as usize),
     // `if (x) function f() {}` (hermes raises its own error for a labeled function).
-    || (e.msg == FN_IN_STATEMENT && !text[..skip_ws_back(text, e.at as usize)].ends_with(':'))
+    Kind::FunctionInStatement => !before.ends_with(':'),
     // A function declared twice at the top level (sloppy-mode rules).
-    || (e.msg.starts_with("Identifier '") && text[..skip_ws_back(text, e.at as usize)].ends_with("function"))
+    Kind::Redeclared => before.ends_with("function"),
+    _ => false,
+  }
 }
 
-/// The parse error Babel would raise for an oxc parse error, when one maps.
+/// Whether the parameter at `at` belongs to an arrow function: `=>` follows its list.
+fn arrow_param(text: &str, at: usize) -> bool {
+  let mut depth = 0i32;
+  for (i, b) in text.bytes().enumerate().skip(at) {
+    match b {
+      b'(' | b'[' | b'{' => depth += 1,
+      b')' | b']' | b'}' if depth > 0 => depth -= 1,
+      b')' => return text[skip_ws(text, i + 1)..].starts_with("=>"),
+      _ => {},
+    }
+  }
+  false
+}
+
+/// The early error for an oxc parse error, when Babel raises it at a known place.
 pub(crate) fn from_parse_error(d: &OxcDiagnostic, text: &str) -> Option<Early> {
-  babel_message(d, text, None)
+  locate(d, text, None)
 }
 
-/// Babel stops at the first error in source order. Errors it raises at the end come last.
+/// Babel stops at the first error in source order. `Export 'x' is not defined` comes last, and
+/// at the same place a redeclaration wins over a duplicate export (Babel declares first).
 pub(crate) fn first(it: impl Iterator<Item = Early>) -> Option<Early> {
-  // At the same place a redeclaration wins over a duplicate export (Babel declares first).
   it.min_by_key(|e| {
     (
-      e.late,
+      e.kind == Kind::ExportUndefined,
       e.at,
-      e.msg.ends_with("Exported identifiers must be unique."),
+      e.kind == Kind::DuplicateExport,
     )
   })
 }
 
-fn labels(d: &OxcDiagnostic) -> Vec<(u32, u32)> {
-  d.labels
-    .iter()
-    .map(|l| (l.offset(), l.offset() + l.len()))
-    .collect()
-}
-
-/// Between backticks in oxc's messages: "Identifier `x` has already been declared".
+/// Between `open` and `close` in a message: "Identifier `x` has already been declared".
 fn quoted(msg: &str, open: char, close: char) -> Option<&str> {
   let s = msg.find(open)? + open.len_utf8();
   let e = s + msg[s..].find(close)?;
   Some(&msg[s..e])
 }
 
-/// Babel's error for a malformed number literal starting at `start`, read the way its tokenizer
-/// reads one: radix prefix and digits, separators, fraction, exponent, BigInt suffix.
-fn number_error(text: &str, start: usize) -> Option<Early> {
+/// Where Babel reports a malformed number literal starting at `start`, read the way its
+/// tokenizer reads one: radix prefix and digits, separators, fraction, exponent, BigInt suffix.
+fn number_error(text: &str, start: usize) -> Option<u32> {
   let b = text.as_bytes();
-  let at = |i: usize, m: &str| {
-    Some(Early {
-      msg: m.to_string(),
-      at: i as u32,
-      late: false,
-    })
-  };
-  let ident_start =
-    |i: usize| text[i..].starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$');
-  if !(b.get(start).is_some_and(u8::is_ascii_digit)
-    || (b.get(start) == Some(&b'.') && b.get(start + 1).is_some_and(u8::is_ascii_digit)))
-  {
-    return None;
-  }
-  let radix = match (b.get(start), b.get(start + 1).map(u8::to_ascii_lowercase)) {
-    (Some(b'0'), Some(b'x')) => 16,
-    (Some(b'0'), Some(b'o')) => 8,
-    (Some(b'0'), Some(b'b')) => 2,
-    _ => 10,
-  };
-  if radix != 10 {
-    let mut i = start + 2;
-    while i < b.len() && ((b[i] as char).is_digit(radix) || b[i] == b'_') {
+  let digit = |i: usize, radix: u32| b.get(i).is_some_and(|&c| (c as char).is_digit(radix));
+  let ident = |i: usize| text[i..].starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$');
+  // Digits and separators from `i`. A separator not between two digits is an error there.
+  let digits = |mut i: usize, radix: u32| -> Result<usize, u32> {
+    while digit(i, radix) || b.get(i) == Some(&b'_') {
+      if b[i] == b'_' && !(i > 0 && digit(i - 1, radix) && digit(i + 1, radix)) {
+        return Err(i as u32);
+      }
       i += 1;
     }
-    if i == start + 2 || (radix < 10 && b.get(i).is_some_and(u8::is_ascii_digit)) {
-      return at(i, &format!("Expected number in radix {radix}."));
-    }
-    if b.get(i) == Some(&b'n') {
-      i += 1;
-    }
-    return if ident_start(i) {
-      at(i, "Identifier directly after number.")
-    } else {
-      None
+    Ok(i)
+  };
+  let read = || -> Result<(), u32> {
+    let radix = match (b[start], b.get(start + 1).map(u8::to_ascii_lowercase)) {
+      (b'0', Some(b'x')) => 16,
+      (b'0', Some(b'o')) => 8,
+      (b'0', Some(b'b')) => 2,
+      _ => 10,
     };
-  }
-  let mut i = start;
-  while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
-    i += 1;
-  }
-  let legacy = b[start] == b'0' && i > start + 1;
-  let mut float = false;
-  if b.get(i) == Some(&b'.') {
-    float = true;
-    i += 1;
-    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
-      i += 1;
+    let mut i = digits(if radix == 10 { start } else { start + 2 }, radix)?;
+    let legacy = radix == 10 && b[start] == b'0' && i > start + 1;
+    if radix != 10 && (i == start + 2 || (radix < 10 && digit(i, 10))) {
+      return Err(i as u32);
     }
-  }
-  if matches!(b.get(i), Some(b'e' | b'E')) {
-    float = true;
-    i += 1;
-    if matches!(b.get(i), Some(b'+' | b'-')) {
-      i += 1;
+    let mut float = false;
+    if radix == 10 && b.get(i) == Some(&b'.') {
+      float = true;
+      i = digits(i + 1, 10)?;
     }
-    if !b.get(i).is_some_and(u8::is_ascii_digit) {
-      return at(
-        start,
-        "Floating-point numbers require a valid exponent after the 'e'.",
-      );
+    if radix == 10 && matches!(b.get(i), Some(b'e' | b'E')) {
+      float = true;
+      i += 1 + usize::from(matches!(b.get(i + 1), Some(b'+' | b'-')));
+      i = if digit(i, 10) {
+        digits(i, 10)?
+      } else {
+        return Err(start as u32);
+      };
     }
-    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
-      i += 1;
+    let bigint = b.get(i) == Some(&b'n');
+    if legacy && (bigint || float) || bigint && float {
+      return Err(start as u32);
     }
-  }
-  if b.get(i) == Some(&b'n') {
-    if legacy {
-      return at(
-        start,
-        "Legacy octal literals are not allowed in strict mode.",
-      );
-    }
-    if float {
-      return at(start, "Invalid BigIntLiteral.");
-    }
-    i += 1;
-  } else if legacy && float {
-    return at(
-      start,
-      "Legacy octal literals are not allowed in strict mode.",
-    );
-  }
-  if ident_start(i) {
-    at(i, "Identifier directly after number.")
+    i += usize::from(bigint);
+    if ident(i) { Err(i as u32) } else { Ok(()) }
+  };
+  let number = digit(start, 10) || (b.get(start) == Some(&b'.') && digit(start + 1, 10));
+  if number { read().err() } else { None }
+}
+
+/// The start of the number literal that holds byte `p`.
+fn number_start(text: &str, p: usize) -> usize {
+  // An exponent sign belongs to the number.
+  let q = if text[..p].ends_with(['+', '-']) && text[..p - 1].ends_with(['e', 'E']) {
+    p - 1
   } else {
-    None
-  }
+    p
+  };
+  text[..q]
+    .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
+    .map_or(0, |i| i + 1)
 }
 
 /// The start of `let` in `let = ` right before `pos`, where `let` begins a statement.
 fn let_before_assign(text: &str, pos: u32) -> Option<u32> {
   let eq = skip_ws_back(text, (pos as usize).min(text.len()));
-  if !text[..eq].ends_with('=')
-    || text[..eq - 1].ends_with(['=', '!', '<', '>', '+', '-', '*', '/', '%', '&', '|', '^'])
-  {
+  if !text[..eq].ends_with('=') || text[..eq - 1].ends_with(|c| "=!<>+-*/%&|^".contains(c)) {
     return None;
   }
   let end = skip_ws_back(text, eq - 1);
   let start = end.checked_sub(3)?;
-  if &text[start..end] != "let" {
-    return None;
-  }
-  let before = text[..start].chars().next_back();
-  if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '.') {
-    return None;
-  }
-  // At the start of a statement: after `;`, `{`, `}` or a line break.
-  let prev = skip_ws_back(text, start);
-  if prev > 0
-    && !matches!(text.as_bytes()[prev - 1], b';' | b'{' | b'}')
-    && !text[prev..start].contains('\n')
+  if text.get(start..end) != Some("let")
+    || text[..start].ends_with(|c: char| c.is_ascii_alphanumeric() || "_$.".contains(c))
   {
     return None;
   }
-  Some(start as u32)
+  let prev = skip_ws_back(text, start);
+  let statement =
+    prev == 0 || b";{}".contains(&text.as_bytes()[prev - 1]) || text[prev..start].contains('\n');
+  statement.then_some(start as u32)
 }
 
-/// Start of keyword `kw` at or before `pos` (scanning back over the text).
+/// Start of keyword `kw` at or before `pos`.
 fn keyword_before(text: &str, pos: u32, kw: &str) -> Option<u32> {
-  let p = (pos as usize).min(text.len());
-  text[..p].rfind(kw).map(|k| k as u32)
+  text[..(pos as usize).min(text.len())]
+    .rfind(kw)
+    .map(|k| k as u32)
 }
 
 fn skip_ws_back(text: &str, mut i: usize) -> usize {
-  let b = text.as_bytes();
-  while i > 0 && (b[i - 1] as char).is_ascii_whitespace() {
+  while i > 0 && text.as_bytes()[i - 1].is_ascii_whitespace() {
     i -= 1;
   }
   i
 }
 
 fn skip_ws(text: &str, mut i: usize) -> usize {
-  let b = text.as_bytes();
-  while i < b.len() && (b[i] as char).is_ascii_whitespace() {
+  while i < text.len() && text.as_bytes()[i].is_ascii_whitespace() {
     i += 1;
   }
   i
 }
 
-fn babel_message(d: &OxcDiagnostic, text: &str, program: Option<&Program<'_>>) -> Option<Early> {
+/// The oxc diagnostics Babel also raises, with Babel's position. `None` for the rest: oxc's
+/// semantic checker raises some errors Babel does not, so an unknown one is dropped.
+fn locate(d: &OxcDiagnostic, text: &str, program: Option<&Program<'_>>) -> Option<Early> {
+  use Kind::*;
   let m = d.message.as_ref();
-  let ls = labels(d);
-  let (first_s, first_e) = *ls.first()?;
-  let (last_s, _) = *ls.last()?;
-  let early = |msg: String, at: u32| {
-    Some(Early {
-      msg,
-      at,
-      late: false,
-    })
-  };
-  let lit = |msg: &str, at: u32| early(msg.to_string(), at);
+  let s = d.labels.first()?.offset();
+  let e = s + d.labels.first()?.len();
+  let last = d.labels.last()?.offset();
+  let at = |at: u32, kind: Kind| Early::new(m, at, kind);
   match m {
-    "Multiple constructor implementations are not allowed." => {
-      lit("Duplicate constructor in the same class.", last_s)
-    },
+    "Multiple constructor implementations are not allowed." => at(last, DuplicateConstructor),
     "Super calls are not permitted outside constructors or in nested functions inside constructors."
-    | "'super' can only be referenced in a derived class." => lit(
-      "`super()` is only valid inside a class constructor of a subclass. Maybe a typo in the method name ('constructor') or not extending another class?",
-      first_s,
+    | "'super' can only be referenced in a derived class."
+    | "'super' can only be referenced in members of derived classes or object literal expressions."
+    | "Illegal break statement"
+    | "Cannot assign to 'eval' in strict mode"
+    | "Cannot assign to 'arguments' in strict mode"
+    | "`await` is only allowed within async functions and at the top levels of modules"
+    | "for-of loop variable declaration may not have an initializer"
+    | "for-in loop variable declaration may not have an initializer"
+    | "'arguments' is not allowed in class field initializer" => at(
+      s,
+      if m.contains("strict mode") {
+        Strict
+      } else {
+        Other
+      },
     ),
-    "'super' can only be referenced in members of derived classes or object literal expressions." => {
-      lit(
-        "'super' is only allowed in object methods and classes.",
-        first_s,
-      )
-    },
-    "Illegal break statement" => lit("Unsyntactic break.", first_s),
+    "'with' statements are not allowed" => at(s, Strict),
+    "Invalid function declaration" => at(s, FunctionInStatement),
     "Illegal continue statement: no surrounding iteration statement"
     | "A `continue` statement can only jump to a label of an enclosing `for`, `while` or `do while` statement." =>
     {
-      let at = ls
+      let k = d
+        .labels
         .iter()
-        .map(|l| l.0)
-        .find(|&s| text[s as usize..].starts_with("continue"))
-        .or_else(|| keyword_before(text, last_s, "continue"))?;
-      lit("Unsyntactic continue.", at)
+        .map(|l| l.offset())
+        .find(|&k| text[k as usize..].starts_with("continue"));
+      at(k.or_else(|| keyword_before(text, last, "continue"))?, Other)
     },
     "Use of undefined label" => {
-      let b = keyword_before(text, first_s, "break");
-      let c = keyword_before(text, first_s, "continue");
-      match (b, c) {
-        (Some(b), Some(c)) if c > b => lit("Unsyntactic continue.", c),
-        (None, Some(c)) => lit("Unsyntactic continue.", c),
-        (Some(b), _) => lit("Unsyntactic break.", b),
-        _ => None,
-      }
+      let b = keyword_before(text, s, "break");
+      let c = keyword_before(text, s, "continue");
+      at(if c > b { c } else { b }?, Other)
     },
-    "Missing initializer in const declaration" => {
-      lit("Missing initializer in const declaration.", first_e)
+    "Missing initializer in const declaration" => at(e, Other),
+    "Delete of an unqualified identifier in strict mode." => {
+      at(keyword_before(text, s, "delete")?, Strict)
     },
-    "'with' statements are not allowed" => lit("'with' in strict mode.", first_s),
-    "Delete of an unqualified identifier in strict mode." => lit(
-      "Deleting local variable in strict mode.",
-      keyword_before(text, first_s, "delete")?,
-    ),
+    "The operand of a 'delete' operator cannot be a private identifier." => {
+      at(keyword_before(text, s, "delete")?, Other)
+    },
     "'0'-prefixed octal literals and octal escape sequences are deprecated" => {
-      let src = &text[first_s as usize..first_e as usize];
-      if src.starts_with('\'') || src.starts_with('"') {
-        // Babel points at the digit after the backslash.
-        let b = src.as_bytes();
-        let k =
-          (0..b.len().saturating_sub(1)).find(|&i| b[i] == b'\\' && b[i + 1].is_ascii_digit())?;
-        lit(
-          "The only valid numeric escape in strict mode is '\\0'.",
-          first_s + k as u32 + 1,
-        )
+      let src = &text[s as usize..e as usize];
+      // In a string Babel points at the digit after the backslash.
+      let k = if src.starts_with(['\'', '"']) {
+        src
+          .as_bytes()
+          .windows(2)
+          .position(|w| w[0] == b'\\' && w[1].is_ascii_digit())? as u32
+          + 1
       } else {
-        lit(
-          "Legacy octal literals are not allowed in strict mode.",
-          first_s,
-        )
-      }
-    },
-    "Cannot assign to 'eval' in strict mode" | "Cannot assign to 'arguments' in strict mode" => {
-      let name = quoted(m, '\'', '\'')?;
-      let binding = program.is_some_and(|p| is_binding_at(p, first_s));
-      let verb = if binding { "Binding" } else { "Assigning to" };
-      early(format!("{verb} '{name}' in strict mode."), first_s)
-    },
-    "A 'return' statement can only be used within a function body." => {
-      lit("'return' outside of function.", first_s)
-    },
-    "Unexpected new.target expression" => lit(
-      "`new.target` can only be used in functions or class properties.",
-      first_s,
-    ),
-    "Cannot use `yield` as an identifier in a generator context" => {
-      lit("Unexpected reserved word 'yield'.", first_s)
-    },
-    "`await` is only allowed within async functions and at the top levels of modules" => {
-      lit("Unexpected reserved word 'await'.", first_s)
-    },
-    "A module cannot have multiple default exports." => lit(
-      "Only one default export allowed per module.",
-      keyword_before(text, last_s, "export")?,
-    ),
-    "The operand of a 'delete' operator cannot be a private identifier." => lit(
-      "Deleting a private field is not allowed.",
-      keyword_before(text, first_s, "delete")?,
-    ),
-    "Constructor can't have get/set modifier" => {
-      lit("Class constructor may not be an accessor.", first_s)
-    },
-    "Constructor can't be a generator" => lit("Constructor can't be a generator.", first_s),
-    "Constructor can't be an async method" => {
-      lit("Constructor can't be an async function.", first_s)
-    },
-    "Classes may not have a static property named 'prototype'" => lit(
-      "Classes may not have static property named prototype.",
-      first_s,
-    ),
-    "A 'get' accessor must not have any formal parameters." => lit(
-      "A 'get' accessor must not have any formal parameters.",
-      accessor_start(text, first_s, "get")?,
-    ),
-    "A 'set' accessor must have exactly one parameter." => lit(
-      "A 'set' accessor must have exactly one formal parameter.",
-      accessor_start(text, first_s, "set")?,
-    ),
-    "Illegal 'use strict' directive in function with non-simple parameter list" => lit(
-      "Illegal 'use strict' directive in function with non-simple parameter list.",
-      enclosing_function_start(program?, first_s)?,
-    ),
-    "for-of loop variable declaration may not have an initializer" => lit(
-      "'for-of' loop variable declaration may not have an initializer.",
-      first_s,
-    ),
-    "for-in loop variable declaration may not have an initializer" => lit(
-      "'for-in' loop variable declaration may not have an initializer.",
-      first_s,
-    ),
-    "Invalid function declaration" => lit(
-      "In strict mode code, functions can only be declared at top level or inside a block.",
-      first_s,
-    ),
-    "'arguments' is not allowed in class field initializer" => lit(
-      "'arguments' is only allowed in functions and class methods.",
-      first_s,
-    ),
-    "Invalid optional chain from new expression." => lit(
-      "Constructors in/after an Optional Chain are not allowed.",
-      first_s,
-    ),
-    // `let = ;`: Babel rejects `let` as an identifier in module code before it reaches the
-    // missing expression.
-    "Unexpected token" => match let_before_assign(text, first_s) {
-      Some(at) => lit("Unexpected reserved word 'let'.", at),
-      None => lit("Unexpected token", first_s),
-    },
-    // Inside a number: a digit outside its radix, a separator before a suffix, an exponent
-    // without digits.
-    m if m.starts_with("Invalid Character `") => {
-      let p = first_s as usize;
-      // An exponent sign belongs to the number.
-      let q = if text[..p].ends_with("e+")
-        || text[..p].ends_with("e-")
-        || text[..p].ends_with("E+")
-        || text[..p].ends_with("E-")
-      {
-        p - 1
-      } else {
-        p
+        0
       };
-      let start = text[..q]
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
-        .map_or(0, |i| i + 1);
-      let num = &text[start..p];
-      if !num.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
-        return None;
-      }
-      let lower = num.to_ascii_lowercase();
-      let radix = match lower.get(..2) {
-        Some("0b") => 2,
-        Some("0o") => 8,
-        Some("0x") => 16,
-        _ => 10,
-      };
-      let digit_next = text[p..].starts_with(|c: char| c.is_ascii_digit());
-      if radix != 10 && (lower.len() == 2 || (digit_next && radix < 10)) {
-        // `0x;`, `0b2`: no digit of the radix where one belongs.
-        early(format!("Expected number in radix {radix}."), first_s)
-      } else if num.ends_with('_') {
-        lit(
-          "A numeric separator is only allowed between two digits.",
-          (p - 1) as u32,
-        )
-      } else if !lower.starts_with("0x")
-        && (lower.ends_with('e') || lower.ends_with("e+") || lower.ends_with("e-"))
-      {
-        lit(
-          "Floating-point numbers require a valid exponent after the 'e'.",
-          start as u32,
-        )
-      } else {
-        None
-      }
+      at(s + k, Strict)
     },
-    // `08n`: a BigInt suffix on a legacy octal-like literal. Babel reports the literal.
-    "Invalid characters after number" => {
-      let p = first_s as usize;
-      let start = text[..p]
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
-        .map_or(0, |i| i + 1);
-      if !text[start..].starts_with(|c: char| c.is_ascii_digit() || c == '.') {
-        return None;
-      }
-      let num = &text[start..];
-      let digits = num[1..]
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(num.len() - 1);
-      let rest = &num[1 + digits..];
-      if num.starts_with('0') && digits > 0 && (rest.starts_with('n') || rest.starts_with('.')) {
-        lit(
-          "Legacy octal literals are not allowed in strict mode.",
-          start as u32,
-        )
-      } else if text[p..].starts_with('n')
-        && text[start..p].contains(['.', 'e', 'E'])
-        && !text[start..p].starts_with("0x")
-      {
-        // `1.5n`: no fraction or exponent in a BigInt.
-        lit("Invalid BigIntLiteral.", start as u32)
-      } else if text[p..].starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$') {
-        lit("Identifier directly after number.", first_s)
-      } else if text[p..].starts_with(|c: char| c.is_ascii_digit()) {
-        // `1n2`: Babel ends the number at the suffix and reads another.
-        lit("Missing semicolon.", first_s)
-      } else {
-        None
-      }
+    "A module cannot have multiple default exports." => {
+      at(keyword_before(text, last, "export")?, DefaultExport)
     },
-    // oxc puts these at the end of the last token, where Babel puts "Missing semicolon.".
+    "A 'get' accessor must not have any formal parameters." => {
+      at(accessor_start(text, s, "get")?, Other)
+    },
+    "A 'set' accessor must have exactly one parameter." => {
+      at(accessor_start(text, s, "set")?, Other)
+    },
+    "Illegal 'use strict' directive in function with non-simple parameter list" => {
+      at(enclosing_function_start(program?, s)?, Other)
+    },
+    // `let = ;`: Babel rejects `let` as an identifier in module code first.
+    "Unexpected token" => match let_before_assign(text, s) {
+      Some(k) => at(k, ReservedLet),
+      None => at(s, Unexpected),
+    },
+    // Inside a number: a digit outside its radix, a bad separator or suffix, no exponent digits.
+    m if m.starts_with("Invalid Character `") || m == "Invalid characters after number" => {
+      let p = s as usize;
+      let start = number_start(text, p);
+      if let Some(k) = number_error(text, start) {
+        return at(k, Other);
+      }
+      // `1n2`: Babel ends the number at the suffix and reads another.
+      (m == "Invalid characters after number"
+        && text[p..].starts_with(|c: char| c.is_ascii_digit()))
+      .then(|| at(s, Unterminated))?
+    },
+    // `if (x) let y = 1;`: `let` in a single-statement context, else a missing semicolon.
     "Expected a semicolon or an implicit semicolon after a statement, but found none" => {
-      // `if (x) let y = 1;`: `let` in a single-statement context.
-      let end = skip_ws_back(text, first_s as usize);
-      let word_start = text[..end]
+      let end = skip_ws_back(text, s as usize);
+      let word = text[..end]
         .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
         .map_or(0, |i| i + 1);
-      let before = skip_ws_back(text, word_start);
-      let single = text[..before].ends_with(')')
+      let before = &text[..skip_ws_back(text, word)];
+      let single = before.ends_with(')')
         || ["else", "do"].iter().any(|k| {
-          text[..before].ends_with(k)
-            && !text[..before - k.len()]
+          before.ends_with(k)
+            && !before[..before.len() - k.len()]
               .ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$')
         });
-      if &text[word_start..end] == "let" && single {
-        lit(
-          "Lexical declaration cannot appear in a single-statement context.",
-          word_start as u32,
-        )
+      if &text[word..end] == "let" && single {
+        at(word as u32, Other)
       } else {
-        lit("Missing semicolon.", first_s)
+        at(s, Unterminated)
       }
     },
-    "Unterminated string" if text.as_bytes().get(first_s as usize) == Some(&b'`') => {
-      lit("Unterminated template.", first_s + 1)
+    "Unterminated string" if text.as_bytes().get(s as usize) == Some(&b'`') => {
+      at(s + 1, Unterminated)
     },
-    "Unterminated string" => lit("Unterminated string constant.", first_s),
-    "Cannot assign to this expression" => {
-      let target = &text[first_s as usize..first_e as usize];
-      if target.contains("?.") {
+    "Unterminated string" => at(s, Unterminated),
+    m if m.starts_with("Flag ")
+      && m.ends_with(" is mentioned twice in regular expression literal") =>
+    {
+      // Babel points just past the regex.
+      let k = e as usize
+        + text[e as usize..]
+          .find(|c: char| !c.is_ascii_alphabetic())
+          .unwrap_or(text.len() - e as usize);
+      at(k as u32, Other)
+    },
+    m if m.starts_with("Identifier `") && m.ends_with("` has already been declared") => {
+      let name = quoted(m, '`', '`')?;
+      let last_end = (d.labels.last()?.offset() + d.labels.last()?.len()) as usize;
+      if name == "__proto__" && text[last_end..].trim_start().starts_with(':') {
+        return at(last, Proto);
+      }
+      if name.starts_with('#') {
+        return at(last, Other);
+      }
+      let found = program.map(|p| find(p, last));
+      if found.as_ref().is_some_and(|f| f.param) {
+        return at(last, ArgumentClash);
+      }
+      // oxc's TypeScript rules reject a repeated class member. Babel does not.
+      if found.is_some_and(|f| f.member) {
         return None;
       }
-      let before = &text[..skip_ws_back(text, first_s as usize)];
-      let after = &text[skip_ws(text, first_e as usize)..];
-      let what = if before.ends_with("++") || before.ends_with("--") {
-        "prefix operation"
-      } else if after.starts_with("++") || after.starts_with("--") {
-        "postfix operation"
-      } else if after.starts_with("in ") || after.starts_with("in(") {
-        "for-in statement"
-      } else if after.starts_with("of ") {
-        "for-of statement"
-      } else if after.starts_with('=') && !after.starts_with("==")
-        || [
-          "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=",
-          "||=", "??=",
-        ]
+      if [s, last]
         .iter()
-        .any(|op| after.starts_with(op))
+        .any(|&k| text[..skip_ws_back(text, k as usize)].ends_with("enum"))
       {
-        "assignment expression"
-      } else {
-        return None;
+        return at(last, RedeclaredEnum);
+      }
+      // A parameter redeclared in the function body: Babel points at the parameter.
+      at(
+        if program.is_some_and(|p| find(p, s).param) {
+          s
+        } else {
+          last
+        },
+        Redeclared,
+      )
+    },
+    m if m.starts_with("Label `") && m.ends_with("` has already been declared") => at(last, Other),
+    m if m.starts_with("The keyword '") && m.ends_with("' is reserved") => {
+      let word = quoted(m, '\'', '\'')?;
+      let kind = match word {
+        "let" => ReservedLet,
+        "implements" | "interface" | "package" | "private" | "protected" | "public" | "static"
+        | "yield" => Reserved,
+        _ => Other,
       };
-      early(format!("Invalid left-hand side in {what}."), first_s)
+      at(s, kind)
     },
-    _ => {
-      if let Some(rest) = m.strip_prefix("Flag ")
-        && rest.ends_with(" is mentioned twice in regular expression literal")
+    m if m.starts_with("Export '") && m.ends_with("' is not defined") => at(s, ExportUndefined),
+    m if m.starts_with("Duplicated export '") => at(last, DuplicateExport),
+    m if m.starts_with("Expected `") && m.contains("` but found `") => {
+      // `class A { constructor = 1 }`: Babel points at the key.
+      let key = skip_ws_back(text, s as usize);
+      if m.starts_with("Expected `(`")
+        && text[s as usize..].starts_with('=')
+        && text[..key].ends_with("constructor")
       {
-        // Babel points just past the regex.
-        let b = text.as_bytes();
-        let mut i = first_e as usize;
-        while i < b.len() && b[i].is_ascii_alphabetic() {
-          i += 1;
-        }
-        return lit("Duplicate regular expression flag.", i as u32);
+        return at((key - "constructor".len()) as u32, Other);
       }
-      if m.starts_with("Identifier `") && m.ends_with("` has already been declared") {
-        let name = quoted(m, '`', '`')?;
-        let at = last_s;
-        if name == "__proto__" && is_object_key(text, at) {
-          return lit("Redefinition of __proto__ property.", at);
-        }
-        if let Some(n) = name.strip_prefix('#') {
-          return early(format!("Duplicate private name #{n}."), at);
-        }
-        if program.is_some_and(|p| is_param_at(p, at)) {
-          return lit("Argument name clash.", at);
-        }
-        // A parameter redeclared in the function body: Babel points at the parameter.
-        if program.is_some_and(|p| is_param_at(p, first_s)) {
-          return early(
-            format!("Identifier '{name}' has already been declared."),
-            first_s,
-          );
-        }
-        return early(
-          format!("Identifier '{name}' has already been declared."),
-          at,
-        );
-      }
-      if m.starts_with("Label `") && m.ends_with("` has already been declared") {
-        let name = quoted(m, '`', '`')?;
-        return early(format!("Label '{name}' is already declared."), last_s);
-      }
-      if let Some(rest) = m.strip_prefix("The keyword '")
-        && let Some(word) = rest.strip_suffix("' is reserved")
-      {
-        return early(format!("Unexpected reserved word '{word}'."), first_s);
-      }
-      if let Some(rest) = m.strip_prefix("Export '")
-        && let Some(name) = rest.strip_suffix("' is not defined")
-      {
-        return Some(Early {
-          msg: format!("Export '{name}' is not defined."),
-          at: first_s,
-          late: true,
-        });
-      }
-      if let Some(rest) = m.strip_prefix("Duplicated export '")
-        && let Some(name) = rest.strip_suffix('\'')
-      {
-        return early(
-          format!("`{name}` has already been exported. Exported identifiers must be unique."),
-          last_s,
-        );
-      }
-      if let Some(rest) = m.strip_prefix("Expected `")
-        && let Some((want, _found)) = rest.split_once("` but found `")
-      {
-        // `class A { constructor = 1 }`
-        if want == "(" && text[first_s as usize..].starts_with('=') {
-          let key_end = skip_ws_back(text, first_s as usize);
-          if text[..key_end].ends_with("constructor") {
-            return lit(
-              "Classes may not have a field named 'constructor'.",
-              (key_end - "constructor".len()) as u32,
-            );
-          }
-        }
-        // oxc lists alternatives (`,` or `}`). Babel names the first one.
-        let want = want.split("` or `").next().unwrap_or(want);
-        return early(format!("Unexpected token, expected \"{want}\""), first_s);
-      }
-      if let Some(rest) = m.strip_prefix("Private field '")
-        && let Some(name) = rest.strip_suffix("' must be declared in an enclosing class")
-      {
-        return early(format!("Private name {name} is not defined."), first_s);
-      }
-      None
+      at(s, Other)
     },
+    m if m.starts_with("Private field '")
+      && m.ends_with("' must be declared in an enclosing class") =>
+    {
+      at(s, Other)
+    },
+    _ => None,
   }
-}
-
-/// `({__proto__: 1})`: the name is followed by `:`.
-fn is_object_key(text: &str, at: u32) -> bool {
-  let e = at as usize + "__proto__".len();
-  text
-    .get(e..)
-    .is_some_and(|r| r.trim_start().starts_with(':'))
 }
 
 /// Start of an accessor (`get a() {}`, `static set a() {}`) whose params start at `params`.
 fn accessor_start(text: &str, params: u32, kw: &str) -> Option<u32> {
   let k = keyword_before(text, params, kw)?;
   let before = skip_ws_back(text, k as usize);
-  if text[..before].ends_with("static") {
-    Some((before - "static".len()) as u32)
+  Some(if text[..before].ends_with("static") {
+    (before - "static".len()) as u32
   } else {
-    Some(k)
-  }
+    k
+  })
 }
 
+/// Whether byte `at` is in a parameter or starts a class member's key, and the start of the
+/// innermost function around it.
 #[derive(Default)]
 struct Finder {
   at: u32,
   param: bool,
-  binding: bool,
-  fn_start: Option<(u32, u32)>,
+  member: bool,
+  fn_start: Option<u32>,
 }
 
 impl<'a> Visit<'a> for Finder {
+  fn visit_class_element(&mut self, it: &ClassElement<'a>) {
+    let key = match it {
+      ClassElement::MethodDefinition(m) => Some(&m.key),
+      ClassElement::PropertyDefinition(p) => Some(&p.key),
+      _ => None,
+    };
+    self.member |= key.is_some_and(|k| k.span().start == self.at);
+    walk::walk_class_element(self, it);
+  }
   fn visit_formal_parameter(&mut self, it: &FormalParameter<'a>) {
     let s = it.pattern.span();
-    if s.start <= self.at && self.at < s.end {
-      self.param = true;
-    }
+    self.param |= s.start <= self.at && self.at < s.end;
     walk::walk_formal_parameter(self, it);
   }
   fn visit_formal_parameter_rest(&mut self, it: &FormalParameterRest<'a>) {
     let s = it.rest.argument.span();
-    if s.start <= self.at && self.at < s.end {
-      self.param = true;
-    }
+    self.param |= s.start <= self.at && self.at < s.end;
     walk::walk_formal_parameter_rest(self, it);
   }
-  fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-    if it.span.start == self.at {
-      self.binding = true;
-    }
-  }
   fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-    self.note_fn(it.span);
+    self.note(it.span);
     walk::walk_function(self, it, flags);
   }
   fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-    self.note_fn(it.span);
+    self.note(it.span);
     walk::walk_arrow_function_expression(self, it);
   }
 }
 
 impl Finder {
-  fn note_fn(&mut self, s: oxc_span::Span) {
+  fn note(&mut self, s: oxc_span::Span) {
+    // The innermost function wins: later visits are nested.
     if s.start <= self.at && self.at < s.end {
-      // The innermost function wins: later visits are nested.
-      self.fn_start = Some((s.start, s.end));
+      self.fn_start = Some(s.start);
     }
   }
 }
@@ -750,452 +544,8 @@ fn find(program: &Program<'_>, at: u32) -> Finder {
   f
 }
 
-fn is_param_at(program: &Program<'_>, at: u32) -> bool {
-  find(program, at).param
-}
-
-fn is_binding_at(program: &Program<'_>, at: u32) -> bool {
-  find(program, at).binding
-}
-
 fn enclosing_function_start(program: &Program<'_>, at: u32) -> Option<u32> {
-  find(program, at).fn_start.map(|s| s.0)
-}
-
-/// Babel's message for a Flow parser error (`flow_parser`'s Display text) at byte `at`.
-pub(crate) fn from_flow_error(msg: &str, at: u32, text: &str) -> Option<Early> {
-  let early = |m: &str, at: u32| {
-    Some(Early {
-      msg: m.to_string(),
-      at,
-      late: false,
-    })
-  };
-  if let Some(rest) = msg.strip_prefix("Duplicate export for `")
-    && let Some(name) = rest.strip_suffix('`')
-  {
-    return if name == "default" {
-      early(
-        "Only one default export allowed per module.",
-        keyword_before(text, at, "export")?,
-      )
-    } else {
-      Some(Early {
-        msg: format!("`{name}` has already been exported. Exported identifiers must be unique."),
-        at,
-        late: false,
-      })
-    };
-  }
-  match msg {
-    // Flow's lexer rejects a malformed number as a whole.
-    "Unexpected token ILLEGAL" => number_error(text, at as usize),
-    "Classes may only have one constructor" => {
-      early("Duplicate constructor in the same class.", at)
-    },
-    "Const must be initialized" => {
-      // Flow points at the name, Babel just past it.
-      let b = text.as_bytes();
-      let mut i = at as usize;
-      while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$') {
-        i += 1;
-      }
-      early("Missing initializer in const declaration.", i as u32)
-    },
-    "Classes may not have fields named `constructor`." => {
-      early("Classes may not have a field named 'constructor'.", at)
-    },
-    "Invalid left-hand side in assignment" => {
-      let before = &text[..skip_ws_back(text, at as usize)];
-      let stmt = &text[at as usize..];
-      let stmt = &stmt[..stmt.find([';', '\n']).unwrap_or(stmt.len())];
-      let what = if before.ends_with("++") || before.ends_with("--") {
-        "prefix operation"
-      } else if stmt.contains("++") || stmt.contains("--") {
-        "postfix operation"
-      } else {
-        "assignment expression"
-      };
-      Some(Early {
-        msg: format!("Invalid left-hand side in {what}."),
-        at,
-        late: false,
-      })
-    },
-    "Unexpected token `.`"
-      if text[at as usize..].starts_with(".target")
-        && text[..skip_ws_back(text, at as usize)].ends_with("new") =>
-    {
-      early(
-        "`new.target` can only be used in functions or class properties.",
-        (skip_ws_back(text, at as usize) - 3) as u32,
-      )
-    },
-    _ if msg.starts_with("Unexpected token `")
-      && msg.ends_with('`')
-      && !msg.contains(", expected") =>
-    {
-      early("Unexpected token", at)
-    },
-    _ => None,
-  }
-}
-
-/// `'\\8'` and `'\\9'` in a string: an error in strict code that oxc's checker does not raise.
-fn numeric_escape(program: &Program<'_>) -> Option<Early> {
-  let text = program.source_text;
-  if !text.contains("\\8") && !text.contains("\\9") {
-    return None;
-  }
-  struct V(Option<u32>);
-  impl<'a> Visit<'a> for V {
-    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
-      if self.0.is_some() {
-        return;
-      }
-      let Some(raw) = it.raw else { return };
-      let b = raw.as_bytes();
-      let mut i = 0;
-      while i + 1 < b.len() {
-        if b[i] == b'\\' {
-          if matches!(b[i + 1], b'8' | b'9') {
-            self.0 = Some(it.span.start + i as u32 + 1);
-            return;
-          }
-          i += 2;
-        } else {
-          i += 1;
-        }
-      }
-    }
-  }
-  let mut v = V(None);
-  v.visit_program(program);
-  v.0.map(|at| Early {
-    msg: "The only valid numeric escape in strict mode is '\\0'.".to_string(),
-    at,
-    late: false,
-  })
-}
-
-// ---------------------------------------------------------------------------------------------
-// The checker oxs runs: one walk over the AST that raises the early errors `babel_message` maps
-// from oxc's semantic checker, with Babel's messages and positions. oxc's `SemanticBuilder`
-// builds full scoping (every reference resolved) and cost about 5% of oxs time on the perf set.
-// This walk only tracks declarations. The `early_parity` test in parse.rs checks that both
-// agree.
-
-const REDECLARED: &str = "has already been declared.";
-
-/// What to check: the file kind decides which rules apply.
-#[derive(Clone, Copy)]
-pub(crate) struct Mode {
-  /// Flow runtime syntax lowered for hermes-parser (see `check`).
-  pub hermes: bool,
-  /// A TypeScript file (Babel's TypeScript plugin).
-  pub ts_file: bool,
-}
-
-/// The fast checker. Same result as `check` (oxc's semantic checks, mapped).
-///
-/// `original`: the source before Flow types were blanked. Type names are gone from the parsed
-/// text, so `export { T }` of a Flow type is only an error when `T` appears nowhere else.
-pub(crate) fn scan<'a>(program: &Program<'a>, mode: Mode, original: &'a str) -> Option<Early> {
-  let mut s = Scan {
-    original,
-    text: program.source_text,
-    ts: program.source_type.is_typescript(),
-    mode,
-    scopes: Vec::with_capacity(16),
-    errors: vec![],
-    labels: vec![],
-    loops: 0,
-    switches: 0,
-    ctx: Ctx {
-      super_call: false,
-      super_prop: false,
-      field_init: false,
-    },
-    pending: None,
-    privates: vec![],
-    exports: vec![],
-    module_extra: vec![],
-    proto: false,
-  };
-  s.visit_program(program);
-  let text = program.source_text;
-  let sloppy = is_sloppy_script(program);
-  first(
-    s.errors
-      .into_iter()
-      .filter(|e| !(mode.hermes && hermes_skips(e, text)))
-      .filter(|e| !(sloppy && strict_only(e))),
-  )
-}
-
-/// A script (the host parsed it as one) is sloppy unless it says `'use strict'`.
-fn is_sloppy_script(program: &Program<'_>) -> bool {
-  program.source_type.is_script()
-    && !program
-      .directives
-      .iter()
-      .any(|d| d.directive.as_str() == "use strict")
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-  Module,
-  /// A function's parameters and the top level of its body.
-  Function,
-  Block,
-  /// A catch clause: its parameter and the top level of its block.
-  Catch,
-}
-
-struct Scope<'a> {
-  kind: Kind,
-  /// Lexical names (let, const, class, import, and functions where they are lexical).
-  lex: Names<'a>,
-  /// `var` names declared in this scope or below it (they hoist through it).
-  vars: Names<'a>,
-  /// Parameters (Function) or the catch parameter (Catch).
-  params: Vec<(&'a str, u32)>,
-}
-
-/// A small name set: a vector, which is all most scopes need, with a map for big ones.
-#[derive(Default)]
-struct Names<'a> {
-  v: Vec<(&'a str, u32)>,
-  map: Option<crate::fx::HashMap<&'a str, u32>>,
-}
-
-impl<'a> Names<'a> {
-  fn get(&self, name: &str) -> Option<u32> {
-    match &self.map {
-      Some(m) => m.get(name).copied(),
-      None => self.v.iter().find(|(n, _)| *n == name).map(|(_, at)| *at),
-    }
-  }
-  fn insert(&mut self, name: &'a str, at: u32) {
-    if let Some(m) = &mut self.map {
-      m.entry(name).or_insert(at);
-      return;
-    }
-    self.v.push((name, at));
-    if self.v.len() > 24 {
-      self.map = Some(self.v.drain(..).rev().collect());
-    }
-  }
-}
-
-/// Where `super` may appear. Arrows inherit it; other functions reset it.
-#[derive(Clone, Copy)]
-struct Ctx {
-  super_call: bool,
-  super_prop: bool,
-  /// Inside a class field initializer, where `arguments` is an error.
-  field_init: bool,
-}
-
-struct Scan<'a> {
-  original: &'a str,
-  text: &'a str,
-  ts: bool,
-  mode: Mode,
-  scopes: Vec<Scope<'a>>,
-  errors: Vec<Early>,
-  /// Labels in the current function, and whether each labels a loop.
-  labels: Vec<(&'a str, bool)>,
-  loops: u32,
-  switches: u32,
-  ctx: Ctx,
-  /// The context the next function gets (set by a method or object method).
-  pending: Option<Ctx>,
-  /// Private names of the enclosing classes.
-  privates: Vec<Vec<&'a str>>,
-  /// `export { x }` locals, checked against module names at the end.
-  exports: Vec<(&'a str, u32)>,
-  /// Module names that are not values: TypeScript types, enums, namespaces, `declare`.
-  module_extra: Vec<&'a str>,
-  /// The object literal being walked has a `__proto__: v` property.
-  proto: bool,
-}
-
-fn redeclared(name: &str) -> String {
-  format!("Identifier '{name}' {REDECLARED}")
-}
-
-impl<'a> Scan<'a> {
-  fn err(&mut self, msg: impl Into<String>, at: u32) {
-    self.errors.push(Early {
-      msg: msg.into(),
-      at,
-      late: false,
-    });
-  }
-
-  fn push(&mut self, kind: Kind) {
-    self.scopes.push(Scope {
-      kind,
-      lex: Names::default(),
-      vars: Names::default(),
-      params: vec![],
-    });
-  }
-
-  fn pop(&mut self) {
-    self.scopes.pop();
-  }
-
-  /// A lexical declaration in the current scope.
-  fn declare_lex(&mut self, name: &'a str, at: u32) {
-    let Some(s) = self.scopes.last_mut() else {
-      return;
-    };
-    if s.lex.get(name).is_some() || s.vars.get(name).is_some() {
-      self.errors.push(Early {
-        msg: redeclared(name),
-        at,
-        late: false,
-      });
-    } else if let Some(&(_, p)) = s.params.iter().find(|(n, _)| *n == name) {
-      // Babel checks parameters against the body when the function ends: it points at the
-      // parameter.
-      let at = if s.kind == Kind::Function { p } else { at };
-      self.errors.push(Early {
-        msg: redeclared(name),
-        at,
-        late: false,
-      });
-    }
-    let s = self.scopes.last_mut().unwrap();
-    s.lex.insert(name, at);
-  }
-
-  /// A `var` declaration: it hoists to the nearest function (or the module) and clashes with
-  /// lexical names in every scope on the way.
-  fn declare_var(&mut self, name: &'a str, at: u32) {
-    let mut clash = false;
-    for s in self.scopes.iter_mut().rev() {
-      if s.lex.get(name).is_some() {
-        clash = true;
-      }
-      s.vars.insert(name, at);
-      if matches!(s.kind, Kind::Function | Kind::Module) {
-        break;
-      }
-    }
-    if clash {
-      self.err(redeclared(name), at);
-    }
-  }
-
-  /// A function declaration: lexical in blocks and at module level (strict code), var-like at
-  /// the top of a function body.
-  fn declare_function(&mut self, name: &'a str, at: u32) {
-    let Some(s) = self.scopes.last_mut() else {
-      return;
-    };
-    if s.kind == Kind::Function {
-      if s.lex.get(name).is_some() {
-        self.err(redeclared(name), at);
-      }
-      self.scopes.last_mut().unwrap().vars.insert(name, at);
-    } else {
-      self.declare_lex(name, at);
-    }
-  }
-
-  fn binding_names(pattern: &BindingPattern<'a>, out: &mut Vec<(&'a str, u32)>) {
-    match pattern {
-      BindingPattern::BindingIdentifier(id) => out.push((id.name.as_str(), id.span.start)),
-      BindingPattern::ObjectPattern(o) => {
-        for p in &o.properties {
-          Self::binding_names(&p.value, out);
-        }
-        if let Some(r) = &o.rest {
-          Self::binding_names(&r.argument, out);
-        }
-      },
-      BindingPattern::ArrayPattern(a) => {
-        for p in a.elements.iter().flatten() {
-          Self::binding_names(p, out);
-        }
-        if let Some(r) = &a.rest {
-          Self::binding_names(&r.argument, out);
-        }
-      },
-      BindingPattern::AssignmentPattern(a) => Self::binding_names(&a.left, out),
-    }
-  }
-
-  /// Enters a function: parameters, labels and loop state reset, `super` from `pending`.
-  fn function_like(
-    &mut self,
-    params: &FormalParameters<'a>,
-    body: Option<&FunctionBody<'a>>,
-    expr: Option<&Expression<'a>>,
-    start: u32,
-    arrow: bool,
-  ) {
-    let saved = (
-      std::mem::take(&mut self.labels),
-      self.loops,
-      self.switches,
-      self.ctx,
-    );
-    self.loops = 0;
-    self.switches = 0;
-    if let Some(c) = self.pending.take() {
-      self.ctx = c;
-    } else if !arrow {
-      self.ctx = Ctx {
-        super_call: false,
-        super_prop: false,
-        field_init: false,
-      };
-    }
-    self.push(Kind::Function);
-    let mut names = vec![];
-    for p in &params.items {
-      Self::binding_names(&p.pattern, &mut names);
-    }
-    if let Some(r) = &params.rest {
-      Self::binding_names(&r.rest.argument, &mut names);
-    }
-    for (i, &(n, at)) in names.iter().enumerate() {
-      if names[..i].iter().any(|(m, _)| *m == n) {
-        self.err("Argument name clash.", at);
-      }
-    }
-    let simple = params.rest.is_none()
-      && params.items.iter().all(|p| {
-        p.initializer.is_none() && matches!(p.pattern, BindingPattern::BindingIdentifier(_))
-      });
-    if !simple
-      && let Some(b) = body
-      && b.directives.iter().any(|d| d.directive == "use strict")
-    {
-      self.err(
-        "Illegal 'use strict' directive in function with non-simple parameter list.",
-        start,
-      );
-    }
-    self.scopes.last_mut().unwrap().params = names;
-    self.visit_formal_parameters(params);
-    if let Some(b) = body {
-      self.visit_function_body(b);
-    }
-    if let Some(e) = expr {
-      self.visit_expression(e);
-    }
-    self.pop();
-    (self.labels, self.loops, self.switches, self.ctx) = saved;
-  }
-
-  fn private_declared(&self, name: &str) -> bool {
-    self.privates.iter().any(|c| c.contains(&name))
-  }
+  find(program, at).fn_start
 }
 
 /// How often `word` appears in `text` as a whole identifier.
@@ -1205,679 +555,633 @@ fn word_count(text: &str, word: &str) -> usize {
   text
     .match_indices(word)
     .filter(|(i, _)| {
-      let end = i + word.len();
-      (*i == 0 || !ident(b[i - 1])) && (end >= b.len() || !ident(b[end]))
+      (*i == 0 || !ident(b[i - 1])) && b.get(i + word.len()).is_none_or(|&c| !ident(c))
     })
     .count()
 }
 
-fn is_loop(s: &Statement<'_>) -> bool {
-  match s {
-    Statement::ForStatement(_)
-    | Statement::ForInStatement(_)
-    | Statement::ForOfStatement(_)
-    | Statement::WhileStatement(_)
-    | Statement::DoWhileStatement(_) => true,
-    Statement::LabeledStatement(l) => is_loop(&l.body),
-    _ => false,
+/// The early error for a Flow parser error (`flow_parser`'s Display text) at byte `at`, when
+/// Babel raises one there. The message stays Flow's.
+pub(crate) fn from_flow_error(msg: &str, at: u32, text: &str) -> Option<Early> {
+  let early = |at: u32, kind: Kind| Early::new(msg, at, kind);
+  if let Some(name) = msg
+    .strip_prefix("Duplicate export for `")
+    .and_then(|r| r.strip_suffix('`'))
+  {
+    return if name == "default" {
+      early(keyword_before(text, at, "export")?, Kind::DefaultExport)
+    } else {
+      early(at, Kind::DuplicateExport)
+    };
+  }
+  match msg {
+    // Flow's lexer rejects a malformed number as a whole.
+    "Unexpected token ILLEGAL" => early(number_error(text, at as usize)?, Kind::Other),
+    "Classes may only have one constructor" => early(at, Kind::DuplicateConstructor),
+    // Flow points at the name, Babel just past it.
+    "Const must be initialized" => {
+      let n =
+        text[at as usize..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'));
+      early(
+        n.map_or(text.len(), |n| at as usize + n) as u32,
+        Kind::Other,
+      )
+    },
+    "Classes may not have fields named `constructor`." | "Invalid left-hand side in assignment" => {
+      early(at, Kind::Other)
+    },
+    "Unexpected token `.`"
+      if text[at as usize..].starts_with(".target")
+        && text[..skip_ws_back(text, at as usize)].ends_with("new") =>
+    {
+      early((skip_ws_back(text, at as usize) - 3) as u32, Kind::Other)
+    },
+    _ if msg.starts_with("Unexpected token `")
+      && msg.ends_with('`')
+      && !msg.contains(", expected") =>
+    {
+      early(at, Kind::Unexpected)
+    },
+    _ => None,
   }
 }
 
-fn without_parens<'b, 'a>(mut e: &'b Expression<'a>) -> &'b Expression<'a> {
-  while let Expression::ParenthesizedExpression(p) = e {
-    e = &p.expression;
+/// Early errors Babel raises that oxc's checker does not: `'\8'` in strict code, `08` in strict
+/// code, a class declaration without a name, and in TypeScript a private getter and setter that
+/// differ in `static`.
+fn extra(program: &Program<'_>, ts: bool) -> Vec<Early> {
+  let text = program.source_text;
+  let b = text.as_bytes();
+  let class = memchr::memmem::find_iter(b, b"class").any(|i| {
+    b.get(i + 5)
+      .is_some_and(|c| c.is_ascii_whitespace() || *c == b'{')
+  });
+  let zero = (1..b.len().saturating_sub(1)).any(|i| {
+    b[i] == b'0'
+      && b[i + 1].is_ascii_digit()
+      && !(b[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&b[i - 1]))
+  });
+  if !class && !zero && !text.contains("\\8") && !text.contains("\\9") {
+    return vec![];
   }
-  e
+  struct V<'t> {
+    text: &'t str,
+    ts: bool,
+    out: Vec<Early>,
+  }
+  impl<'a> Visit<'a> for V<'_> {
+    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+      let Some(raw) = it.raw else { return };
+      let b = raw.as_bytes();
+      let mut i = 0;
+      while i + 1 < b.len() {
+        if b[i] == b'\\' && matches!(b[i + 1], b'8' | b'9') {
+          self.out.extend(Early::new(
+            "\\8 and \\9 are not allowed in strict mode",
+            it.span.start + i as u32 + 1,
+            Kind::Strict,
+          ));
+          return;
+        }
+        i += if b[i] == b'\\' { 2 } else { 1 };
+      }
+    }
+    fn visit_numeric_literal(&mut self, it: &NumericLiteral<'a>) {
+      if it
+        .raw
+        .is_some_and(|r| r.len() > 1 && r.starts_with('0') && r.as_bytes()[1].is_ascii_digit())
+      {
+        self.out.extend(Early::new(
+          "Decimals with leading zeros are not allowed in strict mode",
+          it.span.start,
+          Kind::Strict,
+        ));
+      }
+    }
+    fn visit_declaration(&mut self, it: &Declaration<'a>) {
+      // `class {}` as a statement: only `export default` may leave the name out.
+      if let Declaration::ClassDeclaration(c) = it
+        && c.id.is_none()
+        && !c.declare
+      {
+        let start = c.span.start as usize;
+        let k = self.text[start..]
+          .find("class")
+          .map_or(start, |k| skip_ws(self.text, start + k + 5));
+        self.out.extend(Early::new(
+          "A class name is required",
+          k as u32,
+          Kind::Other,
+        ));
+      }
+      walk::walk_declaration(self, it);
+    }
+    fn visit_class(&mut self, it: &Class<'a>) {
+      let mut seen: Vec<(&str, MethodDefinitionKind, bool)> = vec![];
+      for e in it.body.body.iter().filter(|_| self.ts) {
+        let ClassElement::MethodDefinition(m) = e else {
+          continue;
+        };
+        let PropertyKey::PrivateIdentifier(id) = &m.key else {
+          continue;
+        };
+        let pair = |k| {
+          matches!(
+            (k, m.kind),
+            (MethodDefinitionKind::Get, MethodDefinitionKind::Set)
+              | (MethodDefinitionKind::Set, MethodDefinitionKind::Get)
+          )
+        };
+        if seen
+          .iter()
+          .any(|&(n, k, st)| n == id.name.as_str() && pair(k) && st != m.r#static)
+        {
+          self.out.extend(Early::new(
+            "Duplicate private name",
+            id.span.start,
+            Kind::Other,
+          ));
+        }
+        seen.push((id.name.as_str(), m.kind, m.r#static));
+      }
+      walk::walk_class(self, it);
+    }
+  }
+  let mut v = V {
+    text,
+    ts,
+    out: vec![],
+  };
+  v.visit_program(program);
+  v.out
 }
 
-fn strict_reserved(name: &str) -> bool {
+/// Errors oxc's checker leaves to TypeScript and Babel's TypeScript plugin raises: two value
+/// declarations of one name (an import, `let`/`const`, a class or a function with a body), and
+/// `export { x }` of a name the module does not declare.
+fn ts_checks(program: &Program<'_>, semantic: &oxc_semantic::Semantic<'_>, out: &mut Vec<Early>) {
+  use oxc_syntax::symbol::SymbolFlags as F;
+  let scoping = semantic.scoping();
+  // Names declared without a value (overloads, `declare`, `import x = require()`, anything in a
+  // `declare module`): they never clash.
+  let mut ambient: Option<Vec<u32>> = None;
+  for id in scoping.symbol_ids() {
+    let decls = scoping.symbol_redeclarations(id);
+    if decls.is_empty() {
+      continue;
+    }
+    let ambient = ambient.get_or_insert_with(|| {
+      #[derive(Default)]
+      struct A(Vec<u32>, u32);
+      impl A {
+        fn inside(&mut self, yes: bool, walk: impl FnOnce(&mut Self)) {
+          self.1 += u32::from(yes);
+          walk(self);
+          self.1 -= u32::from(yes);
+        }
+      }
+      impl<'a> Visit<'a> for A {
+        fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+          if self.1 > 0 {
+            self.0.push(it.span.start);
+          }
+        }
+        fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+          self.inside(it.body.is_none() || it.declare, |a| {
+            walk::walk_function(a, it, flags)
+          });
+        }
+        fn visit_class(&mut self, it: &Class<'a>) {
+          self.inside(it.declare, |a| walk::walk_class(a, it));
+        }
+        fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+          self.inside(it.declare, |a| walk::walk_variable_declaration(a, it));
+        }
+        fn visit_ts_namespace_declaration(&mut self, it: &TSNamespaceDeclaration<'a>) {
+          self.inside(it.declare, |a| walk::walk_ts_namespace_declaration(a, it));
+        }
+        fn visit_ts_external_module_declaration(&mut self, it: &TSExternalModuleDeclaration<'a>) {
+          self.inside(true, |a| walk::walk_ts_external_module_declaration(a, it));
+        }
+        fn visit_ts_global_declaration(&mut self, it: &TSGlobalDeclaration<'a>) {
+          self.inside(true, |a| walk::walk_ts_global_declaration(a, it));
+        }
+        fn visit_ts_import_equals_declaration(&mut self, it: &TSImportEqualsDeclaration<'a>) {
+          self.inside(true, |a| walk::walk_ts_import_equals_declaration(a, it));
+        }
+      }
+      let mut a = A::default();
+      a.visit_program(program);
+      a.0
+    });
+    let flags = scoping.scope_flags(scoping.symbol_scope_id(id));
+    // At the top of a function body (or a script) functions are var-like.
+    let var_like = flags.is_function() || (flags.is_top() && !program.source_type.is_module());
+    let kind = |i: usize| {
+      let r = &decls[i];
+      if ambient.contains(&r.span.start) {
+        None
+      } else if r
+        .flags
+        .intersects(F::Import | F::BlockScopedVariable | F::Class)
+      {
+        Some(false)
+      } else if r.flags.contains(F::Function) {
+        Some(true)
+      } else {
+        None
+      }
+    };
+    let clash = |i: usize, j: usize| match (kind(i), kind(j)) {
+      (Some(true), Some(true)) => !var_like,
+      (Some(_), Some(_)) => true,
+      _ => false,
+    };
+    if let Some(i) = (1..decls.len()).find(|&i| (0..i).any(|j| clash(i, j))) {
+      let msg = format!(
+        "Identifier `{}` has already been declared",
+        scoping.symbol_name(id)
+      );
+      out.extend(Early::new(&msg, decls[i].span.start, Kind::Redeclared));
+    }
+  }
+  let root = scoping.root_scope_id();
+  for stmt in &program.body {
+    let Statement::ExportNamedDeclaration(e) = stmt else {
+      continue;
+    };
+    if e.export_kind.is_type() {
+      continue;
+    }
+    for s in &e.specifiers {
+      let name = s.local.name();
+      if !s.export_kind.is_type() && scoping.get_binding(root, name.as_str().into()).is_none() {
+        out.extend(Early::new(
+          &format!("Export '{name}' is not defined"),
+          s.local.span().start,
+          Kind::ExportUndefined,
+        ));
+      }
+    }
+  }
+}
+
+/// Whether oxc's semantic checker may raise an error `locate` keeps: a cheap walk that stops at
+/// the first construct one could come from (a name declared twice within reach of itself, a
+/// label, `break` or `continue` outside a loop, `super` outside a method, `delete x`, `with`, a
+/// legacy octal, a strict-mode reserved word, `export { x }` of an undeclared name, ...). It may
+/// say yes for valid code, never no for code with such an error.
+fn gate(program: &Program<'_>) -> bool {
+  let mut g = Gate {
+    module: program.source_type.is_module(),
+    ..Gate::default()
+  };
+  g.push(true);
+  g.visit_program(program);
+  let top = &g.names[..];
+  g.hit
+    || g
+      .exports
+      .iter()
+      .any(|e| !top.iter().any(|(n, _)| n == e) && !g.vars.contains(e))
+}
+
+const LEX: u8 = 1;
+const TYPE: u8 = 2;
+const PARAM: u8 = 4;
+
+#[derive(Default)]
+struct Gate<'a> {
+  hit: bool,
+  module: bool,
+  /// Names declared in the open scopes, innermost last: (name, LEX | TYPE | PARAM).
+  names: Vec<(&'a str, u8)>,
+  /// `var` names (and var-like functions) of the open functions.
+  vars: Vec<&'a str>,
+  /// Open scopes: where their names and their function's vars start, and whether it is a
+  /// function (or module) scope.
+  scopes: Vec<(usize, usize, bool)>,
+  loops: u32,
+  breakable: u32,
+  fn_depth: u32,
+  class_depth: u32,
+  /// `super()` and `super.x` allowed here; `pending` is what the next function gets.
+  super_call: bool,
+  super_prop: bool,
+  pending: Option<(bool, bool)>,
+  derived: Vec<bool>,
+  privates: Vec<&'a str>,
+  exports: Vec<&'a str>,
+}
+
+impl<'a> Gate<'a> {
+  fn push(&mut self, func: bool) {
+    let vars = if func {
+      self.vars.len()
+    } else {
+      self.scopes.last().map_or(0, |s| s.1)
+    };
+    self.scopes.push((self.names.len(), vars, func));
+  }
+  fn pop(&mut self) {
+    let (names, vars, func) = self.scopes.pop().unwrap();
+    self.names.truncate(names);
+    if func {
+      self.vars.truncate(vars);
+    }
+  }
+  fn func_start(&self) -> usize {
+    self.scopes.iter().rev().find(|s| s.2).map_or(0, |s| s.0)
+  }
+  fn declare(&mut self, name: &'a str, kind: u8) {
+    let &(start, vars, _) = self.scopes.last().unwrap();
+    if self.names[start..]
+      .iter()
+      .any(|&(n, k)| n == name && (k & kind != 0 || (k | kind) & (LEX | PARAM) == LEX | PARAM))
+      || (kind & LEX != 0 && self.vars[vars..].contains(&name))
+    {
+      self.hit = true;
+    }
+    self.names.push((name, kind));
+  }
+  fn declare_var(&mut self, name: &'a str) {
+    let start = self.func_start();
+    if self.names[start..]
+      .iter()
+      .any(|&(n, k)| n == name && k & LEX != 0)
+    {
+      self.hit = true;
+    }
+    self.vars.push(name);
+  }
+  fn bind(&mut self, p: &BindingPattern<'a>, kind: Option<u8>) {
+    match p {
+      BindingPattern::BindingIdentifier(id) => match kind {
+        Some(k) => self.declare(id.name.as_str(), k),
+        None => self.declare_var(id.name.as_str()),
+      },
+      BindingPattern::ObjectPattern(o) => {
+        for prop in &o.properties {
+          self.bind(&prop.value, kind);
+        }
+        if let Some(r) = &o.rest {
+          self.bind(&r.argument, kind);
+        }
+      },
+      BindingPattern::ArrayPattern(a) => {
+        for e in a.elements.iter().flatten() {
+          self.bind(e, kind);
+        }
+        if let Some(r) = &a.rest {
+          self.bind(&r.argument, kind);
+        }
+      },
+      BindingPattern::AssignmentPattern(a) => self.bind(&a.left, kind),
+    }
+  }
+  /// Walks a loop: a function declaration as its body is an error.
+  fn in_loop(&mut self, body: &Statement<'a>, walk: impl FnOnce(&mut Self)) {
+    self.hit |= matches!(body, Statement::FunctionDeclaration(_));
+    self.loops += 1;
+    self.breakable += 1;
+    self.push(false);
+    walk(self);
+    self.pop();
+    self.loops -= 1;
+    self.breakable -= 1;
+  }
+}
+
+fn reserved(name: &str) -> bool {
   matches!(
     name,
-    "implements"
+    "await"
+      | "implements"
       | "interface"
+      | "let"
       | "package"
       | "private"
       | "protected"
       | "public"
       | "static"
-      | "let"
       | "yield"
+      | "eval"
   )
 }
 
-impl<'a> Visit<'a> for Scan<'a> {
-  fn visit_program(&mut self, it: &Program<'a>) {
-    self.push(Kind::Module);
-    walk::walk_program(self, it);
-    let module = self.scopes.last().unwrap();
-    let blanked = self.original != self.text;
-    let missing: Vec<(&str, u32)> = self
-      .exports
-      .iter()
-      .filter(|(n, _)| {
-        module.lex.get(n).is_none()
-          && module.vars.get(n).is_none()
-          && !self.module_extra.contains(n)
-      })
-      .filter(|(n, _)| !blanked || word_count(self.original, n) == 1)
-      .copied()
-      .collect();
-    for (n, at) in missing {
-      self.errors.push(Early {
-        msg: format!("Export '{n}' is not defined."),
-        at,
-        late: true,
-      });
+impl<'a> Visit<'a> for Gate<'a> {
+  fn visit_statement(&mut self, it: &Statement<'a>) {
+    if !self.hit {
+      walk::walk_statement(self, it);
     }
-    self.pop();
   }
-
   fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
-    self.push(Kind::Block);
+    self.push(false);
     walk::walk_block_statement(self, it);
     self.pop();
   }
-
-  fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
-    let saved = (
-      std::mem::take(&mut self.labels),
-      self.loops,
-      self.switches,
-      self.ctx,
-    );
-    self.loops = 0;
-    self.switches = 0;
-    self.ctx = Ctx {
-      super_call: false,
-      super_prop: true,
-      field_init: false,
-    };
-    self.push(Kind::Function);
-    walk::walk_static_block(self, it);
-    self.pop();
-    (self.labels, self.loops, self.switches, self.ctx) = saved;
-  }
-
-  fn visit_catch_clause(&mut self, it: &CatchClause<'a>) {
-    self.push(Kind::Catch);
-    if let Some(p) = &it.param {
-      let mut names = vec![];
-      Self::binding_names(&p.pattern, &mut names);
-      self.scopes.last_mut().unwrap().params = names;
-      self.visit_catch_parameter(p);
-    }
-    // The block shares the clause's scope.
-    self.visit_statements(&it.body.body);
-    self.pop();
-  }
-
   fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
-    if it.declare {
-      let mut names = vec![];
-      for d in &it.declarations {
-        Self::binding_names(&d.id, &mut names);
-      }
-      if self.scopes.len() == 1 {
-        self.module_extra.extend(names.iter().map(|(n, _)| *n));
-      }
-      return;
-    }
-    let mut names = vec![];
+    let kind = (it.kind != VariableDeclarationKind::Var).then_some(LEX);
     for d in &it.declarations {
-      Self::binding_names(&d.id, &mut names);
-    }
-    for (n, at) in names {
-      if it.kind == VariableDeclarationKind::Var {
-        self.declare_var(n, at);
-      } else {
-        self.declare_lex(n, at);
-      }
+      self.bind(&d.id, kind);
     }
     walk::walk_variable_declaration(self, it);
   }
-
-  fn visit_function(&mut self, it: &Function<'a>, _flags: ScopeFlags) {
-    let declaration = it.r#type == FunctionType::FunctionDeclaration;
-    if it.declare || it.body.is_none() {
-      let ts_declare = it.r#type == FunctionType::TSDeclareFunction;
-      if (declaration || ts_declare)
-        && self.scopes.len() == 1
-        && let Some(id) = &it.id
-      {
-        self.module_extra.push(id.name.as_str());
-      }
-      self.pending = None;
-      return;
-    }
-    if let Some(id) = &it.id {
-      if declaration {
-        self.declare_function(id.name.as_str(), id.span.start);
-      }
-      self.visit_binding_identifier(id);
-    }
-    if !declaration && self.pending.is_none() {
-      // A function expression: its own `super` context (none).
-    }
-    self.function_like(&it.params, it.body.as_deref(), None, it.span.start, false);
-  }
-
-  fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-    self.pending = None;
-    match &it.body {
-      ArrowFunctionBody::FunctionBody(b) => {
-        self.function_like(&it.params, Some(b), None, it.span.start, true)
-      },
-      body => self.function_like(&it.params, None, body.as_expression(), it.span.start, true),
-    }
-  }
-
-  fn visit_declaration(&mut self, it: &Declaration<'a>) {
-    // `class {}` as a statement: only `export default` may leave the name out.
-    if let Declaration::ClassDeclaration(c) = it
-      && c.id.is_none()
-      && !c.declare
-    {
-      let start = c.span.start as usize;
-      let at = self.text[start..]
-        .find("class")
-        .map_or(start, |k| skip_ws(self.text, start + k + "class".len()));
-      self.err("A class name is required.", at as u32);
-    }
-    walk::walk_declaration(self, it);
-  }
-
-  fn visit_class(&mut self, it: &Class<'a>) {
-    if it.declare {
-      if self.scopes.len() == 1
-        && let Some(id) = &it.id
-      {
-        self.module_extra.push(id.name.as_str());
-      }
-      return;
-    }
-    if it.r#type == ClassType::ClassDeclaration
+  fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+    if it.is_declaration()
       && let Some(id) = &it.id
     {
-      self.declare_lex(id.name.as_str(), id.span.start);
+      let name = id.name.as_str();
+      let at_top = self.scopes.last().is_some_and(|s| s.2);
+      if at_top && !(self.fn_depth == 0 && self.module) {
+        self.declare_var(name);
+      } else {
+        self.declare(name, LEX);
+        if !at_top {
+          self.vars.push(name);
+        }
+      }
     }
-    if let Some(id) = &it.id {
-      self.visit_binding_identifier(id);
+    let saved = (self.loops, self.breakable, self.super_call, self.super_prop);
+    (self.super_call, self.super_prop) = self.pending.take().unwrap_or((false, false));
+    (self.loops, self.breakable) = (0, 0);
+    self.fn_depth += 1;
+    self.push(true);
+    for p in &it.params.items {
+      self.bind(&p.pattern, Some(PARAM));
     }
-    if let Some(h) = &it.heritage {
-      self.visit_expression(&h.expression);
+    if let Some(r) = &it.params.rest {
+      self.bind(&r.rest.argument, Some(PARAM));
     }
-    // Private names: all of them are in scope in the whole body.
-    let mut names: Vec<(&'a str, u8, bool)> = vec![];
-    let mut ctors = 0;
+    walk::walk_function(self, it, flags);
+    self.pop();
+    self.fn_depth -= 1;
+    (self.loops, self.breakable, self.super_call, self.super_prop) = saved;
+  }
+  fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+    let saved = (self.loops, self.breakable);
+    (self.loops, self.breakable) = (0, 0);
+    self.fn_depth += 1;
+    self.push(true);
+    for p in &it.params.items {
+      self.bind(&p.pattern, Some(PARAM));
+    }
+    if let Some(r) = &it.params.rest {
+      self.bind(&r.rest.argument, Some(PARAM));
+    }
+    walk::walk_arrow_function_expression(self, it);
+    self.pop();
+    self.fn_depth -= 1;
+    (self.loops, self.breakable) = saved;
+  }
+  fn visit_directive(&mut self, it: &Directive<'a>) {
+    self.hit |= self.fn_depth > 0 && it.directive.as_str() == "use strict";
+    self.visit_string_literal(&it.expression);
+  }
+  fn visit_class(&mut self, it: &Class<'a>) {
+    if it.is_declaration()
+      && let Some(id) = &it.id
+    {
+      self.declare(id.name.as_str(), LEX | TYPE);
+    }
+    let privates = self.privates.len();
+    let mut constructors = 0;
     for e in &it.body.body {
-      let (key, kind, is_static) = match e {
-        ClassElement::PropertyDefinition(p) if !p.declare => (&p.key, 0u8, p.r#static),
-        ClassElement::AccessorProperty(p) => (&p.key, 0, p.r#static),
+      let key = match e {
         ClassElement::MethodDefinition(m) => {
-          if m.kind == MethodDefinitionKind::Constructor
-            && m.value.body.is_some()
-            && !self.mode.ts_file
-          {
-            ctors += 1;
-            if ctors == 2 {
-              self.err(
-                "Duplicate constructor in the same class.",
-                m.key.span().start,
-              );
-            }
-          }
-          if m.value.body.is_none() {
-            // A TypeScript overload signature.
-            continue;
-          }
-          let k = match m.kind {
-            MethodDefinitionKind::Get => 1,
-            MethodDefinitionKind::Set => 2,
-            _ => 0,
-          };
-          (&m.key, k, m.r#static)
+          constructors += u32::from(m.kind == MethodDefinitionKind::Constructor);
+          &m.key
         },
+        ClassElement::PropertyDefinition(p) => &p.key,
+        ClassElement::AccessorProperty(p) => &p.key,
         _ => continue,
       };
-      let PropertyKey::PrivateIdentifier(p) = key else {
-        continue;
-      };
-      let name = p.name.as_str();
-      let clash = names
-        .iter()
-        .any(|&(n, k, st)| n == name && !(k + kind == 3 && k != 0 && kind != 0 && st == is_static));
-      if clash {
-        self.err(format!("Duplicate private name #{name}."), p.span.start);
-      }
-      names.push((name, kind, is_static));
-    }
-    self
-      .privates
-      .push(names.into_iter().map(|(n, _, _)| n).collect());
-    let derived = it.heritage.is_some();
-    for e in &it.body.body {
-      match e {
-        ClassElement::MethodDefinition(m) => {
-          if m.computed {
-            self.visit_property_key(&m.key);
-          }
-          self.pending = Some(Ctx {
-            super_call: derived && m.kind == MethodDefinitionKind::Constructor,
-            super_prop: true,
-            field_init: false,
-          });
-          self.visit_function(&m.value, ScopeFlags::Function);
-          self.pending = None;
-        },
-        ClassElement::PropertyDefinition(p) => {
-          if p.computed {
-            self.visit_property_key(&p.key);
-          }
-          if let Some(v) = &p.value {
-            let saved = (
-              std::mem::take(&mut self.labels),
-              self.loops,
-              self.switches,
-              self.ctx,
-            );
-            self.loops = 0;
-            self.switches = 0;
-            self.ctx = Ctx {
-              super_call: false,
-              super_prop: true,
-              field_init: true,
-            };
-            self.visit_expression(v);
-            (self.labels, self.loops, self.switches, self.ctx) = saved;
-          }
-        },
-        ClassElement::AccessorProperty(p) => {
-          if p.computed {
-            self.visit_property_key(&p.key);
-          }
-          if let Some(v) = &p.value {
-            let saved = self.ctx;
-            self.ctx = Ctx {
-              super_call: false,
-              super_prop: true,
-              field_init: true,
-            };
-            self.visit_expression(v);
-            self.ctx = saved;
-          }
-        },
-        ClassElement::StaticBlock(b) => self.visit_static_block(b),
-        ClassElement::TSIndexSignature(_) => {},
+      if let PropertyKey::PrivateIdentifier(p) = key {
+        let name = p.name.as_str();
+        self.hit |= self.privates[privates..].contains(&name);
+        self.privates.push(name);
       }
     }
-    self.privates.pop();
+    self.hit |= constructors > 1;
+    self.derived.push(it.heritage.is_some());
+    self.class_depth += 1;
+    walk::walk_class(self, it);
+    self.class_depth -= 1;
+    self.derived.pop();
+    self.privates.truncate(privates);
   }
-
-  fn visit_object_expression(&mut self, it: &ObjectExpression<'a>) {
-    // `visit_object_property` notes a `__proto__: v` here (one pass over the properties).
-    let outer = std::mem::replace(&mut self.proto, false);
-    walk::walk_object_expression(self, it);
-    self.proto = outer;
+  fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {
+    if !it.computed && it.decorators.is_empty() {
+      let ctor = it.kind == MethodDefinitionKind::Constructor;
+      self.pending = Some((ctor && self.derived.last() == Some(&true), true));
+    }
+    walk::walk_method_definition(self, it);
   }
-
   fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
-    if !(it.computed || it.shorthand || it.method || it.kind != PropertyKind::Init) {
-      let is_proto = match &it.key {
-        PropertyKey::StaticIdentifier(k) => k.name == "__proto__",
-        PropertyKey::StringLiteral(s) => s.value == "__proto__",
-        _ => false,
-      };
-      if is_proto {
-        if self.proto {
-          self.err("Redefinition of __proto__ property.", it.key.span().start);
-        }
-        self.proto = true;
-      }
-    }
-    if it.method || it.kind != PropertyKind::Init {
-      if it.computed {
-        self.visit_property_key(&it.key);
-      }
-      if let Expression::FunctionExpression(f) = &it.value {
-        self.pending = Some(Ctx {
-          super_call: false,
-          super_prop: true,
-          field_init: false,
-        });
-        self.visit_function(f, ScopeFlags::Function);
-        self.pending = None;
-        return;
-      }
+    self.hit |= !it.computed && it.key.static_name().is_some_and(|n| n == "__proto__");
+    if !it.computed && (it.method || it.kind != PropertyKind::Init) {
+      self.pending = Some((false, true));
     }
     walk::walk_object_property(self, it);
   }
-
-  fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
-    if self.ts && it.import_kind.is_type() {
-      if let Some(specs) = &it.specifiers {
-        for s in specs {
-          self.module_extra.push(s.local().name.as_str());
-        }
-      }
-      return;
-    }
-    if let Some(specs) = &it.specifiers {
-      for s in specs {
-        let local = s.local();
-        if let ImportDeclarationSpecifier::ImportSpecifier(sp) = s
-          && sp.import_kind.is_type()
-        {
-          self.module_extra.push(local.name.as_str());
-          continue;
-        }
-        self.declare_lex(local.name.as_str(), local.span.start);
-        self.visit_binding_identifier(local);
-      }
-    }
+  fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+    let saved = (self.super_call, self.super_prop);
+    (self.super_call, self.super_prop) = (false, true);
+    walk::walk_property_definition(self, it);
+    (self.super_call, self.super_prop) = saved;
   }
-
-  fn visit_export_named_declaration(&mut self, it: &ExportNamedDeclaration<'a>) {
-    if !it.export_kind.is_type() {
-      for s in &it.specifiers {
-        if s.export_kind.is_type() {
-          continue;
-        }
-        if let ModuleExportName::IdentifierReference(r) = &s.local {
-          self.exports.push((r.name.as_str(), r.span.start));
-        }
-      }
-    }
-  }
-
-  fn visit_ts_type_alias_declaration(&mut self, it: &TSTypeAliasDeclaration<'a>) {
-    self.module_extra.push(it.id.name.as_str());
-  }
-
-  fn visit_ts_interface_declaration(&mut self, it: &TSInterfaceDeclaration<'a>) {
-    self.module_extra.push(it.id.name.as_str());
-  }
-
-  fn visit_ts_enum_declaration(&mut self, it: &TSEnumDeclaration<'a>) {
-    self.module_extra.push(it.id.name.as_str());
-  }
-
-  fn visit_ts_namespace_declaration(&mut self, it: &TSNamespaceDeclaration<'a>) {
-    self.module_extra.push(it.id.name.as_str());
-  }
-
-  fn visit_ts_external_module_declaration(&mut self, _it: &TSExternalModuleDeclaration<'a>) {}
-
-  fn visit_ts_global_declaration(&mut self, _it: &TSGlobalDeclaration<'a>) {}
-
-  fn visit_ts_import_equals_declaration(&mut self, it: &TSImportEqualsDeclaration<'a>) {
-    self.module_extra.push(it.id.name.as_str());
-  }
-
-  fn visit_ts_type_annotation(&mut self, _it: &TSTypeAnnotation<'a>) {}
-
-  fn visit_ts_type_parameter_instantiation(&mut self, _it: &TSTypeParameterInstantiation<'a>) {}
-
-  fn visit_ts_type_parameter_declaration(&mut self, _it: &TSTypeParameterDeclaration<'a>) {}
-
-  fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
-    self.push(Kind::Block);
-    if let Some(i) = &it.init {
-      self.visit_for_statement_init(i);
-    }
-    if let Some(t) = &it.test {
-      self.visit_expression(t);
-    }
-    if let Some(u) = &it.update {
-      self.visit_expression(u);
-    }
-    self.loops += 1;
-    self.visit_statement(&it.body);
-    self.loops -= 1;
+  fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
+    let saved = (self.loops, self.breakable, self.super_call, self.super_prop);
+    (self.loops, self.breakable, self.super_call, self.super_prop) = (0, 0, false, true);
+    self.push(true);
+    walk::walk_static_block(self, it);
     self.pop();
+    (self.loops, self.breakable, self.super_call, self.super_prop) = saved;
   }
-
-  fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
-    self.push(Kind::Block);
-    self.visit_for_statement_left(&it.left);
-    self.visit_expression(&it.right);
-    self.loops += 1;
-    self.visit_statement(&it.body);
-    self.loops -= 1;
-    self.pop();
+  fn visit_super(&mut self, _: &Super) {
+    self.hit |= !self.super_prop;
   }
-
-  fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
-    if let ForStatementLeft::VariableDeclaration(d) = &it.left
-      && d.declarations.iter().any(|d| d.init.is_some())
-    {
-      self.err(
-        "'for-of' loop variable declaration may not have an initializer.",
-        d.span.start,
-      );
-    }
-    self.push(Kind::Block);
-    self.visit_for_statement_left(&it.left);
-    self.visit_expression(&it.right);
-    self.loops += 1;
-    self.visit_statement(&it.body);
-    self.loops -= 1;
-    self.pop();
-  }
-
-  fn visit_while_statement(&mut self, it: &WhileStatement<'a>) {
-    self.visit_expression(&it.test);
-    self.loops += 1;
-    self.visit_statement(&it.body);
-    self.loops -= 1;
-  }
-
-  fn visit_do_while_statement(&mut self, it: &DoWhileStatement<'a>) {
-    self.loops += 1;
-    self.visit_statement(&it.body);
-    self.loops -= 1;
-    self.visit_expression(&it.test);
-  }
-
-  fn visit_switch_statement(&mut self, it: &SwitchStatement<'a>) {
-    self.visit_expression(&it.discriminant);
-    self.push(Kind::Block);
-    self.switches += 1;
-    for c in &it.cases {
-      self.visit_switch_case(c);
-    }
-    self.switches -= 1;
-    self.pop();
-  }
-
-  fn visit_labeled_statement(&mut self, it: &LabeledStatement<'a>) {
-    let name = it.label.name.as_str();
-    if self.labels.iter().any(|(n, _)| *n == name) {
-      self.err(
-        format!("Label '{name}' is already declared."),
-        it.label.span.start,
-      );
-    }
-    if let Statement::FunctionDeclaration(f) = &it.body {
-      self.err(FN_IN_STATEMENT, f.span.start);
-    }
-    self.labels.push((name, is_loop(&it.body)));
-    self.visit_statement(&it.body);
-    self.labels.pop();
-  }
-
-  fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
-    for s in std::iter::once(&it.consequent).chain(it.alternate.as_ref()) {
-      if let Statement::FunctionDeclaration(f) = s {
-        self.err(FN_IN_STATEMENT, f.span.start);
-      }
-    }
-    walk::walk_if_statement(self, it);
-  }
-
-  fn visit_break_statement(&mut self, it: &BreakStatement<'a>) {
-    let ok = match &it.label {
-      Some(l) => self.labels.iter().any(|(n, _)| *n == l.name.as_str()),
-      None => self.loops + self.switches > 0,
-    };
-    if !ok {
-      self.err("Unsyntactic break.", it.span.start);
-    }
-  }
-
-  fn visit_continue_statement(&mut self, it: &ContinueStatement<'a>) {
-    let ok = match &it.label {
-      Some(l) => self
-        .labels
-        .iter()
-        .any(|(n, lp)| *n == l.name.as_str() && *lp),
-      None => self.loops > 0,
-    };
-    if !ok {
-      self.err("Unsyntactic continue.", it.span.start);
-    }
-  }
-
-  fn visit_with_statement(&mut self, it: &WithStatement<'a>) {
-    self.err("'with' in strict mode.", it.span.start);
-    walk::walk_with_statement(self, it);
-  }
-
-  fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
-    if it.operator == UnaryOperator::Delete {
-      match without_parens(&it.argument) {
-        Expression::Identifier(_) => {
-          self.err("Deleting local variable in strict mode.", it.span.start)
-        },
-        Expression::PrivateFieldExpression(_) => {
-          self.err("Deleting a private field is not allowed.", it.span.start)
-        },
-        Expression::ChainExpression(c)
-          if matches!(c.expression, ChainElement::PrivateFieldExpression(_)) =>
-        {
-          self.err("Deleting a private field is not allowed.", it.span.start)
-        },
-        _ => {},
-      }
-    }
-    walk::walk_unary_expression(self, it);
-  }
-
-  fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
-    if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = it
-      && matches!(id.name.as_str(), "eval" | "arguments")
-    {
-      self.err(
-        format!("Assigning to '{}' in strict mode.", id.name),
-        id.span.start,
-      );
-    }
-    walk::walk_simple_assignment_target(self, it);
-  }
-
-  fn visit_assignment_target_property_identifier(
-    &mut self,
-    it: &AssignmentTargetPropertyIdentifier<'a>,
-  ) {
-    if matches!(it.binding.name.as_str(), "eval" | "arguments") {
-      self.err(
-        format!("Assigning to '{}' in strict mode.", it.binding.name),
-        it.binding.span.start,
-      );
-    }
-    walk::walk_assignment_target_property_identifier(self, it);
-  }
-
-  fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-    let name = it.name.as_str();
-    if matches!(name, "eval" | "arguments") {
-      self.err(format!("Binding '{name}' in strict mode."), it.span.start);
-    } else if strict_reserved(name) {
-      self.err(format!("Unexpected reserved word '{name}'."), it.span.start);
-    }
-  }
-
-  fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-    let name = it.name.as_str();
-    if strict_reserved(name) {
-      self.err(format!("Unexpected reserved word '{name}'."), it.span.start);
-    } else if name == "arguments" && self.ctx.field_init {
-      self.err(
-        "'arguments' is only allowed in functions and class methods.",
-        it.span.start,
-      );
-    }
-  }
-
   fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-    if let Expression::Super(s) = &it.callee
-      && !self.ctx.super_call
-    {
-      self.err(SUPER_CALL, s.span.start);
-    }
+    self.hit |= matches!(it.callee, Expression::Super(_)) && !self.super_call;
     walk::walk_call_expression(self, it);
   }
-
-  fn visit_super(&mut self, it: &Super) {
-    // `super` outside a call: `super.x` or `super[x]`.
-    if !self.ctx.super_prop {
-      self.err(
-        "'super' is only allowed in object methods and classes.",
-        it.span.start,
-      );
-    }
+  fn visit_private_identifier(&mut self, it: &PrivateIdentifier<'a>) {
+    self.hit |= !self.privates.contains(&it.name.as_str());
   }
-
-  fn visit_private_field_expression(&mut self, it: &PrivateFieldExpression<'a>) {
-    let name = it.field.name.as_str();
-    if !self.private_declared(name) {
-      self.err(
-        format!("Private name #{name} is not defined."),
-        it.field.span.start,
-      );
+  fn visit_catch_clause(&mut self, it: &CatchClause<'a>) {
+    self.push(false);
+    if let Some(p) = &it.param {
+      self.bind(&p.pattern, Some(LEX));
+      self.visit_catch_parameter(p);
     }
-    walk::walk_private_field_expression(self, it);
-  }
-
-  fn visit_private_in_expression(&mut self, it: &PrivateInExpression<'a>) {
-    let name = it.left.name.as_str();
-    if !self.private_declared(name) {
-      self.err(
-        format!("Private name #{name} is not defined."),
-        it.left.span.start,
-      );
+    for s in &it.body.body {
+      self.visit_statement(s);
     }
-    walk::walk_private_in_expression(self, it);
+    self.pop();
   }
-
+  fn visit_switch_statement(&mut self, it: &SwitchStatement<'a>) {
+    self.breakable += 1;
+    self.push(false);
+    walk::walk_switch_statement(self, it);
+    self.pop();
+    self.breakable -= 1;
+  }
+  fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
+    self.in_loop(&it.body, |g| walk::walk_for_statement(g, it));
+  }
+  fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
+    self.hit |= matches!(&it.left, ForStatementLeft::VariableDeclaration(d) if d.declarations.iter().any(|d| d.init.is_some()));
+    self.in_loop(&it.body, |g| walk::walk_for_in_statement(g, it));
+  }
+  fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
+    self.hit |= matches!(&it.left, ForStatementLeft::VariableDeclaration(d) if d.declarations.iter().any(|d| d.init.is_some()));
+    self.in_loop(&it.body, |g| walk::walk_for_of_statement(g, it));
+  }
+  fn visit_while_statement(&mut self, it: &WhileStatement<'a>) {
+    self.in_loop(&it.body, |g| walk::walk_while_statement(g, it));
+  }
+  fn visit_do_while_statement(&mut self, it: &DoWhileStatement<'a>) {
+    self.in_loop(&it.body, |g| walk::walk_do_while_statement(g, it));
+  }
+  fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
+    self.hit |= matches!(it.consequent, Statement::FunctionDeclaration(_))
+      || matches!(it.alternate, Some(Statement::FunctionDeclaration(_)));
+    walk::walk_if_statement(self, it);
+  }
+  fn visit_break_statement(&mut self, it: &BreakStatement<'a>) {
+    self.hit |= it.label.is_some() || self.breakable == 0;
+  }
+  fn visit_continue_statement(&mut self, it: &ContinueStatement<'a>) {
+    self.hit |= it.label.is_some() || self.loops == 0;
+  }
+  fn visit_labeled_statement(&mut self, _: &LabeledStatement<'a>) {
+    self.hit = true;
+  }
+  fn visit_with_statement(&mut self, _: &WithStatement<'a>) {
+    self.hit = true;
+  }
+  fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
+    self.hit |= it.operator == UnaryOperator::Delete
+      && !matches!(
+        it.argument.without_parentheses(),
+        Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_)
+      );
+    walk::walk_unary_expression(self, it);
+  }
   fn visit_numeric_literal(&mut self, it: &NumericLiteral<'a>) {
-    let Some(raw) = it.raw else { return };
-    let b = raw.as_bytes();
-    // `07` and `08` alike (Babel's message for both).
-    if b.len() > 1 && b[0] == b'0' && b[1].is_ascii_digit() {
-      self.err(
-        "Legacy octal literals are not allowed in strict mode.",
-        it.span.start,
-      );
-    }
+    self.hit |= it
+      .raw
+      .is_some_and(|r| r.len() > 1 && r.starts_with('0') && r.as_bytes()[1].is_ascii_digit());
   }
-
   fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
     let Some(raw) = it.raw else { return };
     let b = raw.as_bytes();
-    let Some(mut i) = b.iter().position(|&c| c == b'\\') else {
-      return;
-    };
+    let mut i = memchr::memchr(b'\\', b).unwrap_or(b.len());
     while i + 1 < b.len() {
       if b[i] == b'\\' {
-        let c = b[i + 1];
-        // `\1`..`\9`, or `\0` before a digit.
-        let octal =
-          matches!(c, b'1'..=b'9') || (c == b'0' && b.get(i + 2).is_some_and(u8::is_ascii_digit));
-        if octal {
-          self.err(
-            "The only valid numeric escape in strict mode is '\\0'.",
-            it.span.start + i as u32 + 1,
-          );
+        let d = b[i + 1];
+        if d.is_ascii_digit() && (d != b'0' || b.get(i + 2).is_some_and(u8::is_ascii_digit)) {
+          self.hit = true;
           return;
         }
         i += 2;
@@ -1886,15 +1190,76 @@ impl<'a> Visit<'a> for Scan<'a> {
       }
     }
   }
-
-  fn visit_jsx_attribute_value(&mut self, it: &JSXAttributeValue<'a>) {
-    if let JSXAttributeValue::StringLiteral(_) = it {
-      return;
+  fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+    self.hit |= reserved(&it.name) || it.name == "arguments";
+  }
+  fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+    self.hit |= reserved(&it.name) || (it.name == "arguments" && self.class_depth > 0);
+  }
+  fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+    self.hit |= matches!(it, SimpleAssignmentTarget::AssignmentTargetIdentifier(id) if id.name == "arguments");
+    walk::walk_simple_assignment_target(self, it);
+  }
+  fn visit_assignment_target_property_identifier(
+    &mut self,
+    it: &AssignmentTargetPropertyIdentifier<'a>,
+  ) {
+    self.hit |= it.binding.name == "arguments";
+    walk::walk_assignment_target_property_identifier(self, it);
+  }
+  fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
+    for s in it.specifiers.iter().flatten() {
+      let (local, ty) = match s {
+        ImportDeclarationSpecifier::ImportSpecifier(s) => (&s.local, s.import_kind.is_type()),
+        ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => (&s.local, false),
+        ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => (&s.local, false),
+      };
+      let kind = if ty || it.import_kind.is_type() {
+        TYPE
+      } else {
+        LEX | TYPE
+      };
+      self.declare(local.name.as_str(), kind);
     }
-    walk::walk_jsx_attribute_value(self, it);
+    walk::walk_import_declaration(self, it);
+  }
+  fn visit_export_named_declaration(&mut self, it: &ExportNamedDeclaration<'a>) {
+    if !it.export_kind.is_type() {
+      for s in it.specifiers.iter().filter(|s| !s.export_kind.is_type()) {
+        if let ModuleExportName::IdentifierReference(r) = &s.local {
+          self.exports.push(r.name.as_str());
+        } else {
+          self.hit = true;
+        }
+      }
+    }
+    walk::walk_export_named_declaration(self, it);
+  }
+  fn visit_ts_type_alias_declaration(&mut self, it: &TSTypeAliasDeclaration<'a>) {
+    self.declare(it.id.name.as_str(), TYPE);
+    walk::walk_ts_type_alias_declaration(self, it);
+  }
+  fn visit_ts_interface_declaration(&mut self, it: &TSInterfaceDeclaration<'a>) {
+    self.declare(it.id.name.as_str(), TYPE);
+    walk::walk_ts_interface_declaration(self, it);
+  }
+  fn visit_ts_enum_declaration(&mut self, it: &TSEnumDeclaration<'a>) {
+    self.declare(it.id.name.as_str(), LEX | TYPE);
+    walk::walk_ts_enum_declaration(self, it);
+  }
+  fn visit_ts_namespace_declaration(&mut self, it: &TSNamespaceDeclaration<'a>) {
+    self.declare(it.id.name.as_str(), LEX | TYPE);
+    walk::walk_ts_namespace_declaration(self, it);
+  }
+  fn visit_ts_import_equals_declaration(&mut self, it: &TSImportEqualsDeclaration<'a>) {
+    self.declare(it.id.name.as_str(), LEX | TYPE);
+    walk::walk_ts_import_equals_declaration(self, it);
+  }
+  fn visit_ts_module_block(&mut self, it: &TSModuleBlock<'a>) {
+    self.fn_depth += 1;
+    self.push(true);
+    walk::walk_ts_module_block(self, it);
+    self.pop();
+    self.fn_depth -= 1;
   }
 }
-
-const FN_IN_STATEMENT: &str =
-  "In strict mode code, functions can only be declared at top level or inside a block.";
-const SUPER_CALL: &str = "`super()` is only valid inside a class constructor of a subclass. Maybe a typo in the method name ('constructor') or not extending another class?";

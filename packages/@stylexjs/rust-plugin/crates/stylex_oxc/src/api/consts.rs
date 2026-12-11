@@ -11,12 +11,12 @@ use crate::eval::{Eval, Scope};
 use crate::options::Opts;
 use crate::transform::Cx;
 use crate::value::{Obj, Val};
-use stylex_utils::hash::create_authored_or_hashed_key;
+use stylex_css::utils::hash::create_authored_or_hashed_key;
 
 pub fn stylex_define_consts(consts: &Obj, export_id: &str, opts: &Opts) -> (Obj, Vec<Rule>) {
   let mut rules = vec![];
   for (key, value) in consts {
-    let const_key = create_authored_or_hashed_key(&opts.prefix, export_id, key);
+    let const_key = create_authored_or_hashed_key(&opts.css.class_name_prefix, export_id, key);
     let rule = (
       const_key.clone(),
       Injectable {

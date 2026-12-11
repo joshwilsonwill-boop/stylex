@@ -10,8 +10,8 @@ use crate::eval::{Eval, Scope};
 use crate::options::Opts;
 use crate::transform::Cx;
 use crate::value::{Obj, Val, js_string};
-use stylex_utils::hash::create_hash;
-use stylex_utils::string::dashify;
+use stylex_css::utils::hash::create_hash;
+use stylex_css::utils::string::dashify;
 
 pub fn stylex_view_transition_class(styles: &Obj, opts: &Opts) -> Res<(String, Injectable)> {
   let mut strings: IndexMap<String, String> = IndexMap::default();
@@ -21,12 +21,12 @@ pub fn stylex_view_transition_class(styles: &Obj, opts: &Opts) -> Res<(String, I
     let style = match style {
       Val::Obj(o) => o,
       Val::Str(s) => {
-        chars = stylex_utils::lone::units(s)
+        chars = stylex_css::utils::lone::units(s)
           .enumerate()
           .map(|(i, u)| {
             (
               i.to_string(),
-              Val::Str(stylex_utils::lone::from_units(&[u])),
+              Val::Str(stylex_css::utils::lone::from_units(&[u])),
             )
           })
           .collect();
@@ -43,7 +43,7 @@ pub fn stylex_view_transition_class(styles: &Obj, opts: &Opts) -> Res<(String, I
     strings.insert(format!("::view-transition-{}", dashify(k)), s);
   }
   let joined: String = strings.iter().map(|(k, v)| format!("{k}:{v};")).collect();
-  let class = format!("{}{}", opts.prefix, create_hash(&joined));
+  let class = format!("{}{}", opts.css.class_name_prefix, create_hash(&joined));
   let ltr: String = strings
     .iter()
     .map(|(k, v)| format!("{k}(*.{class}){{{v}}}"))

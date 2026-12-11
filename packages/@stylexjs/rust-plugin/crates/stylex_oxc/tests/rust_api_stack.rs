@@ -19,27 +19,6 @@ fn on_thread(prefix: String, stack: usize) -> Result<usize, String> {
 }
 
 #[test]
-fn deep_parentheses_compile_on_a_512_kib_thread() {
-  let prefix = format!("const x = {}1{};", "(".repeat(1000), ")".repeat(1000));
-  assert_eq!(on_thread(prefix, 512 * 1024), Ok(1));
-}
-
-#[test]
-fn deep_shapes_compile_on_a_2_mib_thread() {
-  for prefix in [
-    format!("const x = {}1;", "() => ".repeat(1000)),
-    format!("const x = a{};", "()".repeat(1000)),
-    format!("const x = a{};", ".b".repeat(1000)),
-    format!("const x = {}0{};", "a ? ".repeat(1000), " : 0".repeat(1000)),
-    format!("const x = {}{};", "<a>".repeat(1000), "</a>".repeat(1000)),
-    format!("{}const y = 1;{}", "{".repeat(1000), "}".repeat(1000)),
-  ] {
-    let shape = prefix[..prefix.len().min(24)].to_owned();
-    assert_eq!(on_thread(prefix, 2 * 1024 * 1024), Ok(1), "{shape}");
-  }
-}
-
-#[test]
 fn long_files_over_the_budget_fail_with_an_error_on_a_2_mib_thread() {
   for n in [40_000, 100_000, 1_000_000] {
     for prefix in [

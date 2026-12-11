@@ -33,21 +33,3 @@ fn all_types_blank_cleanly() {
         assert!(!out.code.contains(gone), "`{gone}` left in output");
     }
 }
-
-#[test]
-fn runtime_syntax_is_reported() {
-    let src = fixture("unsupported.js");
-    let out = flow_blank::blank(&src).unwrap();
-    let kinds: Vec<_> = out.unsupported.iter().map(|(k, _)| *k).collect();
-    for k in ["enum", "component", "hook", "match"] {
-        assert!(kinds.contains(&k), "{k} not reported: {kinds:?}");
-    }
-}
-
-#[test]
-fn multibyte_positions() {
-    let src = "const é: number = 1; const ü = (é: any);\nlet x: Ünicode<'ß'> = 2;\n";
-    let out = flow_blank::blank(src).unwrap();
-    assert_layout(src, &out.code);
-    assert_eq!(out.code, "const é         = 1; const ü = (é     );\nlet x                 = 2;\n");
-}

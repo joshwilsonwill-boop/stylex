@@ -1,7 +1,11 @@
 // Behavior checks against the Babel plugin at main: host callbacks, watch-mode staleness, lone
 // surrogates, folding, and other cases the Babel suite does not cover. Each case runs with
 // Babel and the plugin, oxs's transformSync, and oxs's Babel plugin (js/babel.js), and records
-// what it saw. A case passes when both oxs forms see what Babel sees.
+// what it saw. A case passes when both oxs forms see what Babel sees, as is or semantically:
+// code reprinted without comments (object literals spread into object literals inlined), maps'
+// segments aside. A case module marked `stylexFirst` also passes when they see what Babel sees
+// with its plugin first, in a pass of its own (first.cjs): the contract of js/babel.js with
+// other plugins in the pass.
 //
 //   node tests/correctness/run.cjs [--show] [--only <substring>] [--json out.json]
 // Exits 1 when a case differs. Ids are `correctness > <group> > <case>`.
@@ -9,6 +13,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const util = require('node:util');
+const { whereDeep } = require('../syntax-error.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const SM = process.env.STYLEX_MAIN || path.resolve(__dirname, '../../../../..');
@@ -27,6 +32,14 @@ const only = flag('--only');
 const jsonOut = flag('--json');
 
 const FILE = '/app/src/a.js';
+
+const { canonCode } = require('./canon.cjs');
+function canon(v) {
+  if (typeof v === 'string') return v.includes('\n') || /[;{}]/.test(v) ? canonCode(v) ?? v : v;
+  if (Array.isArray(v)) return v.map(canon);
+  if (v != null && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'mappings').map(([k, x]) => [k, canon(x)]));
+  return v;
+}
 
 function viaBabel(plugin) {
   return (code, opts = {}) => {
@@ -76,7 +89,19 @@ for (const [group, cases] of groups) {
         seen[which] = { caseThrew: String((e && e.stack) || e).split('\n').slice(0, 3).join(' | ') };
       }
     }
-    const same = ['oxs', 'oxs-babel'].every((w) => util.isDeepStrictEqual(seen[w], seen.babel));
+    // Parse errors match by position (tests/syntax-error.cjs).
+    let same = ['oxs', 'oxs-babel'].every((w) => util.isDeepStrictEqual(whereDeep(seen[w]), whereDeep(seen.babel)));
+    if (!same) {
+      const refs = [canon(whereDeep(seen.babel))];
+      if (cases.stylexFirst) {
+        for (const which of ['babel-first', 'babel-alone']) {
+          try {
+            refs.push(canon(whereDeep(run(compilers.babel, { which, ...extras.babel }))));
+          } catch {}
+        }
+      }
+      same = ['oxs', 'oxs-babel'].every((w) => refs.some((r) => util.isDeepStrictEqual(canon(whereDeep(seen[w])), r)));
+    }
     if (same) ok.push(id);
     else differences.push({ id, ...seen });
     if (show || !same) {

@@ -75,8 +75,8 @@ fn evaluator_matches_babel() {
         });
         if let Some(full) = want.get("full").and_then(Value::as_str) {
           // The location is in the message and its code frame.
-          (m != full).then(|| format!("error {m:?}, Babel says {full:?}"))
-        } else if m != msg {
+          (place(m) != place(full)).then(|| format!("error {m:?}, Babel says {full:?}"))
+        } else if place(m) != place(msg) {
           Some(format!("error {m:?}, Babel says {msg:?}"))
         } else if want_loc.is_some() && loc != want_loc {
           Some(format!("error at {loc:?}, Babel points at {want_loc:?}"))
@@ -108,4 +108,31 @@ fn evaluator_matches_babel() {
     failed.len(),
     failed.join("\n")
   );
+}
+
+/// A parse error's words are the parser's, not StyleX's: two match when they point at the same
+/// place. Keeps the `unknown: ` prefix, the `(line:column)` and the code frame (tests/syntax-error.cjs).
+fn place(m: &str) -> String {
+  let (first, rest) = m.split_once('\n').map_or((m, None), |(f, r)| (f, Some(r)));
+  let Some((head, pos)) = first.rsplit_once(" (") else {
+    return m.to_string();
+  };
+  let numbers = pos.strip_suffix(')').is_some_and(|p| {
+    p.split(':').count() == 2
+      && p
+        .split(':')
+        .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+  });
+  if !numbers {
+    return m.to_string();
+  }
+  let prefix = if head.starts_with("unknown: ") {
+    "unknown: "
+  } else {
+    ""
+  };
+  format!(
+    "{prefix}({pos}{}",
+    rest.map(|r| format!("\n{r}")).unwrap_or_default()
+  )
 }

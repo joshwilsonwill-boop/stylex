@@ -14,28 +14,14 @@ use crate::imports::BindKind;
 use crate::options::{ImportSource, Opts};
 use crate::transform::Pass2;
 use crate::value::{Obj, Val, js_string, to_js};
-use stylex_utils::number::to_js_string;
+use stylex_css::utils::number::to_js_string;
 
-/// See `Opts::jsx_fold_marker`. `make_expression` output is parenthesized, so this is a call.
-const JSX_FOLD_MARKER: &str = "__oxs_folded_props__";
-
-/// The marker call, `__oxs_folded_props__.stylex.props(value)`: js/babel.js drops the marker
-/// from the callee, so other plugins meet the call Babel's plugin leaves until Program exit
-/// (preset-env names temporaries after it). A callee that is not a plain name chain keeps the
-/// bare marker.
-fn fold_marker(callee: &str, value: &str) -> String {
-  let callee = callee.trim();
-  let plain = !callee.is_empty()
-    && callee.split('.').all(|p| {
-      !p.is_empty()
-        && p
-          .bytes()
-          .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
-    });
-  if plain {
-    format!("{JSX_FOLD_MARKER}.{callee}({value})")
-  } else {
-    format!("{JSX_FOLD_MARKER}({value})")
+/// A folded props() value as a JSX attribute: Babel's plugin keeps a string and writes
+/// `String(node)` for anything else, which is `[object Object]` (an inline `style` object).
+fn attr_text(v: &Val) -> String {
+  match v {
+    Val::Str(s) => s.clone(),
+    _ => "[object Object]".to_string(),
   }
 }
 
@@ -82,12 +68,6 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
             self.error = Some(err);
             return true;
           },
-          Ok(Ok(args)) if self.cx.opts.jsx_fold_marker => {
-            format!(
-              "{{...{}}}",
-              fold_marker(&format!("{ns}.props"), &make_expression("props", &args))
-            )
-          },
           Ok(Ok(args)) => {
             if args.iter().all(|a| matches!(a, Arg::Style(_))) {
               let styles: Vec<Option<&Val>> = args
@@ -105,12 +85,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
                 Val::Obj(o) if o.is_empty() => "{...{}}".to_string(),
                 Val::Obj(o) => o
                   .iter()
-                  .map(|(k, v)| {
-                    format!(
-                      "{k}={}",
-                      crate::emit::jsx_attr(&v.to_js_string().unwrap_or_default())
-                    )
-                  })
+                  .map(|(k, v)| format!("{k}={}", crate::emit::jsx_attr(&attr_text(v))))
                   .collect::<Vec<_>>()
                   .join(" "),
                 _ => String::new(),
@@ -184,16 +159,6 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       let kind = kind.to_string();
       match self.resolve_args(c) {
         Err(e) => self.error = Some(e),
-        Ok(Ok(args)) if self.cx.opts.jsx_fold_marker => {
-          // Only the call: comments inside the braces stay, as Babel replaces the argument.
-          // The marker wraps the whole folded expression (a conditional is an indexed object).
-          let text = fold_marker(
-            self.text(c.callee.span()),
-            &self.keep_inner_comments(c, make_expression(&kind, &args)),
-          );
-          self.cx.edits.replace(c.span, text);
-          return true;
-        },
         Ok(Ok(args)) if args.iter().all(|a| matches!(a, Arg::Style(_))) => {
           let styles: Vec<Option<&Val>> = args
             .iter()
@@ -210,12 +175,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           {
             let attrs: Vec<String> = o
               .iter()
-              .map(|(k, v)| {
-                format!(
-                  "{k}={}",
-                  crate::emit::jsx_attr(&v.to_js_string().unwrap_or_default())
-                )
-              })
+              .map(|(k, v)| format!("{k}={}", crate::emit::jsx_attr(&attr_text(v))))
               .collect();
             self.cx.edits.replace(it.span, attrs.join(" "));
             return true;
@@ -225,15 +185,6 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       }
     }
     false
-  }
-
-  /// Whether `pos` lies in a node Babel's plugin sees as a position-less clone.
-  fn unpositioned(&self, pos: u32) -> bool {
-    self
-      .cx
-      .unpositioned
-      .iter()
-      .any(|&(s, e)| s <= pos && pos < e)
   }
 
   /// A call with no arguments keeps the comments between its parentheses (Babel's
@@ -275,13 +226,6 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         Err(e) => self.error = Some(e),
         Ok(Ok(args)) => {
           let text = self.keep_inner_comments(c, make_expression(&kind, &args));
-          // React Compiler in Babel's pass memoizes the call Babel folds only at Program exit,
-          // so the adapter folds it then too (`js/babel.js`, Opts::fold_marker_all).
-          let text = if self.cx.opts.fold_marker_all {
-            fold_marker(self.text(c.callee.span()), &text)
-          } else {
-            text
-          };
           self.cx.edits.replace(c.span, text);
           return true;
         },
@@ -339,6 +283,11 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     &self.cx.code[span.start as usize..span.end as usize]
   }
 
+  /// The text of `span`, marked as source text the replacement reuses (`emit::reused_text`).
+  fn reused(&self, span: Span) -> String {
+    crate::emit::reused_text(self.cx.code, span.start as usize, span.end as usize)
+  }
+
   /// `transformStyleXMerge`'s argument loop for legacy `stylex(...)` calls: no array
   /// flattening, only member, conditional and `&&` arguments, stopping at the first bail.
   pub(crate) fn resolve_merge_args(
@@ -362,7 +311,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           ) {
             (Some(p), Some(f)) => {
               conditional += 1;
-              Some(Arg::Cond(self.text(ce.test.span()).to_string(), p, f))
+              Some(Arg::Cond(self.reused(ce.test.span()), p, f))
             },
             _ => None,
           }
@@ -376,7 +325,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           ) {
             (None, Some(r)) => {
               conditional += 1;
-              Some(Arg::Cond(self.text(le.left.span()).to_string(), r, None))
+              Some(Arg::Cond(self.reused(le.left.span()), r, None))
             },
             _ => None,
           }
@@ -482,7 +431,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     }
     // Anything else goes through `evaluate`, which deopts on a binding used before its
     // declaration.
-    if used_before_declaration(self.scope, e) && !self.unpositioned(e.span().start) {
+    if used_before_declaration(self.scope, e) {
       return Ok(None);
     }
     let mut ev = Eval::new(self.scope, self.cx.opts);
@@ -587,7 +536,6 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
         keep: &mut self.keep,
         non_null: &mut non_null,
         past_bail: bail_index.is_some_and(|b| index > b),
-        unpositioned: &self.cx.unpositioned,
       };
       // Babel handles a member argument directly and traverses any other argument.
       match e.without_parentheses().as_member_expression() {
@@ -662,7 +610,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           return Ok(None);
         };
         *conditional += 1;
-        Arg::Cond(self.text(ce.test.span()).to_string(), p, f)
+        Arg::Cond(self.reused(ce.test.span()), p, f)
       },
       Expression::LogicalExpression(le) => {
         if le.operator != oxc_syntax::operator::LogicalOperator::And
@@ -674,7 +622,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
           return Ok(None);
         };
         *conditional += 1;
-        Arg::Cond(self.text(le.left.span()).to_string(), r, None)
+        Arg::Cond(self.reused(le.left.span()), r, None)
       },
       Expression::ObjectExpression(_)
       | Expression::Identifier(_)
@@ -811,6 +759,27 @@ pub(crate) fn flatten_styles<'v>(v: &'v Val, out: &mut Vec<&'v Obj>) {
   }
 }
 
+/// A folded result as Babel prints it (`convertObjectToAST`): an array, such as an inline style
+/// value a dynamic style passed through, becomes an object keyed by index.
+fn as_object_literal(v: Val) -> Val {
+  match v {
+    Val::Arr(a) => Val::Obj(
+      a.iter()
+        .enumerate()
+        .map(|(i, e)| (i.to_string(), as_object_literal(e.clone())))
+        .collect::<crate::value::Obj>()
+        .into(),
+    ),
+    Val::Obj(o) => Val::Obj(
+      o.iter()
+        .map(|(k, e)| (k.clone(), as_object_literal(e.clone())))
+        .collect::<crate::value::Obj>()
+        .into(),
+    ),
+    v => v,
+  }
+}
+
 pub(crate) fn props_val(kind: &str, styles: &[Option<&Val>]) -> Val {
   let mut s: Vec<&Obj> = vec![];
   for v in styles.iter().flatten() {
@@ -892,7 +861,7 @@ pub(crate) fn make_expression(kind: &str, args: &[Arg]) -> String {
         }
       })
       .collect();
-    let v = props_val(kind, &styles);
+    let v = as_object_literal(props_val(kind, &styles));
     s.push('(');
     to_js(&v, &mut s);
     s.push(')');
@@ -919,7 +888,7 @@ pub(crate) fn make_expression(kind: &str, args: &[Arg]) -> String {
       s.push(',');
     }
     s.push_str(&format!("\n{key}: "));
-    to_js(&props_val(kind, &styles), &mut s);
+    to_js(&as_object_literal(props_val(kind, &styles)), &mut s);
   }
   s.push_str("\n})[");
   for (i, t) in tests.iter().enumerate() {
@@ -940,7 +909,6 @@ pub(crate) struct BailCollector<'k, 's, 'p, 'a> {
   keep: &'k mut HashMap<String, Keep>,
   non_null: &'k mut Option<Vec<String>>,
   past_bail: bool,
-  unpositioned: &'k [(u32, u32)],
 }
 
 impl<'k, 's, 'p, 'a> Visit<'a> for BailCollector<'k, 's, 'p, 'a> {
@@ -1047,19 +1015,11 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       },
       _ => None,
     };
-    // A position-less clone in Babel skips the used-before-declaration checks.
-    let positionless = self
-      .unpositioned
-      .iter()
-      .any(|&(s, e)| s <= it.span().start && it.span().start < e);
     // Babel cannot evaluate a dynamic namespace (`styles.fn`) here, nor a styles object read
     // before its declaration (`USED_BEFORE_DECLARATION`).
     if let Some(o) = &obj
       && let Some(sv) = self.style_vars.get(o.as_str())
-      && ((it.span().start < sv.call.end && !positionless)
-        // The arrow functions transform turned the dynamic styles into function expressions,
-        // which Babel's evaluate cannot read, by the time its props() runs.
-        || (self.opts.arrows_transformed && !sv.created.dyn_text.is_empty())
+      && (it.span().start < sv.call.end
         || prop
           .as_ref()
           .or(evaluated_key.as_ref())
@@ -1068,7 +1028,6 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       *self.non_null = None;
     }
     if let Expression::Identifier(o) = it.object()
-      && !positionless
       && self
         .scope
         .consts
@@ -1082,18 +1041,37 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       Some(nn) => {
         let mut ev = Eval::new(self.scope, self.opts);
         ev.disable_imports = true;
-        ev.positionless = positionless;
-        match ev.eval_member(it) {
-          Ok(Some(Val::Obj(o))) => {
+        // Babel adds `Object.keys(value)` with a non-null value, for any value it evaluates
+        // that is not null or undefined (`ITEMS.length` adds nothing).
+        let keys: Option<Vec<String>> = match ev.eval_member(it) {
+          Ok(Some(Val::Obj(o))) => Some(
+            o.iter()
+              .filter(|(_, v)| **v != Val::Null)
+              .map(|(k, _)| k.clone())
+              .collect(),
+          ),
+          Ok(Some(Val::Arr(a))) => Some(
+            a.iter()
+              .enumerate()
+              .filter(|(_, v)| **v != Val::Null)
+              .map(|(i, _)| i.to_string())
+              .collect(),
+          ),
+          Ok(Some(Val::Str(t))) => Some(
+            (0..t.encode_utf16().count())
+              .map(|i| i.to_string())
+              .collect(),
+          ),
+          Ok(Some(Val::Bool(_) | Val::Num(_) | Val::JsFn(_) | Val::Closure(..))) => Some(vec![]),
+          _ => None,
+        };
+        match keys {
+          Some(keys) => {
             let before = nn.clone();
-            nn.extend(
-              o.iter()
-                .filter(|(_, v)| **v != Val::Null)
-                .map(|(k, _)| k.clone()),
-            );
+            nn.extend(keys);
             Some(before)
           },
-          _ => {
+          None => {
             *self.non_null = None;
             None
           },

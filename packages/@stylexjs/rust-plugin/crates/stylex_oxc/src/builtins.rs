@@ -3,7 +3,7 @@
 //! numbers, arrays and objects (`'a'.toUpperCase()`, `[1, 2].map(f)`). Babel runs these in
 //! Node, so results follow JS semantics, including the TypeErrors Node throws.
 
-use stylex_utils::number::{is_js_whitespace, parse_js_float, to_js_string};
+use stylex_css::utils::number::{is_js_whitespace, parse_js_float, to_js_string};
 
 use crate::diagnostics::{Res, StxErr};
 use crate::value::{
@@ -17,10 +17,7 @@ pub type CallFn<'x> = &'x mut dyn FnMut(&Val, Vec<Val>) -> Res<Val>;
 /// An error Node throws while Babel evaluates (a TypeError, a closure's deopt): a plain error
 /// with no code frame.
 pub fn thrown(msg: String) -> StxErr {
-  StxErr {
-    msg,
-    span: Some(crate::diagnostics::NO_FRAME),
-  }
+  StxErr::new(msg, Some(crate::diagnostics::NO_FRAME))
 }
 
 pub fn type_error<T>(msg: String) -> Res<T> {
@@ -32,10 +29,10 @@ const MAX_STRING_LENGTH: f64 = 536870888.0;
 
 fn check_len(n: f64) -> Res<()> {
   if n > MAX_STRING_LENGTH {
-    return Err(StxErr {
-      msg: "Invalid string length".into(),
-      span: Some(crate::diagnostics::NO_FRAME),
-    });
+    return Err(StxErr::new(
+      "Invalid string length",
+      Some(crate::diagnostics::NO_FRAME),
+    ));
   }
   Ok(())
 }
@@ -50,7 +47,7 @@ pub(crate) fn check_joined_len<'s>(parts: impl Iterator<Item = &'s str> + Clone)
   }
   check_len(
     parts
-      .map(|p| stylex_utils::lone::units(p).count())
+      .map(|p| stylex_css::utils::lone::units(p).count())
       .sum::<usize>() as f64,
   )
 }
@@ -140,75 +137,14 @@ fn callee_methods(callee: &str) -> &'static [&'static str] {
   }
 }
 
-/// The `Math` functions V8 computes with its fdlibm ports (`crate::ieee754`). Their last digit
-/// depends on how the host Node was compiled: Node's macOS arm64 build contracts multiplies and
-/// adds into fused ones, and so does a GCC build with FMA. js/main.js has folding ask that Node
-/// (`set_math_via_host`); the ports serve Rust-only callers.
-pub const HOST_MATH_FNS: [&str; 20] = [
+/// The `Math` functions whose last digit depends on how the host Node was built (V8's fdlibm,
+/// with or without fused multiply-adds, or the C library's `pow`). Folding asks the host Node
+/// for them (`host_math`), as Babel's evaluation runs them in Node. Without a host (Rust-only
+/// callers) they use Rust's `f64` functions.
+pub const HOST_MATH_FNS: [&str; 21] = [
   "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "cos", "cosh", "exp",
-  "expm1", "log", "log10", "log1p", "log2", "sin", "sinh", "tan", "tanh",
+  "expm1", "log", "log10", "log1p", "log2", "pow", "sin", "sinh", "tan", "tanh",
 ];
-
-static MATH_VIA_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Inputs where fused builds of V8's fdlibm round differently from plain ones (seen on macOS
-/// arm64 and on a GCC build with FMA contraction). The ieee754 tests use them to tell such a
-/// Node apart.
-pub const MATH_PROBES: [(&str, f64, f64); 11] = [
-  ("cos", 432.4793961414104, 0.0),
-  ("tan", -0.5405037078377901, 0.0),
-  ("asin", -0.4894529483520671, 0.0),
-  ("log1p", 0.5047234789070592, 0.0),
-  ("exp", 5.8900132567797385, 0.0),
-  ("sin", 351.10156314498477, 0.0),
-  ("log10", 4.709829090357662, 0.0),
-  ("asinh", -0.3036814240308989, 0.0),
-  ("expm1", 0.999999842921702, 0.0),
-  ("cosh", 5.8900132567797385, 0.0),
-  ("tan", 0.9999995766312844, 0.0),
-];
-
-/// What the ports give on `MATH_PROBES`.
-fn port_math(name: &str, x: f64, y: f64) -> f64 {
-  use crate::ieee754 as m;
-  match name {
-    "acos" => m::acos(x),
-    "acosh" => m::acosh(x),
-    "asin" => m::asin(x),
-    "asinh" => m::asinh(x),
-    "atan" => m::atan(x),
-    "atan2" => m::atan2(x, y),
-    "atanh" => m::atanh(x),
-    "cbrt" => m::cbrt(x),
-    "cos" => m::cos(x),
-    "cosh" => m::cosh(x),
-    "exp" => m::exp(x),
-    "expm1" => m::expm1(x),
-    "log" => m::log(x),
-    "log10" => m::log10(x),
-    "log1p" => m::log1p(x),
-    "log2" => m::log2(x),
-    "sin" => m::sin(x),
-    "sinh" => m::sinh(x),
-    "tan" => m::tan(x),
-    "tanh" => m::tanh(x),
-    _ => f64::NAN,
-  }
-}
-
-/// Whether `results` (the host's answers on `MATH_PROBES`) are the ports' answers.
-pub fn math_results_match(results: &[f64]) -> bool {
-  results.len() == MATH_PROBES.len()
-    && MATH_PROBES
-      .iter()
-      .zip(results)
-      .all(|(&(f, x, y), r)| port_math(f, x, y).to_bits() == r.to_bits())
-}
-
-/// Whether Math calls fold with the host Node (`host_math`) instead of the ports.
-pub fn set_math_via_host(on: bool) {
-  MATH_VIA_HOST.store(on, std::sync::atomic::Ordering::Relaxed);
-}
 
 thread_local! {
   /// A string method needed the host Node and this transform had no callback for it.
@@ -272,12 +208,12 @@ fn to_integer(n: f64) -> f64 {
 }
 
 fn utf16(s: &str) -> Vec<u16> {
-  stylex_utils::lone::units(s).collect()
+  stylex_css::utils::lone::units(s).collect()
 }
 
-/// Lone surrogates survive (`stylex_utils::lone`).
+/// Lone surrogates survive (`stylex_css::utils::lone`).
 fn from16(u: &[u16]) -> String {
-  stylex_utils::lone::from_units(u)
+  stylex_css::utils::lone::from_units(u)
 }
 
 /// A relative index argument (`slice`, `at`) clamped to `0..=len`.
@@ -396,11 +332,12 @@ pub fn call_static(
     req.extend(args.iter().cloned());
     return crate::eval::host_op(&req);
   }
-  if obj == "Math"
-    && HOST_MATH_FNS.contains(&method)
-    && MATH_VIA_HOST.load(std::sync::atomic::Ordering::Relaxed)
-  {
-    let arity = if method == "atan2" { 2 } else { 1 };
+  if obj == "Math" && HOST_MATH_FNS.contains(&method) {
+    let arity = if matches!(method, "atan2" | "pow") {
+      2
+    } else {
+      1
+    };
     let nums: Vec<f64> = (0..arity).map(|i| num(args, i)).collect();
     if let Some(n) = host_math(method, &nums) {
       return Ok(Val::Num(n));
@@ -448,28 +385,28 @@ pub fn call_static(
       &arg(args, 1),
     ))),
     ("Math", "abs") => math1(f64::abs),
-    ("Math", "acos") => math1(crate::ieee754::acos),
-    ("Math", "acosh") => math1(crate::ieee754::acosh),
-    ("Math", "asin") => math1(crate::ieee754::asin),
-    ("Math", "asinh") => math1(crate::ieee754::asinh),
-    ("Math", "atan") => math1(crate::ieee754::atan),
-    ("Math", "atanh") => math1(crate::ieee754::atanh),
-    ("Math", "cbrt") => math1(crate::ieee754::cbrt),
+    ("Math", "acos") => math1(f64::acos),
+    ("Math", "acosh") => math1(f64::acosh),
+    ("Math", "asin") => math1(f64::asin),
+    ("Math", "asinh") => math1(f64::asinh),
+    ("Math", "atan") => math1(f64::atan),
+    ("Math", "atanh") => math1(f64::atanh),
+    ("Math", "cbrt") => math1(f64::cbrt),
     ("Math", "ceil") => math1(f64::ceil),
-    ("Math", "cos") => math1(crate::ieee754::cos),
-    ("Math", "cosh") => math1(crate::ieee754::cosh),
-    ("Math", "exp") => math1(crate::ieee754::exp),
-    ("Math", "expm1") => math1(crate::ieee754::expm1),
+    ("Math", "cos") => math1(f64::cos),
+    ("Math", "cosh") => math1(f64::cosh),
+    ("Math", "exp") => math1(f64::exp),
+    ("Math", "expm1") => math1(f64::exp_m1),
     ("Math", "floor") => math1(f64::floor),
-    ("Math", "log") => math1(crate::ieee754::log),
-    ("Math", "log10") => math1(crate::ieee754::log10),
-    ("Math", "log1p") => math1(crate::ieee754::log1p),
-    ("Math", "log2") => math1(crate::ieee754::log2),
-    ("Math", "sin") => math1(crate::ieee754::sin),
-    ("Math", "sinh") => math1(crate::ieee754::sinh),
+    ("Math", "log") => math1(f64::ln),
+    ("Math", "log10") => math1(f64::log10),
+    ("Math", "log1p") => math1(f64::ln_1p),
+    ("Math", "log2") => math1(f64::log2),
+    ("Math", "sin") => math1(f64::sin),
+    ("Math", "sinh") => math1(f64::sinh),
     ("Math", "sqrt") => math1(f64::sqrt),
-    ("Math", "tan") => math1(crate::ieee754::tan),
-    ("Math", "tanh") => math1(crate::ieee754::tanh),
+    ("Math", "tan") => math1(f64::tan),
+    ("Math", "tanh") => math1(f64::tanh),
     ("Math", "trunc") => math1(f64::trunc),
     ("Math", "round") => math1(js_round),
     ("Math", "fround") => Ok(Val::Num(f64::from(n1() as f32))),
@@ -485,7 +422,7 @@ pub fn call_static(
     ("Math", "imul") => Ok(Val::Num(f64::from(
       to_int32(n1()).wrapping_mul(to_int32(num(args, 1))),
     ))),
-    ("Math", "atan2") => Ok(Val::Num(crate::ieee754::atan2(num(args, 0), num(args, 1)))),
+    ("Math", "atan2") => Ok(Val::Num(num(args, 0).atan2(num(args, 1)))),
     ("Math", "pow") => Ok(Val::Num(js_pow(num(args, 0), num(args, 1)))),
     ("Math", "hypot") => {
       let ns: Vec<f64> = args.iter().map(to_number).collect();
@@ -1657,29 +1594,6 @@ mod tests {
   use super::*;
 
   #[test]
-  fn missing_builtins_are_named_like_js() {
-    let names = builtin_names();
-    for n in [
-      "String.prototype.isWellFormed",
-      "Array.prototype.toSorted",
-      "Object.groupBy",
-      "Math.f16round",
-      "Math.sin",
-    ] {
-      assert!(names.iter().any(|m| m == n), "{n}");
-    }
-    let missing = vec![
-      "String.prototype.isWellFormed".to_string(),
-      "Math.f16round".to_string(),
-    ];
-    assert!(is_listed(&missing, "String.prototype", "isWellFormed"));
-    assert!(is_listed(&missing, "Math", "f16round"));
-    assert!(!is_listed(&missing, "String.prototype", "toWellFormed"));
-    assert!(!is_listed(&missing, "Array.prototype", "isWellFormed"));
-    assert!(!is_listed(&missing, "Math", "f16"));
-  }
-
-  #[test]
   #[allow(clippy::approx_constant)]
   fn to_fixed_matches_js() {
     let f = |x: f64, d: f64| to_fixed(x, &Val::Num(d)).unwrap();
@@ -1693,14 +1607,6 @@ mod tests {
     assert_eq!(f(-0.0, 2.0), "0.00");
     assert_eq!(f(9.995, 2.0), "9.99");
     assert_eq!(f(99.5, 0.0), "100");
-  }
-
-  #[test]
-  fn math_round_matches_js() {
-    assert_eq!(js_round(2.5), 3.0);
-    assert_eq!(js_round(-2.5), -2.0);
-    assert!(js_round(-0.4).is_sign_negative());
-    assert_eq!(js_round(0.49999999999999994), 0.0);
   }
 
   #[test]

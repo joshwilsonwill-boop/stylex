@@ -6,9 +6,9 @@
 //! guard runs after the unclosed-function/string rejections so both compilers report the same
 //! fault first.
 
-use postcss_value_parser::{ValueParser, stringify};
-use stylex_macros::stylex_panic;
-use stylex_structures::stylex_state_options::StyleXStateOptions;
+use crate::postcss_value_parser::{ValueParser, stringify};
+use crate::structures::stylex_state_options::StyleXStateOptions;
+use crate::stylex_panic;
 
 use crate::css::normalizers::{
   convert_camel_case_values::convert_camel_cased_values, detect_unclosed_fns::detect_unclosed_fns,

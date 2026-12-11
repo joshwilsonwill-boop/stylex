@@ -17,20 +17,6 @@ fn test_validate_pseudo_selector_sequential_attribute_selectors() {
   assert!(result.is_ok());
 }
 
-// --- ancestor additional tests ---
-
-// --- descendant additional tests ---
-
-// --- sibling_before additional tests ---
-
-// --- sibling_after additional tests ---
-
-// --- any_sibling additional tests ---
-
-// --- from_proxy / from_stylex_style ---
-
-// --- get_default_marker_class_name indirect tests ---
-
 // --- Validate attribute selectors with functions ---
 
 #[test]
@@ -38,8 +24,6 @@ fn ancestor_with_attribute_value_selector() {
   let result = ancestor("[data-theme='dark']", None).unwrap();
   assert_eq!(result, ":where(.x-default-marker[data-theme='dark'] *)");
 }
-
-// --- Validate invalid attribute selectors with functions ---
 
 // --- is_valid_attribute_selector edge cases ---
 
@@ -52,8 +36,6 @@ fn is_valid_attribute_selector_empty() {
 fn is_valid_attribute_selector_close_bracket_mid_string() {
   assert!(!is_valid_attribute_selector("[a]b]"));
 }
-
-// --- Additional pseudo selectors ---
 
 // --- custom marker resolution ---
 

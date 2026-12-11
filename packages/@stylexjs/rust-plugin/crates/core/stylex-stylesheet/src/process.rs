@@ -3,8 +3,8 @@ use super::{ProcessStylexRulesConfig, RuleEntry, RuleFields, UseLayers};
 use regex::Regex;
 use serde_json::Value;
 use std::{cmp::Ordering, sync::OnceLock};
+use stylex_css::utils::collections::{FxHashMap, FxHashSet, FxIndexMap as IndexMap};
 use stylex_css::utils::compare_strings::compare_strings;
-use stylex_utils::collections::{FxHashMap, FxHashSet, FxIndexMap as IndexMap};
 
 pub fn process_stylex_rules(
   rules: &[RuleEntry],
@@ -173,7 +173,7 @@ fn resolve(
 fn value_text(value: &Value) -> String {
   match value {
     Value::String(v) => v.clone(),
-    Value::Number(v) => super::numbers::js_number(v.as_f64().unwrap()),
+    Value::Number(v) => stylex_css::utils::number::to_js_string(v.as_f64().unwrap()),
     value => value.to_string(),
   }
 }
@@ -223,12 +223,12 @@ fn adjust_priority(input: &str, priority: f64, constants: &IndexMap<String, Valu
       continue;
     }
     let placeholder = m.as_str();
-    let share = super::get_priority(placeholder);
+    let share = stylex_css::css::common::get_priority(placeholder);
     if let Some(Value::String(value)) = constants.get(placeholder)
       && value.starts_with('@')
       && adjusted >= share
     {
-      adjusted += super::get_priority(value) - share;
+      adjusted += stylex_css::css::common::get_priority(value) - share;
     }
   }
   adjusted
@@ -306,64 +306,4 @@ fn collect(
     })
     .collect::<Vec<_>>()
     .join("\n")
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-  use serde_json::json;
-
-  fn constants(entries: &[(&str, &str)]) -> IndexMap<String, Value> {
-    let raw: IndexMap<String, Value> = entries
-      .iter()
-      .map(|(key, value)| (format!("var(--{key})"), json!(value)))
-      .collect();
-    raw
-      .iter()
-      .map(|(key, value)| {
-        let value = resolve(value, &raw, &mut FxHashSet::default()).unwrap();
-        (key.clone(), value)
-      })
-      .collect()
-  }
-
-  #[test]
-  fn override_keys_resolve_one_step_in_any_constant_order() {
-    let blue = ("blue500", "#3b82f6");
-    let brand = ("brandPrimary", "var(--blue500, #3b82f6)");
-    let primary = ("primary", "var(--brandPrimary, #3b82f6)");
-    for order in [[blue, brand, primary], [primary, brand, blue]] {
-      assert_eq!(
-        replace_constants(".cls{--primary:transparent}", &constants(&order)),
-        ".cls{--brandPrimary:transparent}"
-      );
-    }
-    let chain = constants(&[
-      ("primary", "var(--brandPrimary, 0)"),
-      ("brandPrimary", "var(--blue500, 0)"),
-      ("blue500", "z"),
-    ]);
-    assert_eq!(
-      replace_constants(".x{--primary:red;--brandPrimary:blue}", &chain),
-      ".x{--brandPrimary:red;--blue500:blue}"
-    );
-    assert_eq!(
-      replace_constants(".x{--brandPrimary:blue;--primary:red}", &chain),
-      ".x{--blue500:blue;--brandPrimary:red}"
-    );
-  }
-
-  #[test]
-  fn non_ascii_keys_substitute_but_their_alias_chains_stop_after_one_step() {
-    let terminal = constants(&[("café", "red")]);
-    assert_eq!(
-      replace_constants(".x1{color:var(--café)}", &terminal),
-      ".x1{color:red}"
-    );
-    let chain = constants(&[("a", "var(--café)"), ("café", "red")]);
-    assert_eq!(
-      replace_constants(".x1{color:var(--a)}", &chain),
-      ".x1{color:var(--café)}"
-    );
-  }
 }

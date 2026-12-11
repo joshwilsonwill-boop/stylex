@@ -1,7 +1,0 @@
-{
-  "note": "like currently-evaluating-message: n0 first sits in the skipped side of || inside s1, and s1 is then read as a method receiver and a computed key before Math.max(n0). Babel throws its evaluator`s Currently evaluating, oxs Referenced constant is not defined. Both throw; only the message differs (dropping s1.charAt() makes both throw the same)",
-  "filename": "$ROOT/src/App.js",
-  "options": {},
-  "files": [],
-  "code": "import * as sx from \"@stylexjs/stylex\";\nconst n0 = Math.E;\nconst s1 = (\"inherit\" || `${n0}x`);\nexport const styles = sx.create({ b: { textAlign: s1.charAt(), [s1]: \"left\", insetInlineStart: Math.max(n0) } });\n"
-}

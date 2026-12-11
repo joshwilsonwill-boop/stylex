@@ -1,9 +1,9 @@
 //! Ported normalizer 2 of 9 in upstream's order; `normalize_value.rs` has the run order.
 
-use postcss_value_parser::{NodeKind, ValueParser};
-use stylex_constants::constants::messages::LINT_UNCLOSED_STRING;
+use crate::constants::messages::LINT_UNCLOSED_STRING;
+use crate::postcss_value_parser::{NodeKind, ValueParser};
 
-use stylex_macros::stylex_panic;
+use crate::stylex_panic;
 
 /// Rejects a value carrying a string that was never closed, with Babel's bare message.
 ///

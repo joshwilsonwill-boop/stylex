@@ -17,16 +17,12 @@ pub mod eval;
 pub mod fscache;
 pub mod fx;
 pub mod host;
-pub mod ieee754;
 pub mod imports;
 pub mod limits;
 pub mod nesting;
-#[cfg(test)]
-mod node_check;
 pub(crate) mod nodepath;
 pub mod options;
 pub mod parse;
-pub mod pow;
 pub mod resolve;
 pub mod sourcemap;
 pub mod stages;

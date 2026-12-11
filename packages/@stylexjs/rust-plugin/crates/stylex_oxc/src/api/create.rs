@@ -165,8 +165,8 @@ pub fn stylex_create_set_with(
       if !kept {
         continue;
       }
-      let display = if opts.minified_keys && !key.starts_with("--") {
-        minified_key(&key, opts.debug)
+      let display = if opts.css.enable_minified_keys && !key.starts_with("--") {
+        minified_key(&key, opts.css.debug)
       } else {
         key
       };
@@ -235,9 +235,11 @@ impl<'c> Cx<'c> {
       .dyn_text
       .iter()
       .map(|(ns, text)| {
-        let call = match dyn_call_error(text) {
+        // The evaluator reads the text as code: without the map's marks.
+        let text = crate::emit::without_reuse_marks(text);
+        let call = match dyn_call_error(&text) {
           Some(m) => crate::eval::DynCall::Throw(m),
-          None => crate::eval::DynCall::Run(text.clone()),
+          None => crate::eval::DynCall::Run(text, c.span.start),
         };
         (ns.clone(), call)
       })
@@ -329,7 +331,7 @@ impl<'c> Cx<'c> {
       }
     }
     let mut tags = HashMap::default();
-    if self.opts.debug
+    if self.opts.css.debug
       && self.opts.debug_data_prop
       && let Expression::ObjectExpression(o) = arg.without_parentheses()
     {
@@ -350,8 +352,8 @@ impl<'c> Cx<'c> {
       }
     }
     // `injectDevClassNames` (dev) and `convertToTestStyles` (test), after the debug tags.
-    let is_test = self.opts.css.core.test;
-    if (self.opts.dev && self.opts.dev_class_names) || is_test {
+    let is_test = self.opts.css.test;
+    if (self.opts.css.dev && self.opts.dev_class_names) || is_test {
       let file = self.opts.filename.as_deref().unwrap_or("UnknownFile");
       for (ns, comp) in compiled.iter_mut() {
         let dev = dev_class_name(ns, var_name, file);
@@ -402,7 +404,7 @@ impl<'c> Cx<'c> {
       let mut hoisted: Vec<String> = vec![];
       let text = {
         let code = self.code;
-        let legacy = self.opts.style_resolution == StyleResolution::LegacyExpandShorthands;
+        let legacy = self.opts.css.style_resolution == StyleResolution::LegacyExpandShorthands;
         let mut hoist = |obj: String| {
           hoisted.push(obj);
           format!("\u{0}{}", hoisted.len() - 1)

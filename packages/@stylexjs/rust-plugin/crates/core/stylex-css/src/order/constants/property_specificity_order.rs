@@ -1,4 +1,4 @@
-use stylex_structures::{order::ExpansionFn, order_pair::OrderPair, raw_value::TRawValue};
+use crate::structures::{order::ExpansionFn, order_pair::OrderPair, raw_value::TRawValue};
 
 #[derive(Debug, PartialEq, Eq, Clone, Hash)]
 pub struct Shorthands;
@@ -325,4 +325,9 @@ impl Aliases {
       _ => None,
     }
   }
+}
+
+/// The expansion of `property`: an alias first, then a shorthand.
+pub fn expansion_fn(property: &str) -> Option<ExpansionFn> {
+  Aliases::get(property).or_else(|| Shorthands::get(property))
 }

@@ -1,8 +1,8 @@
 //! Ported normalizer 9 of 9 in upstream's order; `normalize_value.rs` has the run order.
 
-use postcss_value_parser::ValueParser;
-use stylex_constants::constants::common::ROOT_FONT_SIZE;
-use stylex_utils::number::{parse_js_float, to_js_string};
+use crate::constants::common::ROOT_FONT_SIZE;
+use crate::postcss_value_parser::ValueParser;
+use crate::utils::number::{parse_js_float, to_js_string};
 
 use super::dimensions::walk_dimensions;
 

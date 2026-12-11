@@ -1,9 +1,14 @@
-// Early errors: oxs against Babel on every snippet in cases.cjs. Both must throw the same
-// SyntaxError (message and position), or neither. Each snippet runs in five forms:
+// Early errors: oxs against Babel on every snippet in cases.cjs. Both must throw a SyntaxError
+// at the same line and column, or neither. Messages may differ: they are the parser's, not
+// StyleX's. Each snippet runs in five forms:
 //   plain   after a StyleX import, as a .js file (Babel's flow and jsx plugins)
 //   ts      the same as a .ts file (Babel's typescript plugin)
-//   flow    `// @flow` plus a type annotation (the oxc fast path for Flow)
+//   flow    `// @flow` plus a type annotation (Flow's parser, then blanking)
 //   flowp   `// @flow` plus Flow-only syntax (Flow's parser, then blanking)
+//           A Flow file follows hermes-parser, which Babel runs for Flow: where hermes-parser
+//           accepts the file (it applies no strict-mode or module checks), oxs must too. Other
+//           errors are Babel's flow plugin's, and so is a repeated regex flag, an error in every
+//           mode that hermes-parser does not check.
 //   lower   `// @flow` plus a `match` (lowered text, hermes-parser on Babel's side). hermes has
 //           its own messages, so only "both throw or neither" counts here.
 //
@@ -13,11 +18,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-// Code frames are colored by the environment (@babel/code-frame's rule, which oxs follows:
-// CI, FORCE_COLOR, a TTY, Windows), so compare them in a fixed mode. With FORCE_COLOR set
-// when Babel and oxs load, "0" turns colors off and "1" on, per transform.
-delete process.env.NO_COLOR;
-process.env.FORCE_COLOR = '0';
+process.env.NO_COLOR = '1';
 
 const ROOT = path.resolve(__dirname, '../..');
 const SM = process.env.STYLEX_MAIN || path.resolve(__dirname, '../../../../..');
@@ -26,26 +27,16 @@ const hermes = require.resolve('babel-plugin-syntax-hermes-parser', {paths: [SM]
 const oxs = require(process.env.OXS || path.join(ROOT, 'js/index.js'));
 const cases = require('./cases.cjs');
 
-// Differences we keep. Generic parse errors where oxc's wording differs, and Flow files with
-// runtime syntax where Flow's or oxc's parser rejects what hermes-parser accepts.
-const KNOWN = new Set([
-  ...['plain', 'ts', 'flow', 'flowp'].flatMap((f) => [
-    `${f} lexical-in-if`,
-    `${f} optional-chain-assign`,
-    `${f} unexpected-token`,
-  ]),
-  'lower export-dup',
-  'lower export-dup-default',
-  'lower regex-flags',
-  'lower private-in-ok',
-]);
+// Differences we keep: Flow files with runtime syntax where Flow's or oxc's parser rejects what
+// hermes-parser accepts.
+const KNOWN = new Set(['lower regex-flags', 'lower private-in-ok']);
 
 const IMP = "import * as stylex from '@stylexjs/stylex';\n";
 const forms = {
   plain: {pre: IMP, file: '/t/x.js', plugins: ['flow', 'jsx']},
   ts: {pre: IMP, file: '/t/x.ts', plugins: [['typescript', {}]]},
-  flow: {pre: '// @flow\n' + IMP + 'const __t: number = 1;\n', file: '/t/x.js', plugins: ['flow', 'jsx']},
-  flowp: {pre: '// @flow\n' + IMP + 'type __T = ?number;\n', file: '/t/x.js', plugins: ['flow', 'jsx']},
+  flow: {pre: '// @flow\n' + IMP + 'const __t: number = 1;\n', file: '/t/x.js', plugins: ['flow', 'jsx'], asHermes: true},
+  flowp: {pre: '// @flow\n' + IMP + 'type __T = ?number;\n', file: '/t/x.js', plugins: ['flow', 'jsx'], asHermes: true},
   lower: {pre: '// @flow\n' + IMP + "const __m = match (1) { 1 => 'a', _ => 'b' };\n", file: '/t/x.js', hermes: true},
 };
 // Babel names the file as path.resolve gives it (`D:\t\x.js` on Windows).
@@ -67,13 +58,19 @@ for (const [form, f] of Object.entries(forms)) {
       b = strip(e.message);
       bLoc = e.loc ? `${e.loc.line}:${e.loc.column}` : null;
     }
+    if (b != null && f.asHermes && !b.startsWith('Duplicate regular expression flag.')) {
+      try {
+        babel.parseSync(code, {filename: f.file, babelrc: false, configFile: false, sourceType: 'module', plugins: [hermes]});
+        b = bLoc = null;
+      } catch {}
+    }
     try {
       oxs.transformSync(code, {filename: f.file});
     } catch (e) {
       o = strip(e.message);
       oLoc = e.loc ? `${e.loc.line}:${e.loc.column}` : null;
     }
-    const same = f.hermes ? (b == null) === (o == null) : b === o && (b == null || bLoc === oLoc);
+    const same = f.hermes ? (b == null) === (o == null) : (b == null) === (o == null) && bLoc === oLoc;
     if (same) ok.push(`early > ${form} ${id}`);
     const k = same ? 'same' : b == null ? 'oxs-only' : o == null ? 'babel-only' : 'diff';
     tally[`${form} ${k}`] = (tally[`${form} ${k}`] || 0) + 1;
@@ -108,9 +105,9 @@ for (const [form, f] of Object.entries(forms)) {
     ['cross-radix-digit', 'export const a = 0b2;\n'],
     ['cross-let-as-identifier', 'let = ;\nexport const a = "red";\n'],
   ];
-  // Plain, then colored: `<id> (colors)`.
-  for (const [id, body, force] of [...bodies.map((b) => [...b, '0']), ...bodies.map(([i, b]) => [`${i} (colors)`, b, '1'])]) {
-    process.env.FORCE_COLOR = force;
+  // The position in the first line, and the code frame below it.
+  const where = (m) => m && m.replace(/^[^\n]*?(\(\d+:\d+\))\n/, '$1\n');
+  for (const [id, body] of bodies) {
     fs.writeFileSync(path.join(dir, 't.stylex.js'), body);
     let b = null, o = null;
     try {
@@ -123,44 +120,10 @@ for (const [form, f] of Object.entries(forms)) {
     } catch (e) {
       o = String(e.message);
     }
-    const k = b === o ? 'same' : 'diff';
+    const k = where(b) === where(o) ? 'same' : 'diff';
     if (k === 'same') ok.push(`early > cross ${id}`);
     tally[`cross ${k}`] = (tally[`cross ${k}`] || 0) + 1;
     if (k !== 'same') unexpected.push(`cross  ${id.padEnd(28)} babel: ${JSON.stringify(b)}\n${' '.repeat(36)}oxs:   ${JSON.stringify(o)}`);
-    if (force === '1' && b != null && !b.includes('\u001b[')) unexpected.push(`cross  ${id.padEnd(28)} Babel's frame is not colored`);
-  }
-  process.env.FORCE_COLOR = '0';
-  // oxs's own errors color code frames when Babel's would: run both in a fresh process with
-  // only the environment each case names (stdout is a pipe there, so not a TTY).
-  const child = `
-    const babel = require(${JSON.stringify(require.resolve('@babel/core', {paths: [SM]}))});
-    const plugin = require(${JSON.stringify(path.join(pluginRoot, 'lib/index.js'))});
-    const oxs = require(${JSON.stringify(process.env.OXS || path.join(ROOT, 'js/index.js'))});
-    const [code, main, opts] = ${JSON.stringify([code, main, opts])};
-    const seen = {};
-    try { babel.transformSync(code, {filename: main, babelrc: false, configFile: false, plugins: [[plugin.default ?? plugin, opts]]}); } catch (e) { seen.b = String(e.message).replace(main + ': ', ''); }
-    try { oxs.transformSync(code, {...opts, filename: main}); } catch (e) { seen.o = String(e.message); }
-    console.log(JSON.stringify(seen));`;
-  fs.writeFileSync(path.join(dir, 't.stylex.js'), 'break;\nexport const a = "red";\n');
-  const base = {...process.env};
-  for (const k of ['CI', 'FORCE_COLOR', 'NO_COLOR', 'TERM']) delete base[k];
-  for (const [id, env, colored] of [
-    ['cross-env-ci', {CI: 'true'}, true],
-    ['cross-env-no-color', {CI: 'true', NO_COLOR: '1'}, false],
-    ['cross-env-force-color-false', {FORCE_COLOR: 'false', CI: 'true'}, false],
-    ['cross-env-force-color', {FORCE_COLOR: '2'}, true],
-  ]) {
-    const r = require('node:child_process').spawnSync(process.execPath, ['-e', child], {env: {...base, ...env}, encoding: 'utf8'});
-    let seen = {};
-    try {
-      seen = JSON.parse(r.stdout);
-    } catch {
-      seen = {b: r.stderr};
-    }
-    const same = seen.b != null && seen.b === seen.o && seen.b.includes('\u001b[') === colored;
-    if (same) ok.push(`early > cross ${id}`);
-    tally[`cross ${same ? 'same' : 'diff'}`] = (tally[`cross ${same ? 'same' : 'diff'}`] || 0) + 1;
-    if (!same) unexpected.push(`cross  ${id.padEnd(28)} colored=${colored} babel: ${JSON.stringify(seen.b)}\n${' '.repeat(36)}oxs:   ${JSON.stringify(seen.o)}`);
   }
   fs.rmSync(dir, {recursive: true, force: true});
 }

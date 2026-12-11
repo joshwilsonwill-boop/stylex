@@ -1,7 +1,14 @@
+pub mod collections;
 pub mod compare_strings;
+pub mod hash;
+pub mod lone;
+pub mod math;
+pub mod nesting;
+pub mod number;
 pub mod pre_rule;
 pub mod pseudo;
+pub mod string;
+pub mod when;
+
 #[cfg(test)]
 mod tests;
-pub mod vector;
-pub mod when;

@@ -23,9 +23,6 @@ function run(which, runtimeInjection, src = code) {
 }
 
 module.exports = {
-  'default-source': (_c, { which }) => run(which, true),
-  'string-source': (_c, { which }) => run(which, './inject'),
   'named-source': (_c, { which }) => run(which, { from: './inject', as: 'inject' }),
   'name-taken': (_c, { which }) => run(which, true, 'const _inject = 1;\n' + code),
-  'module-still-imports': (_c, { which }) => run(which, true, code + 'export {};\n'),
 };

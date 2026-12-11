@@ -10,8 +10,8 @@ use crate::eval::{Eval, Scope};
 use crate::options::Opts;
 use crate::transform::{Cx, Pass2};
 use crate::value::{Obj, Val, js_string};
-use stylex_utils::hash::create_hash;
-use stylex_utils::string::dashify;
+use stylex_css::utils::hash::create_hash;
+use stylex_css::utils::string::dashify;
 
 pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> {
   let mut expanded: IndexMap<String, Vec<(String, String)>> = IndexMap::default();
@@ -40,10 +40,10 @@ pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> 
   }
   // Babel calls generateLtr without options for the hash, so it sees the default options.
   let mut stable_opts = opts.css.clone();
-  stable_opts.core.enable_logical_styles_polyfill = false;
-  stable_opts.core.enable_legacy_value_flipping = false;
-  stable_opts.core.style_resolution =
-    stylex_enums::style_resolution::StyleResolution::ApplicationOrder;
+  stable_opts.enable_logical_styles_polyfill = false;
+  stable_opts.enable_legacy_value_flipping = false;
+  stable_opts.style_resolution =
+    stylex_css::enums::style_resolution::StyleResolution::ApplicationOrder;
   let build = |f: &dyn Fn(&Pair) -> (String, String)| -> String {
     let mut s = String::new();
     for (k, frame) in &expanded {
@@ -75,7 +75,11 @@ pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> 
     let r = generate_ltr(p, &stable_opts);
     (r.key.into_owned(), r.value.into_owned())
   });
-  let name = format!("{}{}-B", opts.prefix, create_hash(&format!("<>{stable_s}")));
+  let name = format!(
+    "{}{}-B",
+    opts.css.class_name_prefix,
+    create_hash(&format!("<>{stable_s}"))
+  );
   let ltr = format!("@keyframes {name}{{{ltr_s}}}");
   let rtl = if ltr_s == rtl_s {
     None
@@ -156,10 +160,10 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
     {
       // Bound below the top level, so never a named export.
       if self.error.is_none() {
-        self.error = Some(crate::diagnostics::StxErr {
-          msg: err::non_export(api),
-          span: Some((c.span.start, c.span.end)),
-        });
+        self.error = Some(crate::diagnostics::StxErr::new(
+          err::non_export(api),
+          Some((c.span.start, c.span.end)),
+        ));
       }
       return true;
     }

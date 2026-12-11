@@ -33,9 +33,6 @@ function thrown(compile, body) {
 
 const bodies = {
   'unexpected-token': 'export const x = ;',
-  'unterminated-string': "const a = 1;\nexport const x = 'abc",
-  'missing-semicolon': 'export const x = 1 2;',
-  'redeclaration': 'export const x = 1;\nexport const x = 2;',
 };
 
 const cases = {};

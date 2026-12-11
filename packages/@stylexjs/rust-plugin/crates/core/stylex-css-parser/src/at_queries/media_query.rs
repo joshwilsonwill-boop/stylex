@@ -2,11 +2,12 @@
 Media query parsing and representation.
 */
 
-use stylex_utils::number::{to_js_string, write_js_number};
+use stylex_css::utils::number::{to_js_string, write_js_number};
 
+use crate::perr;
 use crate::{
   CssParseError,
-  css_types::{Length, calc::Calc},
+  css_types::{calc::Calc, length::Length},
   token_parser::{TokenParser, tokens},
   token_types::{SimpleToken, TokenList},
 };
@@ -22,7 +23,6 @@ pub struct Fraction {
   pub denominator: f64,
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for Fraction {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     // Through `to_js_string` so the halves are spelled the way JavaScript spells them.
@@ -35,27 +35,6 @@ impl Display for Fraction {
   }
 }
 
-/// Word rule types for media queries
-#[derive(Debug, Clone, PartialEq)]
-pub enum WordRule {
-  Color,
-  Monochrome,
-  Grid,
-  ColorIndex,
-}
-
-#[cfg_attr(coverage_nightly, coverage(off))]
-impl Display for WordRule {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      WordRule::Color => write!(f, "color"),
-      WordRule::Monochrome => write!(f, "monochrome"),
-      WordRule::Grid => write!(f, "grid"),
-      WordRule::ColorIndex => write!(f, "color-index"),
-    }
-  }
-}
-
 /// Media rule values that can appear in media queries
 #[derive(Debug, Clone, PartialEq)]
 pub enum MediaRuleValue {
@@ -65,7 +44,6 @@ pub enum MediaRuleValue {
   Fraction(Fraction),
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for MediaRuleValue {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
@@ -97,7 +75,6 @@ impl MediaKeyword {
   }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for MediaKeyword {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     let mut parts = Vec::new();
@@ -131,7 +108,6 @@ impl MediaWordRule {
   }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for MediaWordRule {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(f, "({})", self.key_value)
@@ -157,7 +133,6 @@ impl MediaRulePair {
   }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for MediaRulePair {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(f, "({}: {})", self.key, self.value)
@@ -181,7 +156,6 @@ impl MediaNotRule {
   }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for MediaNotRule {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self.rule.as_ref() {
@@ -211,7 +185,6 @@ impl MediaAndRules {
   }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for MediaAndRules {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     let rule_strings: Vec<String> = self.rules.iter().map(|rule| rule.to_string()).collect();
@@ -235,7 +208,6 @@ impl MediaOrRules {
   }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for MediaOrRules {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     let rule_strings: Vec<String> = self.rules.iter().map(|rule| rule.to_string()).collect();
@@ -318,14 +290,12 @@ impl MediaQuery {
   }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for MediaQueryRule {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(f, "{}", MediaQuery::format_queries(self, false))
   }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for MediaQuery {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(
@@ -463,14 +433,10 @@ impl MediaQuery {
               let _ = tokens.consume_next_token();
             } else {
               // "@media" without space or content should be a syntax error
-              return Err(CssParseError::ParseError {
-                message: "Expected whitespace or content after @media".to_string(),
-              });
+              return Err(perr("Expected whitespace or content after @media"));
             }
           } else {
-            return Err(CssParseError::ParseError {
-              message: "Expected @media at-keyword".to_string(),
-            });
+            return Err(perr("Expected @media at-keyword"));
           }
         } else {
           // No `@media` prefix: parse just the query part.
@@ -484,8 +450,8 @@ impl MediaQuery {
   }
 }
 
-/// Maximum media query nesting depth; see [`stylex_utils::nesting::MAX_NESTING_DEPTH`].
-const MAX_QUERY_NESTING_DEPTH: usize = stylex_utils::nesting::MAX_NESTING_DEPTH;
+/// Maximum media query nesting depth; see [`stylex_css::utils::nesting::MAX_NESTING_DEPTH`].
+const MAX_QUERY_NESTING_DEPTH: usize = stylex_css::utils::nesting::MAX_NESTING_DEPTH;
 
 /// Validate a media query string.
 /// The text scan bounds tokenizer recursion; [`TokenList::with_depth`] bounds parser recursion.
@@ -1020,23 +986,17 @@ fn media_rule_value_parser() -> TokenParser<MediaRuleValue> {
         let first_num = if let Ok(Some(SimpleToken::Number(value))) = tokens.consume_next_token() {
           value
         } else {
-          return Err(CssParseError::ParseError {
-            message: "Expected first number in fraction".to_string(),
-          });
+          return Err(perr("Expected first number in fraction"));
         };
 
         skip_whitespace(tokens);
 
         if let Ok(Some(SimpleToken::Delim(ch))) = tokens.consume_next_token() {
           if ch != '/' {
-            return Err(CssParseError::ParseError {
-              message: "Expected '/' in fraction".to_string(),
-            });
+            return Err(perr("Expected '/' in fraction"));
           }
         } else {
-          return Err(CssParseError::ParseError {
-            message: "Expected '/' delimiter".to_string(),
-          });
+          return Err(perr("Expected '/' delimiter"));
         }
 
         skip_whitespace(tokens);
@@ -1044,9 +1004,7 @@ fn media_rule_value_parser() -> TokenParser<MediaRuleValue> {
         let second_num = if let Ok(Some(SimpleToken::Number(value))) = tokens.consume_next_token() {
           value
         } else {
-          return Err(CssParseError::ParseError {
-            message: "Expected second number in fraction".to_string(),
-          });
+          return Err(perr("Expected second number in fraction"));
         };
 
         Ok(MediaRuleValue::Fraction(Fraction {
@@ -1070,9 +1028,7 @@ fn simple_pair_parser(value_parser: TokenParser<MediaRuleValue>) -> TokenParser<
       if let Ok(Some(SimpleToken::LeftParen)) = tokens.consume_next_token() {
         // Good, we have opening paren
       } else {
-        return Err(CssParseError::ParseError {
-          message: "Expected opening parenthesis".to_string(),
-        });
+        return Err(perr("Expected opening parenthesis"));
       }
 
       skip_whitespace(tokens);
@@ -1080,9 +1036,7 @@ fn simple_pair_parser(value_parser: TokenParser<MediaRuleValue>) -> TokenParser<
       let key = if let Ok(Some(SimpleToken::Ident(key_name))) = tokens.consume_next_token() {
         key_name
       } else {
-        return Err(CssParseError::ParseError {
-          message: "Expected media feature name".to_string(),
-        });
+        return Err(perr("Expected media feature name"));
       };
 
       skip_whitespace(tokens);
@@ -1090,9 +1044,7 @@ fn simple_pair_parser(value_parser: TokenParser<MediaRuleValue>) -> TokenParser<
       if let Ok(Some(SimpleToken::Colon)) = tokens.consume_next_token() {
         // Good, we have colon
       } else {
-        return Err(CssParseError::ParseError {
-          message: "Expected colon after media feature name".to_string(),
-        });
+        return Err(perr("Expected colon after media feature name"));
       }
 
       skip_whitespace(tokens);
@@ -1104,9 +1056,7 @@ fn simple_pair_parser(value_parser: TokenParser<MediaRuleValue>) -> TokenParser<
       if let Ok(Some(SimpleToken::RightParen)) = tokens.consume_next_token() {
         // Good, we have closing paren
       } else {
-        return Err(CssParseError::ParseError {
-          message: "Expected closing parenthesis".to_string(),
-        });
+        return Err(perr("Expected closing parenthesis"));
       }
 
       Ok(MediaQueryRule::Pair(MediaRulePair::new(key, value)))
@@ -1127,66 +1077,38 @@ fn combined_inequality_parser() -> TokenParser<MediaQueryRule> {
 fn media_inequality_rule_parser() -> TokenParser<MediaQueryRule> {
   TokenParser::new(
     |tokens| {
-      let open_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected opening parenthesis".to_string(),
-          })?;
+      let open_token = tokens.next_or("Expected opening parenthesis")?;
       if !matches!(open_token, SimpleToken::LeftParen) {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected '(' token, got {:?}", open_token),
-        });
+        return Err(perr(format!("Expected '(' token, got {:?}", open_token)));
       }
 
       skip_whitespace(tokens);
 
-      let key_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected property name".to_string(),
-          })?;
+      let key_token = tokens.next_or("Expected property name")?;
       let key = if let SimpleToken::Ident(name) = key_token {
         if name == "width" || name == "height" {
           name
         } else {
-          return Err(CssParseError::ParseError {
-            message: format!("Expected 'width' or 'height', got '{}'", name),
-          });
+          return Err(perr(format!(
+            "Expected 'width' or 'height', got '{}'",
+            name
+          )));
         }
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected identifier, got {:?}", key_token),
-        });
+        return Err(perr(format!("Expected identifier, got {:?}", key_token)));
       };
 
       skip_whitespace(tokens);
 
-      let op_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected comparison operator".to_string(),
-          })?;
+      let op_token = tokens.next_or("Expected comparison operator")?;
       let op = if let SimpleToken::Delim(op_char) = op_token {
         if op_char == '<' || op_char == '>' {
           op_char
         } else {
-          return Err(CssParseError::ParseError {
-            message: format!("Expected '<' or '>', got '{}'", op_char),
-          });
+          return Err(perr(format!("Expected '<' or '>', got '{}'", op_char)));
         }
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected delimiter, got {:?}", op_token),
-        });
+        return Err(perr(format!("Expected delimiter, got {:?}", op_token)));
       };
 
       skip_whitespace(tokens);
@@ -1200,36 +1122,18 @@ fn media_inequality_rule_parser() -> TokenParser<MediaQueryRule> {
 
       skip_whitespace(tokens);
 
-      let dim_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected dimension value".to_string(),
-          })?;
+      let dim_token = tokens.next_or("Expected dimension value")?;
       let mut dimension = if let SimpleToken::Dimension { value, unit } = dim_token {
         Length::new(value, unit)
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected dimension, got {:?}", dim_token),
-        });
+        return Err(perr(format!("Expected dimension, got {:?}", dim_token)));
       };
 
       skip_whitespace(tokens);
 
-      let close_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected closing parenthesis".to_string(),
-          })?;
+      let close_token = tokens.next_or("Expected closing parenthesis")?;
       if !matches!(close_token, SimpleToken::RightParen) {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected ')' token, got {:?}", close_token),
-        });
+        return Err(perr(format!("Expected ')' token, got {:?}", close_token)));
       }
 
       if !has_equals {
@@ -1262,60 +1166,31 @@ fn media_inequality_rule_parser() -> TokenParser<MediaQueryRule> {
 fn media_inequality_rule_parser_reversed() -> TokenParser<MediaQueryRule> {
   TokenParser::new(
     |tokens| {
-      let open_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected opening parenthesis".to_string(),
-          })?;
+      let open_token = tokens.next_or("Expected opening parenthesis")?;
       if !matches!(open_token, SimpleToken::LeftParen) {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected '(' token, got {:?}", open_token),
-        });
+        return Err(perr(format!("Expected '(' token, got {:?}", open_token)));
       }
 
       skip_whitespace(tokens);
 
-      let dim_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected dimension value".to_string(),
-          })?;
+      let dim_token = tokens.next_or("Expected dimension value")?;
       let dimension = if let SimpleToken::Dimension { value, unit } = dim_token {
         MediaRuleValue::Length(Length::new(value, unit))
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected dimension, got {:?}", dim_token),
-        });
+        return Err(perr(format!("Expected dimension, got {:?}", dim_token)));
       };
 
       skip_whitespace(tokens);
 
-      let op_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected comparison operator".to_string(),
-          })?;
+      let op_token = tokens.next_or("Expected comparison operator")?;
       let op = if let SimpleToken::Delim(op_char) = op_token {
         if op_char == '<' || op_char == '>' {
           op_char
         } else {
-          return Err(CssParseError::ParseError {
-            message: format!("Expected '<' or '>', got '{}'", op_char),
-          });
+          return Err(perr(format!("Expected '<' or '>', got '{}'", op_char)));
         }
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected delimiter, got {:?}", op_token),
-        });
+        return Err(perr(format!("Expected delimiter, got {:?}", op_token)));
       };
 
       skip_whitespace(tokens);
@@ -1329,42 +1204,25 @@ fn media_inequality_rule_parser_reversed() -> TokenParser<MediaQueryRule> {
 
       skip_whitespace(tokens);
 
-      let key_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected property name".to_string(),
-          })?;
+      let key_token = tokens.next_or("Expected property name")?;
       let key = if let SimpleToken::Ident(name) = key_token {
         if name == "width" || name == "height" {
           name
         } else {
-          return Err(CssParseError::ParseError {
-            message: format!("Expected 'width' or 'height', got '{}'", name),
-          });
+          return Err(perr(format!(
+            "Expected 'width' or 'height', got '{}'",
+            name
+          )));
         }
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected identifier, got {:?}", key_token),
-        });
+        return Err(perr(format!("Expected identifier, got {:?}", key_token)));
       };
 
       skip_whitespace(tokens);
 
-      let close_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected closing parenthesis".to_string(),
-          })?;
+      let close_token = tokens.next_or("Expected closing parenthesis")?;
       if !matches!(close_token, SimpleToken::RightParen) {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected ')' token, got {:?}", close_token),
-        });
+        return Err(perr(format!("Expected ')' token, got {:?}", close_token)));
       }
 
       let mut adjusted_dimension = dimension;
@@ -1398,60 +1256,34 @@ fn media_inequality_rule_parser_reversed() -> TokenParser<MediaQueryRule> {
 fn double_inequality_rule_parser() -> TokenParser<MediaQueryRule> {
   TokenParser::new(
     |tokens| {
-      let open_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected opening parenthesis".to_string(),
-          })?;
+      let open_token = tokens.next_or("Expected opening parenthesis")?;
       if !matches!(open_token, SimpleToken::LeftParen) {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected '(' token, got {:?}", open_token),
-        });
+        return Err(perr(format!("Expected '(' token, got {:?}", open_token)));
       }
 
       skip_whitespace(tokens);
 
-      let lower_dim_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected lower bound dimension".to_string(),
-          })?;
+      let lower_dim_token = tokens.next_or("Expected lower bound dimension")?;
       let lower_dimension = if let SimpleToken::Dimension { value, unit } = lower_dim_token {
         MediaRuleValue::Length(Length::new(value, unit))
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected dimension, got {:?}", lower_dim_token),
-        });
+        return Err(perr(format!(
+          "Expected dimension, got {:?}",
+          lower_dim_token
+        )));
       };
 
       skip_whitespace(tokens);
 
-      let op1_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected first comparison operator".to_string(),
-          })?;
+      let op1_token = tokens.next_or("Expected first comparison operator")?;
       let _op1 = if let SimpleToken::Delim(op_char) = op1_token {
         if op_char == '<' || op_char == '>' {
           op_char
         } else {
-          return Err(CssParseError::ParseError {
-            message: format!("Expected '<' or '>', got '{}'", op_char),
-          });
+          return Err(perr(format!("Expected '<' or '>', got '{}'", op_char)));
         }
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected delimiter, got {:?}", op1_token),
-        });
+        return Err(perr(format!("Expected delimiter, got {:?}", op1_token)));
       };
 
       skip_whitespace(tokens);
@@ -1465,50 +1297,31 @@ fn double_inequality_rule_parser() -> TokenParser<MediaQueryRule> {
 
       skip_whitespace(tokens);
 
-      let key_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected property name".to_string(),
-          })?;
+      let key_token = tokens.next_or("Expected property name")?;
       let key = if let SimpleToken::Ident(name) = key_token {
         if name == "width" || name == "height" {
           name
         } else {
-          return Err(CssParseError::ParseError {
-            message: format!("Expected 'width' or 'height', got '{}'", name),
-          });
+          return Err(perr(format!(
+            "Expected 'width' or 'height', got '{}'",
+            name
+          )));
         }
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected identifier, got {:?}", key_token),
-        });
+        return Err(perr(format!("Expected identifier, got {:?}", key_token)));
       };
 
       skip_whitespace(tokens);
 
-      let op2_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected second comparison operator".to_string(),
-          })?;
+      let op2_token = tokens.next_or("Expected second comparison operator")?;
       let _op2 = if let SimpleToken::Delim(op_char) = op2_token {
         if op_char == '<' || op_char == '>' {
           op_char
         } else {
-          return Err(CssParseError::ParseError {
-            message: format!("Expected '<' or '>', got '{}'", op_char),
-          });
+          return Err(perr(format!("Expected '<' or '>', got '{}'", op_char)));
         }
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected delimiter, got {:?}", op2_token),
-        });
+        return Err(perr(format!("Expected delimiter, got {:?}", op2_token)));
       };
 
       skip_whitespace(tokens);
@@ -1522,36 +1335,21 @@ fn double_inequality_rule_parser() -> TokenParser<MediaQueryRule> {
 
       skip_whitespace(tokens);
 
-      let upper_dim_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected upper bound dimension".to_string(),
-          })?;
+      let upper_dim_token = tokens.next_or("Expected upper bound dimension")?;
       let upper_dimension = if let SimpleToken::Dimension { value, unit } = upper_dim_token {
         MediaRuleValue::Length(Length::new(value, unit))
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected dimension, got {:?}", upper_dim_token),
-        });
+        return Err(perr(format!(
+          "Expected dimension, got {:?}",
+          upper_dim_token
+        )));
       };
 
       skip_whitespace(tokens);
 
-      let close_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected closing parenthesis".to_string(),
-          })?;
+      let close_token = tokens.next_or("Expected closing parenthesis")?;
       if !matches!(close_token, SimpleToken::RightParen) {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected ')' token, got {:?}", close_token),
-        });
+        return Err(perr(format!("Expected ')' token, got {:?}", close_token)));
       }
 
       // Matches upstream `doubleInequalityRuleParser`: each bound's key follows its own operator,
@@ -1597,46 +1395,29 @@ fn double_inequality_rule_parser() -> TokenParser<MediaQueryRule> {
 fn leading_not_parser() -> TokenParser<MediaQueryRule> {
   TokenParser::new(
     |tokens| {
-      let not_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected 'not' keyword".to_string(),
-          })?;
+      let not_token = tokens.next_or("Expected 'not' keyword")?;
       if let SimpleToken::Ident(keyword) = not_token {
         if keyword != "not" {
-          return Err(CssParseError::ParseError {
-            message: format!("Expected 'not', got '{}'", keyword),
-          });
+          return Err(perr(format!("Expected 'not', got '{}'", keyword)));
         }
       } else {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected identifier, got {:?}", not_token),
-        });
+        return Err(perr(format!("Expected identifier, got {:?}", not_token)));
       }
 
-      let whitespace_token =
-        tokens
-          .consume_next_token()
-          .ok()
-          .flatten()
-          .ok_or(CssParseError::ParseError {
-            message: "Expected whitespace after 'not'".to_string(),
-          })?;
+      let whitespace_token = tokens.next_or("Expected whitespace after 'not'")?;
       if !matches!(whitespace_token, SimpleToken::Whitespace) {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected whitespace, got {:?}", whitespace_token),
-        });
+        return Err(perr(format!(
+          "Expected whitespace, got {:?}",
+          whitespace_token
+        )));
       }
 
       if let Ok(Some(SimpleToken::Ident(keyword))) = tokens.peek()
         && keyword == "only"
       {
-        return Err(CssParseError::ParseError {
-          message: "Media query modifiers 'not' and 'only' cannot be combined".to_string(),
-        });
+        return Err(perr(
+          "Media query modifiers 'not' and 'only' cannot be combined",
+        ));
       }
 
       // Through the depth budget: a chain of bare `not`s recurses with no parentheses to count.
@@ -1663,17 +1444,17 @@ fn parenthesized_not_parser() -> TokenParser<MediaQueryRule> {
             if let Ok(Some(SimpleToken::Whitespace)) = tokens.peek() {
               let _ = tokens.consume_next_token();
             } else {
-              return Err(CssParseError::ParseError {
-                message: "Expected whitespace after 'not' in parenthesized expression".to_string(),
-              });
+              return Err(perr(
+                "Expected whitespace after 'not' in parenthesized expression",
+              ));
             }
 
             if let Ok(Some(SimpleToken::Ident(keyword))) = tokens.peek()
               && keyword == "only"
             {
-              return Err(CssParseError::ParseError {
-                message: "Media query modifiers 'not' and 'only' cannot be combined".to_string(),
-              });
+              return Err(perr(
+                "Media query modifiers 'not' and 'only' cannot be combined",
+              ));
             }
 
             let inner_rule = tokens.with_depth(|tokens| (normal_rule_parser().run)(tokens))?;
@@ -1690,19 +1471,19 @@ fn parenthesized_not_parser() -> TokenParser<MediaQueryRule> {
               })
             }
           } else {
-            Err(CssParseError::ParseError {
-              message: "Expected 'not' keyword in parenthesized NOT expression".to_string(),
-            })
+            Err(perr(
+              "Expected 'not' keyword in parenthesized NOT expression",
+            ))
           }
         } else {
-          Err(CssParseError::ParseError {
-            message: "Expected 'not' keyword in parenthesized NOT expression".to_string(),
-          })
+          Err(perr(
+            "Expected 'not' keyword in parenthesized NOT expression",
+          ))
         }
       } else {
-        Err(CssParseError::ParseError {
-          message: "Expected opening parenthesis for parenthesized NOT expression".to_string(),
-        })
+        Err(perr(
+          "Expected opening parenthesis for parenthesized NOT expression",
+        ))
       }
     },
     "parenthesized_not_parser",
@@ -1853,9 +1634,7 @@ const COMBINED_NEGATION: &str = "a `not` condition cannot be combined without pa
 
 /// The error a spelling CSS does not define earns.
 fn uncombinable(reason: &'static str) -> CssParseError {
-  CssParseError::ParseError {
-    message: reason.to_string(),
-  }
+  perr(reason.to_string())
 }
 
 /// Parse an `and`-separated list of media query rules.
@@ -1974,23 +1753,19 @@ fn parenthesized_expression_parser() -> TokenParser<MediaQueryRule> {
           let _ = tokens.consume_next_token(); // consume ')'
           Ok(inner_expression)
         } else {
-          Err(CssParseError::ParseError {
-            message: "Expected closing parenthesis after parenthesized expression".to_string(),
-          })
+          Err(perr(
+            "Expected closing parenthesis after parenthesized expression",
+          ))
         }
       } else {
-        Err(CssParseError::ParseError {
-          message: "Expected opening parenthesis for parenthesized expression".to_string(),
-        })
+        Err(perr(
+          "Expected opening parenthesis for parenthesized expression",
+        ))
       }
     },
     "parenthesized_expression_parser",
   )
 }
-
-#[cfg(test)]
-#[path = "../tests/at_queries/media_query_tests.rs"]
-mod tests;
 
 #[cfg(test)]
 #[path = "../tests/at_queries/parse_media_query_test.rs"]

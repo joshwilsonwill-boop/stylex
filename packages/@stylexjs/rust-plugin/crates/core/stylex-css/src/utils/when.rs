@@ -1,5 +1,5 @@
-use stylex_structures::stylex_state_options::with_default_options;
-use stylex_types::traits::WhenMarkerValue;
+use crate::structures::stylex_state_options::with_default_options;
+use crate::types::traits::WhenMarkerValue;
 
 use crate::utils::pseudo::{is_pseudo_element, is_pseudo_selector};
 

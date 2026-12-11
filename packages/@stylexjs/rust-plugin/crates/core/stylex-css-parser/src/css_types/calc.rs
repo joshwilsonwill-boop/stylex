@@ -2,9 +2,10 @@
 CSS `calc()` expression parsing with operator precedence.
 */
 
-use stylex_macros::stylex_unreachable;
-use stylex_utils::number::{to_js_string, write_js_number};
+use stylex_css::stylex_unreachable;
+use stylex_css::utils::number::{to_js_string, write_js_number};
 
+use crate::perr;
 use crate::{
   CssParseError,
   css_types::{calc_constant::CalcConstant, common_types::Percentage},
@@ -29,7 +30,6 @@ impl CalcDimension {
   }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for CalcDimension {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(f, "{}{}", to_js_string(self.value), self.unit)
@@ -144,18 +144,11 @@ fn skip_whitespace(tokens: &mut TokenList) -> bool {
 }
 
 impl CalcValue {
-  /// Parser for individual calc values (no operators)
-  pub fn value_parser() -> TokenParser<CalcValue> {
-    TokenParser::new(Self::parse_calc_value, "calc_value")
-  }
-
   /// Parse a basic calc value: number, dimension, percentage, or constant.
   fn parse_calc_value(tokens: &mut TokenList) -> Result<CalcValue, CssParseError> {
-    let token = tokens
-      .consume_next_token_infallible()
-      .ok_or(CssParseError::ParseError {
-        message: "Expected Number, Dimension, Percentage, or Constant token".to_string(),
-      })?;
+    let token = tokens.consume_next_token_infallible().ok_or(perr(
+      "Expected Number, Dimension, Percentage, or Constant token",
+    ))?;
 
     match token {
       SimpleToken::Number(value) => Ok(CalcValue::Number(value)),
@@ -170,26 +163,19 @@ impl CalcValue {
         // Calc constant: pi, e, infinity, -infinity, NaN
         match CalcConstant::parse(&name) {
           Some(constant) => Ok(CalcValue::Constant(constant)),
-          None => Err(CssParseError::ParseError {
-            message: format!("Unknown calc constant: {}", name),
-          }),
+          None => Err(perr(format!("Unknown calc constant: {}", name))),
         }
       },
       SimpleToken::Function(name) if name == "calc" => {
         let value = Self::parse_calc_expression(tokens)?;
-        let close_token =
-          tokens
-            .consume_next_token_infallible()
-            .ok_or(CssParseError::ParseError {
-              message: "Expected closing parenthesis".to_string(),
-            })?;
+        let close_token = tokens
+          .consume_next_token_infallible()
+          .ok_or(perr("Expected closing parenthesis"))?;
 
         if matches!(close_token, SimpleToken::RightParen) {
           Ok(value)
         } else {
-          Err(CssParseError::ParseError {
-            message: "Expected closing parenthesis".to_string(),
-          })
+          Err(perr("Expected closing parenthesis"))
         }
       },
       _ => Err(CssParseError::ParseError {
@@ -199,10 +185,6 @@ impl CalcValue {
         ),
       }),
     }
-  }
-
-  pub fn parser() -> TokenParser<CalcValue> {
-    TokenParser::new(Self::parse_calc_expression, "calc_expression")
   }
 
   /// Parse calc expression with operator precedence
@@ -232,9 +214,9 @@ impl CalcValue {
 
           let had_ws_after = skip_whitespace(tokens);
           if requires_surrounding_ws && (!had_ws_before || !had_ws_after) {
-            return Err(CssParseError::ParseError {
-              message: "calc '+' and '-' operators require whitespace on both sides".to_string(),
-            });
+            return Err(perr(
+              "calc '+' and '-' operators require whitespace on both sides",
+            ));
           }
 
           let next_value = match Self::try_parse_parenthesized_group(tokens) {
@@ -274,9 +256,7 @@ impl CalcValue {
       match &values_and_operators[0] {
         CalcValueOrOperator::Value(value) => return Ok(value.clone()),
         CalcValueOrOperator::Operator(_) => {
-          return Err(CssParseError::ParseError {
-            message: "Invalid operator".to_string(),
-          });
+          return Err(perr("Invalid operator"));
         },
       }
     }
@@ -331,9 +311,7 @@ impl CalcValue {
       match &values_and_operators[0] {
         CalcValueOrOperator::Value(value) => return Ok(value.clone()),
         CalcValueOrOperator::Operator(op) => {
-          return Err(CssParseError::ParseError {
-            message: format!("Invalid operator: {}", op),
-          });
+          return Err(perr(format!("Invalid operator: {}", op)));
         },
       }
     }
@@ -343,9 +321,7 @@ impl CalcValue {
       .position(|item| matches!(item, CalcValueOrOperator::Operator(op) if op == "+" || op == "-"));
 
     match first_operator {
-      None => Err(CssParseError::ParseError {
-        message: "No valid operator found".to_string(),
-      }),
+      None => Err(perr("No valid operator found")),
       Some(op_index) => {
         let left_slice = values_and_operators[..op_index].to_vec();
         let right_slice = values_and_operators[op_index + 1..].to_vec();
@@ -383,18 +359,13 @@ impl CalcValue {
   fn try_parse_parenthesized_group(tokens: &mut TokenList) -> Result<Group, CssParseError> {
     let checkpoint = tokens.current_index;
 
-    let open_paren_token =
-      tokens
-        .consume_next_token_infallible()
-        .ok_or(CssParseError::ParseError {
-          message: "Expected opening parenthesis".to_string(),
-        })?;
+    let open_paren_token = tokens
+      .consume_next_token_infallible()
+      .ok_or(perr("Expected opening parenthesis"))?;
 
     if !matches!(open_paren_token, SimpleToken::LeftParen) {
       tokens.set_current_index(checkpoint);
-      return Err(CssParseError::ParseError {
-        message: "Expected '(' token".to_string(),
-      });
+      return Err(perr("Expected '(' token"));
     }
 
     skip_whitespace(tokens);
@@ -402,17 +373,12 @@ impl CalcValue {
     // Leaves the position at the closing parenthesis.
     let inner_expr = Self::parse_calc_expression(tokens)?;
 
-    let close_paren_token =
-      tokens
-        .consume_next_token_infallible()
-        .ok_or(CssParseError::ParseError {
-          message: "Expected closing parenthesis".to_string(),
-        })?;
+    let close_paren_token = tokens
+      .consume_next_token_infallible()
+      .ok_or(perr("Expected closing parenthesis"))?;
 
     if !matches!(close_paren_token, SimpleToken::RightParen) {
-      return Err(CssParseError::ParseError {
-        message: "Expected ')' token".to_string(),
-      });
+      return Err(perr("Expected ')' token"));
     }
 
     Ok(Group::new(inner_expr))
@@ -422,23 +388,21 @@ impl CalcValue {
   fn try_parse_operator(tokens: &mut TokenList) -> Result<String, CssParseError> {
     let token = tokens
       .consume_next_token_infallible()
-      .ok_or(CssParseError::ParseError {
-        message: "Expected operator token".to_string(),
-      })?;
+      .ok_or(perr("Expected operator token"))?;
 
     match token {
       SimpleToken::Delim('+') => Ok("+".to_string()),
       SimpleToken::Delim('-') => Ok("-".to_string()),
       SimpleToken::Delim('*') => Ok("*".to_string()),
       SimpleToken::Delim('/') => Ok("/".to_string()),
-      _ => Err(CssParseError::ParseError {
-        message: format!("Expected operator (+, -, *, /), got {:?}", token),
-      }),
+      _ => Err(perr(format!(
+        "Expected operator (+, -, *, /), got {:?}",
+        token
+      ))),
     }
   }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for CalcValue {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
@@ -467,11 +431,6 @@ impl Calc {
     Calc { value }
   }
 
-  /// Alias for [`Calc::parser`].
-  pub fn parse() -> TokenParser<Calc> {
-    Self::parser()
-  }
-
   /// Parser for calc() expressions
   pub fn parser() -> TokenParser<Calc> {
     TokenParser::new(Self::parse_calc, "calc_parser")
@@ -481,75 +440,33 @@ impl Calc {
   fn parse_calc(tokens: &mut TokenList) -> Result<Calc, CssParseError> {
     let token = tokens
       .consume_next_token_infallible()
-      .ok_or(CssParseError::ParseError {
-        message: "Expected calc function".to_string(),
-      })?;
+      .ok_or(perr("Expected calc function"))?;
 
     if let SimpleToken::Function(fn_name) = token {
       if fn_name != "calc" {
-        return Err(CssParseError::ParseError {
-          message: format!("Expected calc function, got {}", fn_name),
-        });
+        return Err(perr(format!("Expected calc function, got {}", fn_name)));
       }
     } else {
-      return Err(CssParseError::ParseError {
-        message: "Expected function token".to_string(),
-      });
+      return Err(perr("Expected function token"));
     }
 
     let calc_value = CalcValue::parse_calc_expression(tokens)?;
 
     let close_token = tokens
       .consume_next_token_infallible()
-      .ok_or(CssParseError::ParseError {
-        message: "Expected closing parenthesis".to_string(),
-      })?;
+      .ok_or(perr("Expected closing parenthesis"))?;
 
     if !matches!(close_token, SimpleToken::RightParen) {
-      return Err(CssParseError::ParseError {
-        message: "Expected closing parenthesis".to_string(),
-      });
+      return Err(perr("Expected closing parenthesis"));
     }
 
     Ok(Calc::new(calc_value))
   }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl Display for Calc {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(f, "calc({})", self.value)
-  }
-}
-
-#[cfg_attr(coverage_nightly, coverage(off))]
-pub fn calc_value_to_string(value: &CalcValue) -> String {
-  match value {
-    CalcValue::Number(n) => to_js_string(*n),
-    CalcValue::Dimension(d) => d.to_string(),
-    CalcValue::Percentage(p) => p.to_string(),
-    CalcValue::Constant(c) => c.to_string(),
-    CalcValue::Addition(op) => format!(
-      "{} + {}",
-      calc_value_to_string(&op.left),
-      calc_value_to_string(&op.right)
-    ),
-    CalcValue::Subtraction(op) => format!(
-      "{} - {}",
-      calc_value_to_string(&op.left),
-      calc_value_to_string(&op.right)
-    ),
-    CalcValue::Multiplication(op) => format!(
-      "{} * {}",
-      calc_value_to_string(&op.left),
-      calc_value_to_string(&op.right)
-    ),
-    CalcValue::Division(op) => format!(
-      "{} / {}",
-      calc_value_to_string(&op.left),
-      calc_value_to_string(&op.right)
-    ),
-    CalcValue::Group(group) => format!("({})", calc_value_to_string(&group.expr)),
   }
 }
 

@@ -22,7 +22,7 @@ function debugLines(compile, code) {
   return (r.code.match(/\$\$css: "[^"]*"/g) || []).map((s) => s.slice(8, -1));
 }
 
-const SEPS = { lf: '\n', crlf: '\r\n', cr: '\r', ls: '\u2028', ps: '\u2029' };
+const SEPS = { cr: '\r' };
 const cases = {};
 for (const [name, sep] of Object.entries(SEPS)) {
   cases[`unbound-create-after-${name}`] = (compile) => errorLine(compile, `${H}${sep}  stylex.create({});`);

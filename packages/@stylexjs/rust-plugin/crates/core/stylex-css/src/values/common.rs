@@ -1,5 +1,5 @@
+use crate::structures::raw_value::TRawValue;
 use crate::values::parser::split_value_parts;
-use stylex_structures::raw_value::TRawValue;
 
 pub fn split_value_required(
   strng: Option<&TRawValue>,

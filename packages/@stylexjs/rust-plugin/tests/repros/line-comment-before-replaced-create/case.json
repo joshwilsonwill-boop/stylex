@@ -1,8 +1,0 @@
-{
-  "note": "a line comment between = and a replaced create() call: Babel moves it to its own line before the value, oxs keeps it after =",
-  "filename": "$ROOT/src/Comp.tsx",
-  "syntax": "typescript",
-  "options": {},
-  "files": [],
-  "code": "import {\ncreate} from '@stylexjs/stylex';\nconst styles = // @ts-expect-error\ncreate({ \n}\n) as const;"
-}

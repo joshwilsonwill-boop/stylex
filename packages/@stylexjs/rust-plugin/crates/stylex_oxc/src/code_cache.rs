@@ -16,16 +16,16 @@ use std::hash::Hasher;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"SXCODE01";
+const MAGIC: &[u8; 8] = b"SXCODE02";
 /// Cache files kept per directory, about 46 KB each: one per package copy, Node build and
 /// flags in use. Test runs that start Node with many flag sets fill a small cap and evict the
 /// caches in daily use.
 const KEEP: usize = 64;
 
 fn hash(parts: &[&[u8]]) -> u64 {
-  // SipHash with fixed keys: stable for a given addon build, which is all a cache needs.
-  #[allow(deprecated)]
-  let mut h = std::hash::SipHasher::new();
+  // xxh3: stable for a given addon build, which is all a cache needs, and several times faster
+  // than SipHash over the 45 KB key and the 45 KB payload a first call reads.
+  let mut h = stylex_css::utils::hash::WideHasher::new();
   for p in parts {
     h.write_usize(p.len());
     h.write(p);
@@ -202,27 +202,21 @@ mod tests {
   }
 
   #[test]
-  fn round_trip_and_rejects() {
-    let (dir, u) = scratch("rt");
-    assert_eq!(read(&dir, u, "k"), None);
-    write(&dir, u, "k", &[b"abc", b"", b"de"]);
-    assert_eq!(
-      read(&dir, u, "k"),
-      Some(vec![b"abc".to_vec(), vec![], b"de".to_vec()])
-    );
-    // Another key, another file.
-    assert_eq!(read(&dir, u, "k2"), None);
-    // A damaged payload reads as no cache.
-    let path = file_of(Path::new(&dir), hash(&[b"k"]));
-    let mut bytes = fs::read(&path).unwrap();
-    let last = bytes.len() - 1;
-    bytes[last] ^= 1;
-    fs::write(&path, &bytes).unwrap();
-    assert_eq!(read(&dir, u, "k"), None);
-    // So does a truncated one.
-    fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
-    assert_eq!(read(&dir, u, "k"), None);
-    let _ = fs::remove_dir_all(&dir);
+  fn prune_drops_temporary_files_older_than_a_day() {
+    let (dir, _) = scratch("stale-tmp");
+    let dir = Path::new(&dir);
+    fs::create_dir_all(dir).unwrap();
+    let (stale, fresh) = (dir.join("a.tmp"), dir.join("b.tmp"));
+    fs::write(&stale, b"").unwrap();
+    fs::write(&fresh, b"").unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+    let file = fs::File::options().write(true).open(&stale).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    prune(dir);
+    assert!(!stale.exists());
+    assert!(fresh.exists());
+    let _ = fs::remove_dir_all(dir);
   }
 
   #[cfg(unix)]

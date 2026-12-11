@@ -1,7 +1,0 @@
-{
-  "note": "props() folding a dynamic style call with a constant argument (st2.root(0.2) in a conditional array) runs the compiled arrow in a scope of its own (run_compiled_arrow), so a file binding left in it (colors.button, colors destructured from foo()) is unbound: oxs says Referenced constant is not defined., Babel evaluates it in the file and says Unsupported expression: VariableDeclarator",
-  "filename": "$ROOT/src/a.js",
-  "options": {},
-  "files": [],
-  "code": "import * as sx from \"@stylexjs/stylex\";\nconst { colors } = foo();\nconst st2 = sx.create({ root: (v) => ({ color: colors.button }) });\nexport function C(props) {\n  return sx.attrs(props.on ? [st2.root(0.2)] : null);\n}\n"
-}

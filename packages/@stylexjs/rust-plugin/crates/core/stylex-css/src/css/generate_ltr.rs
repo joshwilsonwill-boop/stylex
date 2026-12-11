@@ -1,8 +1,6 @@
-use std::borrow::Cow;
-
-use stylex_constants::constants::logical_to_ltr::{INLINE_PROPERTY_TO_LTR, PROPERTY_TO_LTR};
-use stylex_enums::style_resolution::StyleResolution;
-use stylex_structures::{
+use crate::constants::logical_to_ltr::{INLINE_PROPERTY_TO_LTR, PROPERTY_TO_LTR};
+use crate::enums::style_resolution::StyleResolution;
+use crate::structures::{
   pair::{Pair, PairCow},
   stylex_state_options::StyleXStateOptions,
 };
@@ -18,10 +16,7 @@ pub fn generate_ltr<'a>(pair: &'a Pair, options: &StyleXStateOptions) -> PairCow
     }
 
     if let Some(&inline_to_ltr_value) = INLINE_PROPERTY_TO_LTR.get(key) {
-      return PairCow {
-        key: Cow::Borrowed(inline_to_ltr_value),
-        value: Cow::Borrowed(pair.value.as_str()),
-      };
+      return PairCow::new(inline_to_ltr_value, pair.value.as_str());
     }
   }
 
@@ -62,23 +57,14 @@ fn property_to_ltr(pair: &Pair) -> PairCow<'_> {
         });
       }
 
-      PairCow {
-        key: Cow::Borrowed(pair.key.as_str()),
-        value: Cow::Owned(new_val),
-      }
+      PairCow::new(pair.key.as_str(), new_val)
     },
     "float" | "clear" => logical_to_physical_ltr(pair.value.as_str())
-      .map(|value| PairCow {
-        key: Cow::Borrowed(pair.key.as_str()),
-        value: Cow::Borrowed(value),
-      })
+      .map(|value| PairCow::new(pair.key.as_str(), value))
       .unwrap_or_else(|| PairCow::borrowed(pair)),
     k => {
       if let Some(&physical) = PROPERTY_TO_LTR.get(k) {
-        PairCow {
-          key: Cow::Borrowed(physical),
-          value: Cow::Borrowed(pair.value.as_str()),
-        }
+        PairCow::new(physical, pair.value.as_str())
       } else {
         PairCow::borrowed(pair)
       }

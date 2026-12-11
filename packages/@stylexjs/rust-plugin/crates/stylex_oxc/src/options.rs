@@ -5,10 +5,10 @@
 //! Function options arrive as `{"__oxsFn": id}` markers.
 
 use serde_json::Value as J;
-use stylex_enums::{
+use stylex_css::enums::{
   property_validation_mode::PropertyValidationMode, style_resolution::StyleResolution,
 };
-use stylex_structures::stylex_state_options::StyleXStateOptions;
+use stylex_css::structures::stylex_state_options::StyleXStateOptions;
 
 use crate::value::{Obj, Val};
 
@@ -37,25 +37,19 @@ pub struct Opts {
   /// A file name that only picks the parser dialect (for example `input.tsx`) when the file
   /// has no name. Never used for hashing, resolution or debug paths.
   pub syntax_hint: Option<String>,
+  /// Babel parsed this text and raised its early errors already (js/babel.js), so `parse` skips
+  /// the early-error check. Per file, never for files read for cross-file parsing.
+  pub host_parsed: bool,
   pub import_sources: Vec<ImportSource>,
   pub runtime_injection: Option<RuntimeInjection>,
-  pub dev: bool,
   pub dev_class_names: bool,
-  pub debug: bool,
   pub debug_data_prop: bool,
-  pub minified_keys: bool,
   pub inlined_conditional_merge: bool,
-  pub media_query_order: bool,
-  pub style_resolution: StyleResolution,
-  pub validation_mode: PropertyValidationMode,
-  pub prefix: String,
   pub module_resolution: Option<ModuleResolution>,
   pub env: std::rc::Rc<Obj>,
   pub sx_prop_name: Option<String>,
   pub treeshake_compensation: bool,
   pub css: StyleXStateOptions,
-  pub test: bool,
-  pub enable_dev_class_names: bool,
   /// JS callbacks by id (`crate::eval::call_js`). The custom `filePathResolver` (or the Jest
   /// commonJS resolver the host adds), `getCanonicalFilePath`, `debugFilePath`.
   pub resolver_fn: Option<u32>,
@@ -77,27 +71,11 @@ pub struct Opts {
   pub line_map: Option<Vec<(u32, u32, u32)>>,
   /// When to parse as Flow (`flow` option). See `parse.rs`.
   pub flow: crate::parse::FlowOptions,
-  /// oxs only, set by js/babel.js. Folded props in JSX spreads and sx props print as
-  /// `{...__oxs_folded_props__(expr)}` so the adapter can finish them at Program exit, where
-  /// Babel's plugin folds them (after any JSX transform has run).
-  pub jsx_fold_marker: bool,
+  /// oxs only, set by js/babel.js: the output reports the edits (`Output::edits`), which the
+  /// adapter applies to Babel's AST.
+  pub edits: bool,
   /// The host parsed the file as a script (`js/babel.js` with sourceType `script`).
   pub script: bool,
-  /// oxs only, set by babel.js: a type-stripping plugin shares Babel's pass, so names in type
-  /// positions are gone before StyleX prunes unused styles.
-  pub types_stripped: bool,
-  /// oxs only, set by babel.js: every folded props()/attrs() call gets the fold marker, which
-  /// the adapter unwraps at Program exit (React Compiler in the pass sees the calls).
-  pub fold_marker_all: bool,
-  /// oxs only, set by babel.js when other plugins share the pass: the declarations a bailed
-  /// props() call hoists carry a marker, so the adapter can add them at Program exit as Babel
-  /// does, after the other plugins' visitors.
-  pub exit_hoist_marker: bool,
-  /// oxs only, set by babel.js: the destructuring transform shares the pass, and clones the
-  /// initializer of a destructuring declaration (`Cx::unpositioned`).
-  pub destructuring_clones: bool,
-  /// oxs only, set by babel.js: the arrow functions transform shares the pass.
-  pub arrows_transformed: bool,
 }
 
 fn b(o: &J, k: &str, d: bool) -> bool {
@@ -107,8 +85,7 @@ fn b(o: &J, k: &str, d: bool) -> bool {
 impl Opts {
   /// Sets `classNamePrefix` as `from_json` would have. Returns the previous prefix.
   pub fn set_prefix(&mut self, prefix: String) -> String {
-    self.css.core.class_name_prefix.clone_from(&prefix);
-    std::mem::replace(&mut self.prefix, prefix)
+    std::mem::replace(&mut self.css.class_name_prefix, prefix)
   }
 
   pub fn from_json(o: &J) -> Opts {
@@ -180,34 +157,29 @@ impl Opts {
     let dev = b(o, "dev", false);
     let debug = b(o, "debug", dev);
     let debug_data_prop = b(o, "enableDebugDataProp", debug);
-    let mut css = StyleXStateOptions::default();
-    css.core.dev = dev;
-    css.core.debug = debug;
-    css.core.test = b(o, "test", false);
-    css.core.class_name_prefix = prefix.clone();
-    css.core.style_resolution = style_resolution.clone();
-    css.core.property_validation_mode = validation_mode.clone();
-    css.core.enable_font_size_px_to_rem = b(o, "enableFontSizePxToRem", false);
-    css.core.enable_logical_styles_polyfill = b(o, "enableLogicalStylesPolyfill", false);
-    css.core.enable_legacy_value_flipping = b(o, "enableLegacyValueFlipping", false);
-    css.core.enable_ltr_rtl_comments = b(o, "enableLTRRTLComments", false);
-    css.core.enable_media_query_order = b(o, "enableMediaQueryOrder", true);
-    css.core.enable_minified_keys = b(o, "enableMinifiedKeys", true);
+    let css = StyleXStateOptions {
+      dev,
+      debug,
+      test: b(o, "test", false),
+      class_name_prefix: prefix,
+      style_resolution,
+      property_validation_mode: validation_mode,
+      enable_font_size_px_to_rem: b(o, "enableFontSizePxToRem", false),
+      enable_logical_styles_polyfill: b(o, "enableLogicalStylesPolyfill", false),
+      enable_legacy_value_flipping: b(o, "enableLegacyValueFlipping", false),
+      enable_ltr_rtl_comments: b(o, "enableLTRRTLComments", false),
+      enable_media_query_order: b(o, "enableMediaQueryOrder", true),
+      enable_minified_keys: b(o, "enableMinifiedKeys", true),
+    };
     Opts {
       filename: o.get("filename").and_then(J::as_str).map(String::from),
       syntax_hint: o.get("__syntaxHint").and_then(J::as_str).map(String::from),
+      host_parsed: false,
       import_sources,
       runtime_injection,
-      dev,
       dev_class_names: b(o, "enableDevClassNames", dev),
-      debug,
       debug_data_prop,
-      minified_keys: b(o, "enableMinifiedKeys", true),
       inlined_conditional_merge: b(o, "enableInlinedConditionalMerge", true),
-      media_query_order: b(o, "enableMediaQueryOrder", true),
-      style_resolution,
-      validation_mode,
-      prefix,
       module_resolution,
       env,
       treeshake_compensation: b(o, "treeshakeCompensation", false),
@@ -217,8 +189,6 @@ impl Opts {
         _ => Some("sx".into()),
       },
       css,
-      test: b(o, "test", false),
-      enable_dev_class_names: b(o, "enableDevClassNames", dev),
       resolver_fn: o
         .get("unstable_moduleResolution")
         .and_then(|m| m.get("filePathResolver"))
@@ -258,13 +228,8 @@ impl Opts {
         _ => vec![],
       },
       flow: crate::parse::FlowOptions::from_json(o),
-      jsx_fold_marker: b(o, "jsxFoldMarker", false),
+      edits: b(o, "edits", false),
       script: b(o, "script", false),
-      types_stripped: b(o, "typesStripped", false),
-      fold_marker_all: b(o, "foldMarkerAll", false),
-      exit_hoist_marker: b(o, "exitHoistMarker", false),
-      destructuring_clones: b(o, "destructuringClones", false),
-      arrows_transformed: b(o, "arrowsTransformed", false),
     }
   }
 }
