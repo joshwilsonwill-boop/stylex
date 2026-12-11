@@ -104,6 +104,9 @@ for (const [form, f] of Object.entries(forms)) {
     ['cross-unterminated-template', 'export const a = `abc\n'],
     ['cross-let-single-statement', 'if (x) let y = 1;\nexport const a = "red";\n'],
     ['cross-class-without-name', 'class { }\nexport const a = "red";\n'],
+    ['cross-bigint-legacy-octal', 'export const a = 08n;\n'],
+    ['cross-radix-digit', 'export const a = 0b2;\n'],
+    ['cross-let-as-identifier', 'let = ;\nexport const a = "red";\n'],
   ];
   // Plain, then colored: `<id> (colors)`.
   for (const [id, body, force] of [...bodies.map((b) => [...b, '0']), ...bodies.map(([i, b]) => [`${i} (colors)`, b, '1'])]) {

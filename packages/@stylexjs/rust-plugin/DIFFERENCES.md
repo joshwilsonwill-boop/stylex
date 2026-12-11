@@ -48,7 +48,7 @@ does not parse throws Babel's `unknown: <message> (<line>:<column>)` and the fra
 
 | case | Babel | oxs |
 |---|---|---|
-| the imported file has a syntax error the importing file would also word differently (below), such as `export const x = 08n;` | `unknown: Legacy octal literals are not allowed in strict mode. (1:17)` | oxc's text and location, with that file's frame. Other syntax errors use Babel's wording |
+| the imported file has a syntax error the importing file would also word differently (below), such as `a?.b = 1;` | `unknown: Support for the experimental syntax 'optionalChainingAssign' isn't currently enabled (1:1):` | oxc's text and location, with that file's frame. Other syntax errors use Babel's wording |
 | the imported file has Flow, TypeScript or JSX syntax, `export const tokens: T = stylex.defineVars(...)` | `parseSync(code, {babelrc: true})` reads the Babel config on disk. With none, the syntax fails to parse and Babel throws `unknown: Missing initializer in const declaration. (2:19)` with that file's frame. With a config that parses it, Babel throws `There was error when attempting to parse the imported file.` | parses the file as it parses any file and throws the second message, as Babel does with a config that parses it. oxs cannot read Babel config files, and a project that imports typed theme files has such a config |
 
 ## Syntax errors
@@ -60,7 +60,7 @@ position, in every file and in cross-file imports (`crates/stylex_oxc/src/early.
 
 | case | Babel | oxs |
 |---|---|---|
-| `a?.b = 1;`, `let = ;`, `x = 08n;` | `Support for the experimental syntax 'optionalChainingAssign' isn't currently enabled` (with Babel's config hint after the frame), `Unexpected reserved word 'let'.`, `Legacy octal literals are not allowed in strict mode.` | throws oxc's parse error text. Parse errors use Babel's wording for unexpected and missing tokens, a missing semicolon, unterminated strings and templates, `let` in a single-statement context and a class without a name |
+| `a?.b = 1;` | `Support for the experimental syntax 'optionalChainingAssign' isn't currently enabled`, with Babel's config hint after the frame | throws oxc's parse error text. Parse errors use Babel's wording for unexpected and missing tokens, a missing semicolon, unterminated strings and templates, `let` in a single-statement context or as an identifier, a class without a name, and malformed numbers (radix digits, separators, exponents, BigInt suffixes) |
 | a Flow file with runtime syntax (`match`, `component`, `hook`) that exports a name twice, repeats a regex flag, or uses `#x in o` | compiles (hermes-parser does not check these) | throws. Flow's or oxc's parser rejects the file before lowering |
 | a `.tsx` file with JSX and a generic arrow without a comma, `const f = <T>(a: T) => a;` next to `<div />` | compiles (Babel tries an arrow before JSX) | throws. oxc reads `<T>` as JSX, as TypeScript does, which rejects the file too. A `.tsx` file without JSX parses as TypeScript and compiles |
 | a file with no StyleX import, sx prop or atoms import that does not parse | throws | returns the file unchanged without parsing it. The bundler or Babel parses every module itself and reports the error |

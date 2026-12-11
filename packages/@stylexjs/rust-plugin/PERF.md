@@ -134,6 +134,9 @@ Notes on the table:
   26.1 to 21.3 ms (best of 15). The whole file, interleaved fresh processes: 2 to 8% faster in
   three runs (A/A 1.000 and 1.009). The post-parse nesting walk is 7.4 ms of the file and stays:
   the pre-scan cannot prove its budgets (it does not count member, call or `*` chains).
+  The search for the first `sx` prop walked the whole tree whenever the text held `sx`, as in
+  `MozOsxFontSmoothing`; it now walks only when an occurrence stands alone (no name character
+  on either side). lotsOfStyles.js natively: 453.6 to 446.0 ms (median of 6, alternating).
 - **First call: V8 code cache.** `js/index.js` is now a small loader. It compiles `main.js`
   (the API, the old `index.js`) and `options.js` with `vm.Script` and keeps V8's cached data
   in a per-user directory under the temp directory (`stylex-rust-plugin-<uid>`, mode 700),
@@ -142,6 +145,9 @@ Notes on the table:
   first call of create-complex.js went from 7.44 to 5.68 ms (80 fresh processes per build,
   interleaved, A/A within 1.6%; oj 2.86). The first call after the load went from 3.47 to
   1.53 ms. The first process after an install or upgrade pays about 1.4 ms more, once.
+  A cache written by a process that only loaded the package (a build tool's config step)
+  lacks the functions a transform compiles, and the first call then took 3.5 ms again: such a
+  cache is marked, and the next process that compiles a file replaces it once.
   `NODE_DISABLE_COMPILE_CACHE=1` and vm contexts (Jest) use plain `require`, which costs
   about 0.6 ms more than before (one more module). Node's own compile cache
   (`module.enableCompileCache()`) was slower here (8.15 against 7.21 ms) and turns on for the

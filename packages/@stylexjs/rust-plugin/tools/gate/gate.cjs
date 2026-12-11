@@ -360,6 +360,24 @@ async function main() {
       },
     },
     {
+      // fuzz2 on the programs it gives runtime injection (an import added at the top of the file,
+      // next to the file's own top comments and imports): 40,000 generated, about 12,700 compared.
+      name: 'fuzz2 runtimeInjection smoke vs the Babel plugin',
+      skip: !fs.existsSync(path.join(pkg, 'tools/fuzz2/run.cjs')) || !fs.readFileSync(path.join(pkg, 'tools/fuzz2/run.cjs'), 'utf8').includes('--only-tag'),
+      run: () =>
+        node('fuzz2-ri', ['tools/fuzz2/run.cjs', '--count', '40000', '--seed', 'gate-ri-1', '--only-tag', 'opt:runtimeInjection', '--jobs', String(jobs), '--out', path.join(scratch, 'fuzz2-ri')]),
+      ids: (r) => {
+        const s = readJson(path.join(scratch, 'fuzz2-ri/summary.json'));
+        const ok = r.code === 0 && s && s.against === 0 && s.compared > 0;
+        return {
+          ids: ok ? ['fuzz > fuzz2 runtimeInjection gate-ri-1'] : [],
+          passed: ok ? 1 : 0,
+          total: 1,
+          note: s ? `${s.against} against in ${s.compared} compared` : 'no summary',
+        };
+      },
+    },
+    {
       // The third fuzzer (file trees, comments, Flow and TS, JSX positions, options). Differences
       // under open items (tools/fuzz3/known.json, comment placement) do not fail it.
       name: 'fuzz3 smoke vs the Babel plugin',

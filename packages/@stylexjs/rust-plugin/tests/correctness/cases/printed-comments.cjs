@@ -65,6 +65,13 @@ const programs = {
   // A comment after an sx prop belongs to the spread that replaces it, which has no location.
   'sx-then-multiline-comment': "const styles = stylex.create({a: {color: 'red'}, b: {color: 'blue'}});\nexport const C = ({x}) => <span sx={[styles.a, x && styles.b]} /*\n * multi\n * line\n */ onClick={x} />;",
   'sx-then-line-comment': "const styles = stylex.create({a: {color: 'red'}});\nexport const C = ({x}) => <span sx={styles.a} // note\n  onClick={x} />;",
+  // Comments inside the braces of an sx value that bails are the value's: they stay in the call.
+  'sx-bail-trailing-block': "const styles = stylex.create({dyn: (w) => ({width: w})});\nexport const C = ({x}) => <div sx={styles.dyn(x) /* keep */ } />;",
+  'sx-bail-trailing-line': "const styles = stylex.create({dyn: (w) => ({width: w})});\nexport const C = ({x}) => <div sx={styles.dyn(x) // keep\n} />;",
+  'sx-bail-leading-block': "const styles = stylex.create({dyn: (w) => ({width: w})});\nexport const C = ({x}) => <div sx={/* keep */ styles.dyn(x)} />;",
+  'sx-string-then-multiline-comment': 'export const C = () => <div sx={"str"} /*\n */ />;',
+  // A line comment between `=` and a create() inside a wrapper stays the wrapper's.
+  'line-comment-before-wrapped-create': "export const styles = // note\n  stylex.create({a: {color: 'red'}}) || null;",
   // Comments between the parentheses of a props() call with no arguments stay in the object.
   'empty-props-two-blocks': 'export const C = () => <span {...stylex.props(/* a */ /* b */)} />;',
   'empty-props-block': 'export const x = stylex.props(/* a */);',

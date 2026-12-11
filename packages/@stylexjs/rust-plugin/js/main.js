@@ -576,7 +576,11 @@ function verifyOutput(text, filename, syntaxHint) {
   throw new Error(`oxs output does not parse (OXS_VERIFY_OUTPUT): ${first.message}`);
 }
 
+// Transforms run in this process (js/index.js keeps a code cache that covers them).
+let transforms = 0;
+
 function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows = true) {
+  transforms++;
   let out;
   let failure = null;
   const host = entry.host;
@@ -716,6 +720,7 @@ Object.defineProperty(module.exports, 'transformInBabel', {
   value: (options, code, filename, plugins, inputSourceMap) => transformWith(options, code, filename, plugins, inputSourceMap, false),
 });
 Object.defineProperty(module.exports, 'HostThrow', { value: HostThrow });
+Object.defineProperty(module.exports, 'transformCount', { value: () => transforms });
 Object.defineProperty(module.exports, 'PREFIX', { value: PREFIX });
 // For js/babel.js: Babel's option diagnostics for these options, logged before a file's error.
 Object.defineProperty(module.exports, 'optionErrors', { value: (options) => entryFor(options).errors });

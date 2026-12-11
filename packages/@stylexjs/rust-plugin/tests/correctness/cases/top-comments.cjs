@@ -44,4 +44,16 @@ for (const [name, top] of Object.entries(tops)) {
   cases[`${name}-inject-merged`] = (compile, { which }) =>
     printed(compile, which, `${top}\nimport "@stylexjs/stylex/lib/stylex-inject";\n${body}`, { runtimeInjection: true });
 }
+// fuzz2's shapes for the same regression: a named runtime module the file already imports bare,
+// and a CommonJS StyleX import.
+cases['flow-block-inject-named-runtime-merged'] = (compile, { which }) =>
+  printed(compile, which, "/* @flow strict */\nimport 'my-runtime';\nconst sx = require('stylex');\nexport const s = sx.create({a: {color: 'red'}});\n", {
+    runtimeInjection: { from: 'my-runtime', as: 'inject' },
+    importSources: ['stylex'],
+  });
+cases['flow-line-inject-string-merged-named-source'] = (compile, { which }) =>
+  printed(compile, which, "// @flow\nimport '@stylexjs/stylex/lib/stylex-inject';\nimport { css } from 'react-strict-dom';\nexport const s = css.create({a: {color: 'red'}});\n", {
+    runtimeInjection: '@stylexjs/stylex/lib/stylex-inject',
+    importSources: [{ from: 'react-strict-dom', as: 'css' }],
+  });
 module.exports = cases;

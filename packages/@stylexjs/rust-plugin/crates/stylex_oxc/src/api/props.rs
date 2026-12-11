@@ -106,16 +106,25 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
               self.visit_jsx_attribute_item(attr);
             }
             self.record_bailed_exprs(&[Some(e)], bail_index);
-            // Splice around the value so edits inside it (atoms, hoists) still apply.
-            let es = e.span();
+            // Splice around the value so edits inside it (atoms, hoists) still apply. Comments
+            // between the braces and the value are the value's in Babel, so they stay.
+            let code = self.cx.code;
+            let open = (c.span.start + 1) as usize;
+            let close = (c.span.end - 1) as usize;
+            let inner_start =
+              open + (code[open..close].len() - code[open..close].trim_start().len());
+            let inner_end = open + code[open..close].trim_end().len();
             self.cx.edits.replace(
-              Span::new(a.span.start, es.start),
+              Span::new(a.span.start, inner_start as u32),
               format!("{{...{ns}.props("),
             );
+            // A line comment kept after the value would swallow the closing `)}`.
+            let tail = &code[(e.span().end as usize).min(inner_end)..inner_end];
+            let close_text = if tail.contains("//") { "\n)}" } else { ")}" };
             self
               .cx
               .edits
-              .replace(Span::new(es.end, a.span.end), ")}".into());
+              .replace(Span::new(inner_end as u32, a.span.end), close_text.into());
             self.in_bail += 1;
             self.visit_expression(e);
             self.in_bail -= 1;
@@ -1077,6 +1086,20 @@ fn new_runtime_name(scope: &Scope<'_, '_>, pos: u32) -> String {
   .to_string()
 }
 
+/// Whether `text` may hold a JSX attribute named `name`: an occurrence of it that no ASCII name
+/// character (letters, digits, `_`, `$`, `-`, `:`) touches on either side. Only a shortcut
+/// around the tree walk below: anything else, comments and strings included, keeps the walk.
+fn may_name_attribute(text: &str, name: &str) -> bool {
+  if name.is_empty() {
+    return text.contains(name);
+  }
+  let name_char = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'-' | b':');
+  let b = text.as_bytes();
+  memchr::memmem::find_iter(b, name.as_bytes()).any(|i| {
+    !(i > 0 && name_char(b[i - 1])) && !b.get(i + name.len()).is_some_and(|&c| name_char(c))
+  })
+}
+
 /// The start of the first lowercase JSX element with an `sx` expression attribute, in Babel's
 /// visiting order.
 fn first_sx_prop(program: &Program<'_>, sx: &str) -> Option<u32> {
@@ -1106,7 +1129,7 @@ fn first_sx_prop(program: &Program<'_>, sx: &str) -> Option<u32> {
       walk::walk_jsx_opening_element(self, it);
     }
   }
-  if !program.source_text.contains(sx) {
+  if !may_name_attribute(program.source_text, sx) {
     return None;
   }
   let mut f = Find { sx, at: None };

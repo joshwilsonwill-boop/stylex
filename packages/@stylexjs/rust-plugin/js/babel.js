@@ -136,17 +136,69 @@ function pluginName(p) {
 }
 
 // Parses with the file's own parser options. A parserOverride (hermes-parser, for example)
-// leaves parserOpts.plugins empty, so retry with the common syntax plugins.
-function parse(code, file) {
+// leaves parserOpts.plugins empty, so retry with the common syntax plugins. hermes-parser reads
+// every file as Flow, so then Flow is on for the whole file too: without `all`, Babel's Flow
+// plugin needs an `@flow` comment first to read `f<?T>(x)` and `new C<T>()` as type arguments.
+// hermes-parser as babel-plugin-syntax-hermes-parser finds it from the project, or null.
+let hermesParserCache;
+function hermesParser(file) {
+  if (hermesParserCache !== undefined) return hermesParserCache;
+  hermesParserCache = null;
+  try {
+    const paths = [file.opts.cwd || process.cwd(), __dirname];
+    const pluginDir = nodePath.dirname(require.resolve('babel-plugin-syntax-hermes-parser/package.json', { paths }));
+    hermesParserCache = require(require.resolve('hermes-parser', { paths: [pluginDir, ...paths] }));
+  } catch {}
+  return hermesParserCache;
+}
+
+function parse(code, file, readBack = false) {
   const { parser } = babelDeps();
   const parserOpts = file.opts.parserOpts || {};
+  const names = (parserOpts.plugins || []).map(pluginName);
+  const overrides = (file.opts.plugins || []).filter((p) => p != null && typeof p.parserOverride === 'function');
+  // Under a parserOverride (hermes-parser) the file is Flow throughout: read it as Flow first, or
+  // `f<T>(x)` would parse as the comparisons `f < T > x`.
+  if (overrides.length && !names.includes('typescript') && !/\.tsx?$/.test(file.opts.filename || '')) {
+    return parseFlow(code, file, parserOpts, overrides, readBack);
+  }
   try {
     return parser.parse(code, parseOptions(file, parserOpts));
   } catch (error) {
-    const names = (parserOpts.plugins || []).map(pluginName);
+    if (names.includes('typescript')) throw error;
     const extra = ['jsx', 'flow'].filter((p) => !names.includes(p));
-    if (!extra.length || names.includes('typescript')) throw error;
+    if (!extra.length) throw error;
     return parser.parse(code, parseOptions(file, parserOpts, extra));
+  }
+}
+
+function parseFlow(code, file, parserOpts, overrides, readBack) {
+  const { parser } = babelDeps();
+  // A Flow syntax plugin in the pass (flow-strip-types) may have added `flow` without `all`.
+  const plugins = (parserOpts.plugins || []).filter((p) => pluginName(p) !== 'flow');
+  if (!plugins.some((p) => pluginName(p) === 'jsx')) plugins.push('jsx');
+  plugins.push(['flow', { all: true }]);
+  try {
+    return parser.parse(code, { ...parseOptions(file, parserOpts), plugins });
+  } catch (flowError) {
+    // Compiled text with Flow that only the file's own parser reads (an annotated catch
+    // parameter): read it back with that parser.
+    if (!readBack) throw flowError;
+    // hermes-parser itself, with Flow on throughout: the plugin's own call detects Flow by an
+    // @flow comment, which flow-strip-types may have dropped from the program.
+    const hermes = hermesParser(file);
+    if (hermes != null) {
+      try {
+        return hermes.parse(code, { babel: true, flow: 'all', sourceType: parseOptions(file, parserOpts).sourceType, sourceFilename: file.opts.filename ?? undefined });
+      } catch {}
+    }
+    for (const p of overrides) {
+      try {
+        const ast = p.parserOverride(code, parseOptions(file, parserOpts), parser.parse);
+        if (ast != null) return ast;
+      } catch {}
+    }
+    throw flowError;
   }
 }
 
@@ -625,13 +677,15 @@ function unlocateCommentedRoots(ast, code, ranges, copied) {
     // node's comments: a comment after the replaced text prints as the new node's.
     const trail = node.trailingComments;
     if (trail != null && trail.length > 0 && node.start != null && node.loc != null) {
-      const end = rangeEnd(node.start);
+      // The replacement may be split around text it kept (`sx={x}` -> `{...stylex.props(x)}`).
+      const end = node.end != null && inRange(node.start) >= 0 ? rangeEnd(node.end - 1) : -1;
       if (end >= 0 && node.end === end && trail.every((c) => c.start >= end)) node.loc = null;
     }
     const lead = node.leadingComments;
     if (lead == null || lead.length === 0 || node.start == null) return;
     const start = inRange(node.start);
-    if (start >= 0 && lead.every((c) => c.end <= start)) {
+    // Only a node the replacement holds whole: `create() as const` keeps its own location.
+    if (start >= 0 && lead.every((c) => c.end <= start) && (node.end == null || node.end <= rangeEnd(node.start))) {
       node.loc = null;
       if (node.type === 'Identifier' && node.name.startsWith('_')) moved.set(node.name, node);
     }
@@ -995,7 +1049,7 @@ function stylexOxsPlugin(api, rawOptions) {
           const beforeComments = mayBeEdited(state) && Array.isArray(file.ast.comments) ? file.ast.comments : null;
           const beforeProgram = beforeComments != null ? { type: 'Program', body: path.node.body, directives: path.node.directives, leadingComments: path.node.leadingComments, innerComments: path.node.innerComments, trailingComments: path.node.trailingComments } : null;
           const namesBefore = otherPluginsInPass(state) ? localNames(path.node.body) : null;
-          const parsed = parse(result.code, file);
+          const parsed = parse(result.code, file, true);
           if (result.generated != null || result.copied != null) {
             unlocateCommentedRoots(parsed, result.code, result.generated || [], result.copied);
           }

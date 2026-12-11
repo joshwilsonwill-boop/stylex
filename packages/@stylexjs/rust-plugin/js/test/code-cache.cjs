@@ -48,7 +48,6 @@ try {
     assert.strictEqual(fs.statSync(cacheDir).mode & 0o777, 0o700);
     assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
   }
-  const bytes = fs.readFileSync(file);
   fs.utimesSync(file, new Date(0), new Date(0));
   assert.strictEqual(run(path.join(JS, 'index.js')), plain);
   assert.strictEqual(fs.statSync(file).mtimeMs, 0, 'a usable cache is not rewritten');
@@ -57,8 +56,24 @@ try {
   assert.deepStrictEqual(files(), written, 'the code of -e is not part of the key');
   assert.strictEqual(fs.statSync(file).mtimeMs, 0);
 
+  // A cache from a process that only loaded the package is replaced by the next process that
+  // compiles a file, and that one stays.
+  fs.rmSync(file);
+  run(path.join(JS, 'index.js'), {}, 'require(process.argv[1])');
+  assert.deepStrictEqual(files(), written, 'a load-only process writes the cache');
+  const loadOnly = fs.readFileSync(file);
+  fs.utimesSync(file, new Date(0), new Date(0));
+  run(path.join(JS, 'index.js'), {}, 'require(process.argv[1])');
+  assert.strictEqual(fs.statSync(file).mtimeMs, 0, 'another load-only process leaves it');
+  assert.strictEqual(run(path.join(JS, 'index.js')), plain);
+  assert.ok(fs.readFileSync(file).length > loadOnly.length, 'a compiling process replaces it');
+  fs.utimesSync(file, new Date(0), new Date(0));
+  assert.strictEqual(run(path.join(JS, 'index.js')), plain);
+  assert.strictEqual(fs.statSync(file).mtimeMs, 0, 'a complete cache is not rewritten');
+  const bytes2 = fs.readFileSync(file);
+
   // A damaged file is not used and gets rewritten.
-  const damaged = Buffer.from(bytes);
+  const damaged = Buffer.from(bytes2);
   damaged[damaged.length - 1] ^= 0xff;
   fs.writeFileSync(file, damaged);
   assert.strictEqual(run(path.join(JS, 'index.js')), plain);

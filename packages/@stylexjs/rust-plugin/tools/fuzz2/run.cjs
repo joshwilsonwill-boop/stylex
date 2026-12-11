@@ -12,6 +12,8 @@
 // oxs's Babel drop-in (tools/fuzz2/differ.cjs). Independent of tools/fuzz.
 //   node tools/fuzz2/run.cjs --seed S --count N [--jobs J] [--out DIR] [--oxs-pkg DIR]
 //        [--case i]  rerun one program and print everything
+//        [--options JSON]  merge these plugin options into every program's
+//        [--only-tag T]    compare only programs with a tag starting with T (others: skipped)
 // Writes DIR/summary.json and DIR/report.md, and DIR/cases/<sig>.json with a minimized example
 // of every failure signature. Exit 1 when any program counts against oxs.
 
@@ -33,6 +35,11 @@ const jobs = Number(arg('--jobs', Math.max(2, Math.min(16, Math.floor(os.cpus().
 const out = path.resolve(arg('--out', path.join(pkg, '.build/fuzz2', seed)));
 const oxsPkg = arg('--oxs-pkg', null);
 const oneCase = arg('--case', null);
+// --options '{"runtimeInjection":true}': merged into every program's options
+const forced = arg('--options', null);
+if (forced) JSON.parse(forced);
+// --only-tag opt:runtimeInjection: generate as usual, compare only programs with such a tag
+const onlyTag = arg('--only-tag', null);
 const { NOT_COMPARED, PASS } = require('./differ.cjs');
 const HARMLESS = new Set(['warning-repeat', 'icu-collation']);
 
@@ -61,7 +68,7 @@ async function main() {
     let live = 0;
     const n = Math.max(1, Math.min(jobs, Math.ceil(idx.length / 20)));
     for (let w = 0; w < n; w++) {
-      const child = fork(__filename, ['--worker'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], env: { ...process.env, FUZZ2_OXS_PKG: oxsPkg ? path.resolve(oxsPkg) : '' } });
+      const child = fork(__filename, ['--worker'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], env: { ...process.env, FUZZ2_OXS_PKG: oxsPkg ? path.resolve(oxsPkg) : '', ...(forced ? { FUZZ2_OPTIONS: forced } : {}), ...(onlyTag ? { FUZZ2_ONLY_TAG: onlyTag } : {}) } });
       live++;
       const feed = () => (next < idx.length ? child.send({ seed, i: idx[next++], full: oneCase != null }) : child.send({ done: true }));
       child.on('message', (m) => {
@@ -91,7 +98,7 @@ async function main() {
     if (!PASS.has(r.primary) && !NOT_COMPARED.has(r.primary) && (r.tags || []).includes('eval:protoKey')) r.primary = 'babel-bug';
     tally[r.primary] = (tally[r.primary] || 0) + 1;
     for (const t of r.tags || []) tagCounts[t] = (tagCounts[t] || 0) + 1;
-    if (NOT_COMPARED.has(r.primary) || HARMLESS.has(r.primary) || r.primary === 'babel-bug') continue;
+    if (NOT_COMPARED.has(r.primary) || HARMLESS.has(r.primary) || r.primary === 'babel-bug' || r.primary === 'skipped') continue;
     compared++;
     if (PASS.has(r.primary)) continue;
     against++;
@@ -164,7 +171,11 @@ function worker() {
     let c;
     try {
       c = gen(m.seed, m.i);
-      r = differ.evaluate(c, { full: m.full });
+      // --options: the same plugin options on every program
+      if (process.env.FUZZ2_OPTIONS) c = { ...c, options: { ...c.options, ...JSON.parse(process.env.FUZZ2_OPTIONS) } };
+      // --only-tag: compare only the programs with a tag that starts with this text
+      const onlyTag = process.env.FUZZ2_ONLY_TAG;
+      r = onlyTag && !c.tags.some((t) => t.startsWith(onlyTag)) ? { primary: 'skipped', kinds: ['skipped'] } : differ.evaluate(c, { full: m.full });
     } catch (e) {
       r = { primary: 'oxs-crash', kinds: ['harness-error'], detail: { error: String(e && e.stack).slice(0, 400) } };
     }

@@ -153,6 +153,128 @@ fn quoted(msg: &str, open: char, close: char) -> Option<&str> {
   Some(&msg[s..e])
 }
 
+/// Babel's error for a malformed number literal starting at `start`, read the way its tokenizer
+/// reads one: radix prefix and digits, separators, fraction, exponent, BigInt suffix.
+fn number_error(text: &str, start: usize) -> Option<Early> {
+  let b = text.as_bytes();
+  let at = |i: usize, m: &str| {
+    Some(Early {
+      msg: m.to_string(),
+      at: i as u32,
+      late: false,
+    })
+  };
+  let ident_start =
+    |i: usize| text[i..].starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$');
+  if !(b.get(start).is_some_and(u8::is_ascii_digit)
+    || (b.get(start) == Some(&b'.') && b.get(start + 1).is_some_and(u8::is_ascii_digit)))
+  {
+    return None;
+  }
+  let radix = match (b.get(start), b.get(start + 1).map(u8::to_ascii_lowercase)) {
+    (Some(b'0'), Some(b'x')) => 16,
+    (Some(b'0'), Some(b'o')) => 8,
+    (Some(b'0'), Some(b'b')) => 2,
+    _ => 10,
+  };
+  if radix != 10 {
+    let mut i = start + 2;
+    while i < b.len() && ((b[i] as char).is_digit(radix) || b[i] == b'_') {
+      i += 1;
+    }
+    if i == start + 2 || (radix < 10 && b.get(i).is_some_and(u8::is_ascii_digit)) {
+      return at(i, &format!("Expected number in radix {radix}."));
+    }
+    if b.get(i) == Some(&b'n') {
+      i += 1;
+    }
+    return if ident_start(i) {
+      at(i, "Identifier directly after number.")
+    } else {
+      None
+    };
+  }
+  let mut i = start;
+  while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
+    i += 1;
+  }
+  let legacy = b[start] == b'0' && i > start + 1;
+  let mut float = false;
+  if b.get(i) == Some(&b'.') {
+    float = true;
+    i += 1;
+    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
+      i += 1;
+    }
+  }
+  if matches!(b.get(i), Some(b'e' | b'E')) {
+    float = true;
+    i += 1;
+    if matches!(b.get(i), Some(b'+' | b'-')) {
+      i += 1;
+    }
+    if !b.get(i).is_some_and(u8::is_ascii_digit) {
+      return at(
+        start,
+        "Floating-point numbers require a valid exponent after the 'e'.",
+      );
+    }
+    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
+      i += 1;
+    }
+  }
+  if b.get(i) == Some(&b'n') {
+    if legacy {
+      return at(
+        start,
+        "Legacy octal literals are not allowed in strict mode.",
+      );
+    }
+    if float {
+      return at(start, "Invalid BigIntLiteral.");
+    }
+    i += 1;
+  } else if legacy && float {
+    return at(
+      start,
+      "Legacy octal literals are not allowed in strict mode.",
+    );
+  }
+  if ident_start(i) {
+    at(i, "Identifier directly after number.")
+  } else {
+    None
+  }
+}
+
+/// The start of `let` in `let = ` right before `pos`, where `let` begins a statement.
+fn let_before_assign(text: &str, pos: u32) -> Option<u32> {
+  let eq = skip_ws_back(text, (pos as usize).min(text.len()));
+  if !text[..eq].ends_with('=')
+    || text[..eq - 1].ends_with(['=', '!', '<', '>', '+', '-', '*', '/', '%', '&', '|', '^'])
+  {
+    return None;
+  }
+  let end = skip_ws_back(text, eq - 1);
+  let start = end.checked_sub(3)?;
+  if &text[start..end] != "let" {
+    return None;
+  }
+  let before = text[..start].chars().next_back();
+  if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '.') {
+    return None;
+  }
+  // At the start of a statement: after `;`, `{`, `}` or a line break.
+  let prev = skip_ws_back(text, start);
+  if prev > 0
+    && !matches!(text.as_bytes()[prev - 1], b';' | b'{' | b'}')
+    && !text[prev..start].contains('\n')
+  {
+    return None;
+  }
+  Some(start as u32)
+}
+
 /// Start of keyword `kw` at or before `pos` (scanning back over the text).
 fn keyword_before(text: &str, pos: u32, kw: &str) -> Option<u32> {
   let p = (pos as usize).min(text.len());
@@ -320,7 +442,94 @@ fn babel_message(d: &OxcDiagnostic, text: &str, program: Option<&Program<'_>>) -
       "Constructors in/after an Optional Chain are not allowed.",
       first_s,
     ),
-    "Unexpected token" => lit("Unexpected token", first_s),
+    // `let = ;`: Babel rejects `let` as an identifier in module code before it reaches the
+    // missing expression.
+    "Unexpected token" => match let_before_assign(text, first_s) {
+      Some(at) => lit("Unexpected reserved word 'let'.", at),
+      None => lit("Unexpected token", first_s),
+    },
+    // Inside a number: a digit outside its radix, a separator before a suffix, an exponent
+    // without digits.
+    m if m.starts_with("Invalid Character `") => {
+      let p = first_s as usize;
+      // An exponent sign belongs to the number.
+      let q = if text[..p].ends_with("e+")
+        || text[..p].ends_with("e-")
+        || text[..p].ends_with("E+")
+        || text[..p].ends_with("E-")
+      {
+        p - 1
+      } else {
+        p
+      };
+      let start = text[..q]
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
+        .map_or(0, |i| i + 1);
+      let num = &text[start..p];
+      if !num.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        return None;
+      }
+      let lower = num.to_ascii_lowercase();
+      let radix = match lower.get(..2) {
+        Some("0b") => 2,
+        Some("0o") => 8,
+        Some("0x") => 16,
+        _ => 10,
+      };
+      let digit_next = text[p..].starts_with(|c: char| c.is_ascii_digit());
+      if radix != 10 && (lower.len() == 2 || (digit_next && radix < 10)) {
+        // `0x;`, `0b2`: no digit of the radix where one belongs.
+        early(format!("Expected number in radix {radix}."), first_s)
+      } else if num.ends_with('_') {
+        lit(
+          "A numeric separator is only allowed between two digits.",
+          (p - 1) as u32,
+        )
+      } else if !lower.starts_with("0x")
+        && (lower.ends_with('e') || lower.ends_with("e+") || lower.ends_with("e-"))
+      {
+        lit(
+          "Floating-point numbers require a valid exponent after the 'e'.",
+          start as u32,
+        )
+      } else {
+        None
+      }
+    },
+    // `08n`: a BigInt suffix on a legacy octal-like literal. Babel reports the literal.
+    "Invalid characters after number" => {
+      let p = first_s as usize;
+      let start = text[..p]
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
+        .map_or(0, |i| i + 1);
+      if !text[start..].starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        return None;
+      }
+      let num = &text[start..];
+      let digits = num[1..]
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(num.len() - 1);
+      let rest = &num[1 + digits..];
+      if num.starts_with('0') && digits > 0 && (rest.starts_with('n') || rest.starts_with('.')) {
+        lit(
+          "Legacy octal literals are not allowed in strict mode.",
+          start as u32,
+        )
+      } else if text[p..].starts_with('n')
+        && text[start..p].contains(['.', 'e', 'E'])
+        && !text[start..p].starts_with("0x")
+      {
+        // `1.5n`: no fraction or exponent in a BigInt.
+        lit("Invalid BigIntLiteral.", start as u32)
+      } else if text[p..].starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$') {
+        lit("Identifier directly after number.", first_s)
+      } else if text[p..].starts_with(|c: char| c.is_ascii_digit()) {
+        // `1n2`: Babel ends the number at the suffix and reads another.
+        lit("Missing semicolon.", first_s)
+      } else {
+        None
+      }
+    },
     // oxc puts these at the end of the last token, where Babel puts "Missing semicolon.".
     "Expected a semicolon or an implicit semicolon after a statement, but found none" => {
       // `if (x) let y = 1;`: `let` in a single-statement context.
@@ -579,6 +788,8 @@ pub(crate) fn from_flow_error(msg: &str, at: u32, text: &str) -> Option<Early> {
     };
   }
   match msg {
+    // Flow's lexer rejects a malformed number as a whole.
+    "Unexpected token ILLEGAL" => number_error(text, at as usize),
     "Classes may only have one constructor" => {
       early("Duplicate constructor in the same class.", at)
     },
