@@ -156,7 +156,8 @@ fn from_offset(input: &str, start: usize) -> &str {
   input.get(start..).unwrap_or_default()
 }
 
-/// Recursively tokenize nested content (parenthesis blocks and functions).
+/// Tokenizes the rest of `parser`'s input into `tokens`, recursing into parenthesis blocks and
+/// functions.
 fn tokenize_nested_content(input: &str, parser: &mut Parser, tokens: &mut Vec<SimpleToken>) {
   let mut start = next_token_offset(parser);
   while let Ok(inner_token) = parser.next_including_whitespace_and_comments() {
@@ -195,37 +196,7 @@ fn tokenize_all(input: &str) -> Vec<SimpleToken> {
   parser.set_nested_block_limit(0);
 
   let mut tokens = Vec::new();
-  let mut start = next_token_offset(&parser);
-  while let Ok(t) = parser.next_including_whitespace_and_comments() {
-    match &t {
-      CssToken::Function(func_name) => {
-        tokens.push(SimpleToken::Function(func_name.as_ref().to_string()));
-
-        parse_nested_or_panic(&mut parser, |nested_parser| {
-          tokenize_nested_content(input, nested_parser, &mut tokens);
-          Ok(())
-        });
-
-        // cssparser consumes the closing paren itself
-        tokens.push(SimpleToken::RightParen);
-      },
-      CssToken::ParenthesisBlock => {
-        tokens.push(SimpleToken::LeftParen);
-
-        parse_nested_or_panic(&mut parser, |nested_parser| {
-          tokenize_nested_content(input, nested_parser, &mut tokens);
-          Ok(())
-        });
-
-        // cssparser consumes the closing paren itself
-        tokens.push(SimpleToken::RightParen);
-      },
-      _ => {
-        tokens.push(map_css_token(t, from_offset(input, start)));
-      },
-    }
-    start = next_token_offset(&parser);
-  }
+  tokenize_nested_content(input, &mut parser, &mut tokens);
   tokens
 }
 

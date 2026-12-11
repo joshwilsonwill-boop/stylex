@@ -44,6 +44,17 @@ pub struct Injectable {
   pub const_val: Option<Val>,
 }
 
+impl Injectable {
+  pub fn new(ltr: String, rtl: Option<String>, priority: f64) -> Injectable {
+    Injectable {
+      ltr,
+      rtl,
+      priority,
+      ..Default::default()
+    }
+  }
+}
+
 pub type Rule = (String, Injectable);
 
 /// Rules in the order of a JS object keyed by their names (`Object.entries`): integer-like names
@@ -85,7 +96,7 @@ fn expansion_fn(key: &str, opts: &Opts) -> Option<ExpansionFn> {
   let key = expand_key(key);
   match opts.css.style_resolution {
     StyleResolution::ApplicationOrder => application_order::expansion_fn(key),
-    // The carved core maps these four to themselves. Babel's legacy table has them commented
+    // `crates/core` maps these four to themselves. Babel's legacy table has them commented
     // out, so they are not shorthands there (fallback arrays are allowed).
     StyleResolution::LegacyExpandShorthands => match key {
       "marginInlineStart" | "marginInlineEnd" | "paddingInlineStart" | "paddingInlineEnd" => None,
@@ -433,8 +444,6 @@ impl PreRule {
   }
 }
 
-// ---------------------------------------------------------------- flatten
-
 // ---------------------------------------------------------------- validation
 
 const ILLEGAL_PROP_VALUE: &str = "A style value can only contain an array, string or number.";
@@ -449,7 +458,7 @@ fn is_simple(v: &Val) -> bool {
 pub fn validate_namespace(ns: &Obj, conditions: &mut Vec<String>) -> Res<()> {
   // Babel's isPlainObject is `obj.constructor === Object`: an own `constructor` key fails it.
   if ns.contains_key("constructor") {
-    bail("A StyleX namespace must be an object.")?;
+    bail(crate::diagnostics::NON_OBJECT_NAMESPACE)?;
   }
   for (key, val) in ns {
     match val {
@@ -693,7 +702,7 @@ fn flatten_entry(
           }
         }
       },
-      _ => bail("A style value can only contain an array, string or number.")?,
+      _ => bail(ILLEGAL_PROP_VALUE)?,
     }
   }
   Ok(())
@@ -712,7 +721,7 @@ pub(crate) fn transform_value(key: &str, raw: &Val, opts: &Opts) -> Res<String> 
     },
     // Borrowed: every branch below makes its own string, so no copy up front.
     Val::Str(s) => s,
-    _ => bail("A style value can only contain an array, string or number.")?,
+    _ => bail(ILLEGAL_PROP_VALUE)?,
   };
   if key == "content" || key == "hyphenateCharacter" || key == "hyphenate-character" {
     return Ok(transform_content_value(value.trim()));
@@ -1029,7 +1038,7 @@ pub(crate) fn preprocess_flat(
   let mut pairs: IndexMap<String, Val> = IndexMap::default();
   for (k, v) in style {
     // As in keyframes: Babel expands a null or boolean shorthand to nulls or booleans and drops
-    // them, where the carved core would give empty strings. The expansion still validates.
+    // them, where `crates/core` would give empty strings. The expansion still validates.
     if matches!(v, Val::Null | Val::Undefined | Val::Bool(_)) {
       expand(k, v, opts)?;
       continue;

@@ -1211,6 +1211,7 @@ name = "stylex_css"
 version = "0.19.2"
 dependencies = [
  "indexmap",
+ "memchr",
  "phf",
  "regex",
  "rustc-hash",

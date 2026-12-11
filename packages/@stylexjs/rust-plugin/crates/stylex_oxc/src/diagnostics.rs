@@ -86,7 +86,13 @@ pub fn arg_len(f: &str, n: usize) -> String {
     if n == 1 { "" } else { "s" }
   )
 }
+pub fn no_file_hash(f: &str) -> String {
+  format!(
+    "Unable to generate hash for {f}(). Check that the file has a valid extension and that unstable_moduleResolution is configured."
+  )
+}
 pub const UNDEFINED_CONST: &str = "Referenced constant is not defined.";
+pub const NON_OBJECT_NAMESPACE: &str = "A StyleX namespace must be an object.";
 pub const NO_OBJECT_SPREADS: &str = "Object spreads are not allowed in create() calls.";
 pub const ILLEGAL_PROP_ARRAY_VALUE: &str =
   "A style array value can only contain strings or numbers.";

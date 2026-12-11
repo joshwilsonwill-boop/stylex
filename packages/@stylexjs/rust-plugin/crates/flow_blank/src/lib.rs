@@ -442,6 +442,29 @@ impl<'s> Blanker<'s> {
         self.unsupported.push((kind, s));
     }
 
+    /// A class field `x: T` (or `#x: T`) without a value, followed by a line starting with `[`,
+    /// `(` or `*`, would become `x` + `[...]` (a member access) once blanked: put a `;` where the
+    /// annotation was.
+    fn guard_field_asi(&mut self, field: &Loc, annot: &Loc) {
+        let e = self.end(field) as usize;
+        if let Some(at) = self.next_significant(e)
+            && matches!(self.src.as_bytes()[at], b'[' | b'(' | b'*')
+        {
+            let s = self.start(annot);
+            self.inserts.push((s, b';'));
+        }
+    }
+
+    /// Blanks from the keyword `kw` before the type at `a` through the type's end `e`. The
+    /// inner expression's loc excludes its own parens (`(x) as T`), so this starts at the
+    /// keyword, not at the end of the expression.
+    fn blank_from_keyword(&mut self, kw: &str, a: u32, e: u32) {
+        match self.keyword_at_or_before(a, kw) {
+            Some(s) => self.blank(s, e),
+            None => self.internal.push(format!("{kw}: keyword not found before {a}")),
+        }
+    }
+
     /// Skip whitespace and comments forward from `i`, return the next significant byte.
     fn next_significant(&self, mut i: usize) -> Option<usize> {
         let b = self.src.as_bytes();
@@ -817,15 +840,9 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
     }
 
     fn as_expression(&mut self, _loc: &'ast Loc, expr: &'ast ast::expression::AsExpression<Loc, Loc>) -> Result<(), E> {
-        const KW: &str = "as";
         self.expression(&expr.expression)?;
         let (a, e) = self.unparen(self.start(&expr.annot.loc), self.end(&expr.annot.loc));
-        // The inner expression's loc excludes its own parens (`(x) as T`), so
-        // start at the keyword, not at the end of the expression.
-        match self.keyword_at_or_before(a, KW) {
-            Some(s) => self.blank(s, e),
-            None => self.internal.push(format!("{KW}: keyword not found before {a}")),
-        }
+        self.blank_from_keyword("as", a, e);
         Ok(())
     }
     fn as_const_expression(
@@ -843,16 +860,8 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
         Ok(())
     }
     fn ts_satisfies(&mut self, _loc: &'ast Loc, expr: &'ast ast::expression::TSSatisfies<Loc, Loc>) -> Result<(), E> {
-        const KW: &str = "satisfies";
         self.expression(&expr.expression)?;
-        let a = self.start(&expr.annot.loc);
-        let e = self.end(&expr.annot.loc);
-        // The inner expression's loc excludes its own parens (`(x) as T`), so
-        // start at the keyword, not at the end of the expression.
-        match self.keyword_at_or_before(a, KW) {
-            Some(s) => self.blank(s, e),
-            None => self.internal.push(format!("{KW}: keyword not found before {a}")),
-        }
+        self.blank_from_keyword("satisfies", self.start(&expr.annot.loc), self.end(&expr.annot.loc));
         Ok(())
     }
 
@@ -885,16 +894,8 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
                         self.blank_loc(&p.loc);
                         return Ok(());
                     }
-                    // `x: T` followed by a line starting with `[`, `(` or `*` would become
-                    // `x` + `[...]` (a member access). Put a `;` where the annotation was.
                     if let AnnotationOrHint::Available(a) = &p.annot {
-                        let e = self.end(&p.loc) as usize;
-                        if let Some(at) = self.next_significant(e)
-                            && matches!(self.src.as_bytes()[at], b'[' | b'(' | b'*')
-                        {
-                            let s = self.start(&a.loc);
-                            self.inserts.push((s, b';'));
-                        }
+                        self.guard_field_asi(&p.loc, &a.loc);
                     }
                 }
                 if p.ts_accessibility.is_some() || p.definite {
@@ -915,17 +916,10 @@ impl<'ast, 's> AstVisitor<'ast, Loc, Loc, &'ast Loc, E> for Blanker<'s> {
                     self.blank_loc(&p.loc);
                     return Ok(());
                 }
-                // Same ASI guard as public fields: `#x: T` then a line starting with `[`.
                 if matches!(p.value, Value::Uninitialized)
                     && let AnnotationOrHint::Available(a) = &p.annot
                 {
-                    let e = self.end(&p.loc) as usize;
-                    if let Some(at) = self.next_significant(e)
-                        && matches!(self.src.as_bytes()[at], b'[' | b'(' | b'*')
-                    {
-                        let s = self.start(&a.loc);
-                        self.inserts.push((s, b';'));
-                    }
+                    self.guard_field_asi(&p.loc, &a.loc);
                 }
             }
             B::DeclareMethod(m) => {

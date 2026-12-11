@@ -298,12 +298,11 @@ impl<'x, 'c, 's, 'p, 'a> AtomsVisitor<'x, 'c, 's, 'p, 'a> {
       .compile_atom(&property, &format!("var({var_name})"))?;
     rules.push((
       var_name.clone(),
-      crate::css::Injectable {
-        ltr: format!("@property {var_name} {{ syntax: \"*\"; inherits: false;}}"),
-        rtl: None,
-        priority: 0.0,
-        ..Default::default()
-      },
+      crate::css::Injectable::new(
+        format!("@property {var_name} {{ syntax: \"*\"; inherits: false;}}"),
+        None,
+        0.0,
+      ),
     ));
     self.cx.register(rules, self.stmt_start);
     let Some((prop_key, Some(class_name))) = entries

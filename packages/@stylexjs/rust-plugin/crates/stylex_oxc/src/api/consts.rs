@@ -3,8 +3,8 @@
 
 use oxc_ast::ast::*;
 
-use crate::api::first_arg;
 use crate::api::vars::{flatten_nested, unflatten};
+use crate::api::{first_arg, static_object};
 use crate::css::*;
 use crate::diagnostics::{self as err, Res, bail};
 use crate::eval::{Eval, Scope};
@@ -105,17 +105,14 @@ impl<'c> Cx<'c> {
   ) -> Res<()> {
     let arg = first_arg(c, "defineConsts")?;
     let mut ev = Eval::for_api(scope, self.opts, "defineConsts");
-    let consts = match ev.eval(arg)? {
-      _ if uses_import_or_side(scope, arg) => bail(&err::non_static("defineConsts"))?,
-      Some(Val::Obj(v)) => v,
-      Some(_) => bail(&err::non_style_object("defineConsts"))?,
-      None => bail(&err::non_static("defineConsts"))?,
-    };
+    let consts = ev.eval(arg)?;
+    if uses_import_or_side(scope, arg) {
+      bail(&err::non_static("defineConsts"))?;
+    }
+    let consts = static_object(consts, "defineConsts")?;
     // Babel evaluates before it checks the file name.
     let Some(file) = file_hash_name else {
-      bail(
-        "Unable to generate hash for defineConsts(). Check that the file has a valid extension and that unstable_moduleResolution is configured.",
-      )?
+      bail(&err::no_file_hash("defineConsts"))?
     };
     let (obj, rules) = stylex_define_consts(&consts, &format!("{file}//{name}"), self.opts);
     self.register(rules, stmt_start);

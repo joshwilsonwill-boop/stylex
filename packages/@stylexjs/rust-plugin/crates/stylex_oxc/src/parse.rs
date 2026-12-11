@@ -244,9 +244,9 @@ fn may_have_type_args(code: &str, ret: &ParserReturn) -> bool {
   use oxc_ast_visit::{Visit, walk};
   use oxc_syntax::operator::BinaryOperator;
   let b = code.as_bytes();
-  let quick = b.iter().enumerate().any(|(i, &c)| {
-    c == b'>' && b[i + 1..].iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'(')
-  });
+  // memchr jumps between the `>` bytes.
+  let quick = memchr::memchr_iter(b'>', b)
+    .any(|i| b[i + 1..].iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'('));
   if !quick {
     return false;
   }

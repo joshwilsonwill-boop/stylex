@@ -19,6 +19,7 @@
   },
   "scripts": {
     "build": "node scripts/build.cjs",
+    "build:lto": "node scripts/build.cjs --lto",
     "build:pgo": "node scripts/build-pgo.cjs",
     "test": "node scripts/test.cjs",
     "test:parity": "node scripts/parity.cjs",

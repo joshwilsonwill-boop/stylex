@@ -3,7 +3,7 @@
 use crate::fx::IndexMap;
 use oxc_ast::ast::*;
 
-use crate::api::first_arg;
+use crate::api::{first_arg, static_object};
 use crate::css::*;
 use crate::diagnostics::{self as err, Res, bail};
 use crate::eval::{Eval, Scope};
@@ -48,15 +48,7 @@ pub fn stylex_view_transition_class(styles: &Obj, opts: &Opts) -> Res<(String, I
     .iter()
     .map(|(k, v)| format!("{k}(*.{class}){{{v}}}"))
     .collect();
-  Ok((
-    class,
-    Injectable {
-      ltr,
-      rtl: None,
-      priority: 1.0,
-      ..Default::default()
-    },
-  ))
+  Ok((class, Injectable::new(ltr, None, 1.0)))
 }
 
 impl<'c> Cx<'c> {
@@ -68,13 +60,12 @@ impl<'c> Cx<'c> {
   ) -> Res<(String, Vec<Rule>)> {
     let mut ev = Eval::new(scope, self.opts);
     let arg = first_arg(c, api)?;
-    let style = match ev.eval(arg)? {
-      // Babel's viewTransitionClass knows keyframes and firstThatWorks, not positionTry.
-      _ if ev.side.iter().any(|(n, _)| n.starts_with("--")) => bail(&err::non_static(api))?,
-      Some(Val::Obj(v)) => v,
-      Some(_) => bail(&err::non_style_object(api))?,
-      None => bail(&err::non_static(api))?,
-    };
+    let style = ev.eval(arg)?;
+    // Babel's viewTransitionClass knows keyframes and firstThatWorks, not positionTry.
+    if ev.side.iter().any(|(n, _)| n.starts_with("--")) {
+      bail(&err::non_static(api))?;
+    }
+    let style = static_object(style, api)?;
     if style
       .keys()
       .any(|k| !matches!(k.as_str(), "group" | "imagePair" | "old" | "new"))

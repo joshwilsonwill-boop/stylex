@@ -82,37 +82,7 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
             }
           },
           Ok(Err(bail_index)) => {
-            // Babel compiles the element's props() spreads in attribute order, the sx one at its
-            // place: earlier attributes hoist first.
-            for attr in &it.attributes[..attr_index] {
-              self.visit_jsx_attribute_item(attr);
-            }
-            self.record_bailed_exprs(&[Some(e)], bail_index);
-            // Splice around the value so edits inside it (atoms, hoists) still apply. Comments
-            // between the braces and the value are the value's in Babel, so they stay.
-            let code = self.cx.code;
-            let open = (c.span.start + 1) as usize;
-            let close = (c.span.end - 1) as usize;
-            let inner_start =
-              open + (code[open..close].len() - code[open..close].trim_start().len());
-            let inner_end = open + code[open..close].trim_end().len();
-            self.cx.edits.replace(
-              Span::new(a.span.start, inner_start as u32),
-              format!("{{...{ns}.props("),
-            );
-            // A line comment kept after the value would swallow the closing `)}`.
-            let tail = &code[(e.span().end as usize).min(inner_end)..inner_end];
-            let close_text = if tail.contains("//") { "\n)}" } else { ")}" };
-            self
-              .cx
-              .edits
-              .replace(Span::new(inner_end as u32, a.span.end), close_text.into());
-            self.in_bail += 1;
-            self.visit_expression(e);
-            self.in_bail -= 1;
-            for attr in &it.attributes[attr_index + 1..] {
-              self.visit_jsx_attribute_item(attr);
-            }
+            self.sx_prop_at_runtime(it, attr_index, a.span, c.span, e, &ns, bail_index);
             return true;
           },
         };
@@ -122,6 +92,50 @@ impl<'x, 'c, 's, 'p, 'a> Pass2<'x, 'c, 's, 'p, 'a> {
       }
     }
     false
+  }
+
+  /// An `sx` prop that stays a runtime `props()` call: `sx={...}` becomes `{...ns.props(...)}`
+  /// around the value, so edits inside it (atoms, hoists) still apply.
+  fn sx_prop_at_runtime(
+    &mut self,
+    it: &JSXOpeningElement<'a>,
+    attr_index: usize,
+    attr_span: Span,
+    container: Span,
+    e: &Expression<'a>,
+    ns: &str,
+    bail_index: Option<usize>,
+  ) {
+    // Babel compiles the element's props() spreads in attribute order, the sx one at its
+    // place: earlier attributes hoist first.
+    for attr in &it.attributes[..attr_index] {
+      self.visit_jsx_attribute_item(attr);
+    }
+    self.record_bailed_exprs(&[Some(e)], bail_index);
+    // Splice around the value so edits inside it (atoms, hoists) still apply. Comments
+    // between the braces and the value are the value's in Babel, so they stay.
+    let code = self.cx.code;
+    let open = (container.start + 1) as usize;
+    let close = (container.end - 1) as usize;
+    let inner_start = open + (code[open..close].len() - code[open..close].trim_start().len());
+    let inner_end = open + code[open..close].trim_end().len();
+    self.cx.edits.replace(
+      Span::new(attr_span.start, inner_start as u32),
+      format!("{{...{ns}.props("),
+    );
+    // A line comment kept after the value would swallow the closing `)}`.
+    let tail = &code[(e.span().end as usize).min(inner_end)..inner_end];
+    let close_text = if tail.contains("//") { "\n)}" } else { ")}" };
+    self.cx.edits.replace(
+      Span::new(inner_end as u32, attr_span.end),
+      close_text.into(),
+    );
+    self.in_bail += 1;
+    self.visit_expression(e);
+    self.in_bail -= 1;
+    for attr in &it.attributes[attr_index + 1..] {
+      self.visit_jsx_attribute_item(attr);
+    }
   }
 
   /// Walks every attribute but the one at `skip` (the sx prop, already handled).

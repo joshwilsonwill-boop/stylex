@@ -3,7 +3,7 @@
 use crate::fx::IndexMap;
 use oxc_ast::ast::*;
 
-use crate::api::first_arg;
+use crate::api::{first_arg, static_object};
 use crate::css::*;
 use crate::diagnostics::{self as err, Res, bail};
 use crate::eval::{Eval, Scope};
@@ -22,10 +22,10 @@ pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> 
     let mut pairs: IndexMap<String, String> = IndexMap::default();
     for (k, v) in frame.iter() {
       // Babel expands a null or boolean value to nulls or booleans (splitValue(null) is
-      // [null]) and then drops them. The carved core expands them to empty strings instead.
+      // [null]) and then drops them. `crates/core` expands them to empty strings instead.
       if matches!(v, Val::Null | Val::Undefined | Val::Bool(_)) {
         // Babel still runs the expansion, so an unsupported shorthand warns or throws per
-        // propertyValidationMode (fuzz 1q3lgjr, 1bnrzh3). The expanded nulls are dropped.
+        // propertyValidationMode. The expanded nulls are dropped.
         expand(k, v, opts)?;
         continue;
       }
@@ -50,7 +50,7 @@ pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> 
       s.push_str(k);
       s.push('{');
       // Babel builds an object from the mapped entries, so keys that map to the same name
-      // collapse: first position, last value (fuzz 1kmvx43).
+      // collapse: first position, last value.
       let mut mapped: IndexMap<String, String> = IndexMap::default();
       for (pk, pv) in frame {
         let (a, b) = f(&Pair::new(pk.as_str(), pv.as_str()));
@@ -86,15 +86,7 @@ pub fn stylex_keyframes(frames: &Obj, opts: &Opts) -> Res<(String, Injectable)> 
   } else {
     Some(format!("@keyframes {name}{{{rtl_s}}}"))
   };
-  Ok((
-    name,
-    Injectable {
-      ltr,
-      rtl,
-      priority: 0.0,
-      ..Default::default()
-    },
-  ))
+  Ok((name, Injectable::new(ltr, rtl, 0.0)))
 }
 
 impl<'c> Cx<'c> {
@@ -110,14 +102,13 @@ impl<'c> Cx<'c> {
     if !matches!(arg, Expression::ObjectExpression(_)) {
       bail(&err::non_style_object("keyframes"))?;
     }
-    let frames = match ev.eval(arg)? {
-      // Babel's top-level keyframes knows firstThatWorks only.
-      _ if !ev.side.is_empty() => bail(&err::non_static("keyframes"))?,
-      Some(Val::Obj(v)) => v,
-      Some(_) => bail(&err::non_style_object("keyframes"))?,
-      // Babel ignores the deopt reason here and always reports a non-static value.
-      None => bail(&err::non_static("keyframes"))?,
-    };
+    let frames = ev.eval(arg)?;
+    // Babel's top-level keyframes knows firstThatWorks only.
+    if !ev.side.is_empty() {
+      bail(&err::non_static("keyframes"))?;
+    }
+    // Babel ignores the deopt reason here and always reports a non-static value.
+    let frames = static_object(frames, "keyframes")?;
     let (anim, inj) = stylex_keyframes(&frames, self.opts)?;
     Ok((anim.clone(), vec![(anim, inj)]))
   }

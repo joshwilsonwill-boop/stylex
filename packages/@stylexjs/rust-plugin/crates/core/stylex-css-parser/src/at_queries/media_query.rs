@@ -912,7 +912,7 @@ fn media_keyword_parser() -> TokenParser<MediaQueryRule> {
   TokenParser::new(
     |tokens| {
       let mut not_value = false;
-      let mut only_value = false; // Default to false instead of None
+      let mut only_value = false;
 
       if let Ok(Some(SimpleToken::Ident(val))) = tokens.peek()
         && val == "not"
@@ -988,12 +988,10 @@ fn media_rule_value_parser() -> TokenParser<MediaRuleValue> {
 
         skip_whitespace(tokens);
 
-        if let Ok(Some(SimpleToken::Delim(ch))) = tokens.consume_next_token() {
-          if ch != '/' {
-            return Err(perr("Expected '/' in fraction"));
-          }
-        } else {
-          return Err(perr("Expected '/' delimiter"));
+        match tokens.consume_next_token() {
+          Ok(Some(SimpleToken::Delim('/'))) => {},
+          Ok(Some(SimpleToken::Delim(_))) => return Err(perr("Expected '/' in fraction")),
+          _ => return Err(perr("Expected '/' delimiter")),
         }
 
         skip_whitespace(tokens);
@@ -1022,9 +1020,10 @@ fn simple_pair_parser(value_parser: TokenParser<MediaRuleValue>) -> TokenParser<
 
   TokenParser::new(
     move |tokens| {
-      if let Ok(Some(SimpleToken::LeftParen)) = tokens.consume_next_token() {
-        // Good, we have opening paren
-      } else {
+      if !matches!(
+        tokens.consume_next_token(),
+        Ok(Some(SimpleToken::LeftParen))
+      ) {
         return Err(perr("Expected opening parenthesis"));
       }
 
@@ -1038,9 +1037,7 @@ fn simple_pair_parser(value_parser: TokenParser<MediaRuleValue>) -> TokenParser<
 
       skip_whitespace(tokens);
 
-      if let Ok(Some(SimpleToken::Colon)) = tokens.consume_next_token() {
-        // Good, we have colon
-      } else {
+      if !matches!(tokens.consume_next_token(), Ok(Some(SimpleToken::Colon))) {
         return Err(perr("Expected colon after media feature name"));
       }
 
@@ -1050,9 +1047,10 @@ fn simple_pair_parser(value_parser: TokenParser<MediaRuleValue>) -> TokenParser<
 
       skip_whitespace(tokens);
 
-      if let Ok(Some(SimpleToken::RightParen)) = tokens.consume_next_token() {
-        // Good, we have closing paren
-      } else {
+      if !matches!(
+        tokens.consume_next_token(),
+        Ok(Some(SimpleToken::RightParen))
+      ) {
         return Err(perr("Expected closing parenthesis"));
       }
 
@@ -1233,13 +1231,7 @@ fn leading_not_parser() -> TokenParser<MediaQueryRule> {
         )));
       }
 
-      if let Ok(Some(SimpleToken::Ident(keyword))) = tokens.peek()
-        && keyword == "only"
-      {
-        return Err(perr(
-          "Media query modifiers 'not' and 'only' cannot be combined",
-        ));
-      }
+      reject_not_only(tokens)?;
 
       // Through the depth budget: a chain of bare `not`s recurses with no parentheses to count.
       let inner_rule = tokens.with_depth(|tokens| (normal_rule_parser().run)(tokens))?;
@@ -1253,62 +1245,52 @@ fn leading_not_parser() -> TokenParser<MediaQueryRule> {
 fn parenthesized_not_parser() -> TokenParser<MediaQueryRule> {
   TokenParser::new(
     |tokens| {
-      if let Ok(Some(SimpleToken::LeftParen)) = tokens.peek() {
-        let _ = tokens.consume_next_token(); // consume '('
-
-        skip_whitespace(tokens);
-
-        if let Ok(Some(SimpleToken::Ident(keyword))) = tokens.peek() {
-          if keyword == "not" {
-            let _ = tokens.consume_next_token(); // consume "not"
-
-            if let Ok(Some(SimpleToken::Whitespace)) = tokens.peek() {
-              let _ = tokens.consume_next_token();
-            } else {
-              return Err(perr(
-                "Expected whitespace after 'not' in parenthesized expression",
-              ));
-            }
-
-            if let Ok(Some(SimpleToken::Ident(keyword))) = tokens.peek()
-              && keyword == "only"
-            {
-              return Err(perr(
-                "Media query modifiers 'not' and 'only' cannot be combined",
-              ));
-            }
-
-            let inner_rule = tokens.with_depth(|tokens| (normal_rule_parser().run)(tokens))?;
-
-            skip_whitespace(tokens);
-
-            if let Ok(Some(SimpleToken::RightParen)) = tokens.peek() {
-              let _ = tokens.consume_next_token(); // consume ')'
-              Ok(MediaQueryRule::Not(MediaNotRule::new(inner_rule)))
-            } else {
-              Err(CssParseError::ParseError {
-                message: "Expected closing parenthesis after parenthesized NOT expression"
-                  .to_string(),
-              })
-            }
-          } else {
-            Err(perr(
-              "Expected 'not' keyword in parenthesized NOT expression",
-            ))
-          }
-        } else {
-          Err(perr(
-            "Expected 'not' keyword in parenthesized NOT expression",
-          ))
-        }
+      if !matches!(tokens.peek(), Ok(Some(SimpleToken::LeftParen))) {
+        return Err(perr(
+          "Expected opening parenthesis for parenthesized NOT expression",
+        ));
+      }
+      let _ = tokens.consume_next_token(); // consume '('
+      skip_whitespace(tokens);
+      if !matches!(tokens.peek(), Ok(Some(SimpleToken::Ident(keyword))) if keyword == "not") {
+        return Err(perr(
+          "Expected 'not' keyword in parenthesized NOT expression",
+        ));
+      }
+      let _ = tokens.consume_next_token(); // consume "not"
+      if let Ok(Some(SimpleToken::Whitespace)) = tokens.peek() {
+        let _ = tokens.consume_next_token();
+      } else {
+        return Err(perr(
+          "Expected whitespace after 'not' in parenthesized expression",
+        ));
+      }
+      reject_not_only(tokens)?;
+      let inner_rule = tokens.with_depth(|tokens| (normal_rule_parser().run)(tokens))?;
+      skip_whitespace(tokens);
+      if let Ok(Some(SimpleToken::RightParen)) = tokens.peek() {
+        let _ = tokens.consume_next_token(); // consume ')'
+        Ok(MediaQueryRule::Not(MediaNotRule::new(inner_rule)))
       } else {
         Err(perr(
-          "Expected opening parenthesis for parenthesized NOT expression",
+          "Expected closing parenthesis after parenthesized NOT expression",
         ))
       }
     },
     "parenthesized_not_parser",
   )
+}
+
+/// `not only` is an error.
+fn reject_not_only(tokens: &mut TokenList) -> CssResult<()> {
+  if let Ok(Some(SimpleToken::Ident(keyword))) = tokens.peek()
+    && keyword == "only"
+  {
+    return Err(perr(
+      "Media query modifiers 'not' and 'only' cannot be combined",
+    ));
+  }
+  Ok(())
 }
 
 /// Parse a whole media query: a comma-separated list of conditions.

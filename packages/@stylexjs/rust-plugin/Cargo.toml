@@ -55,3 +55,10 @@ type_complexity = "allow"
 [profile.release]
 opt-level = 3
 debug = false
+
+# The shipped addon (`scripts/build.cjs --lto`, `yarn build:lto`): release with fat LTO, so calls
+# into oxc, Flow's parser and the core crates inline across crates. Tests, CI and the flow_blank
+# tool use the release profile.
+[profile.addon]
+inherits = "release"
+lto = "fat"

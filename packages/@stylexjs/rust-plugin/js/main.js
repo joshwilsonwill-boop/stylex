@@ -20,14 +20,7 @@ const native = require(ADDON);
 // last digit depends on how Node was built. Every compiler gets a callback for these folds
 // (`makeCallJs`). Built-ins this Node lacks (String.prototype.isWellFormed on Node 18,
 // Math.f16round before Node 24) deopt, as Babel's evaluation does here.
-{
-  const missing = native.builtinNames().filter((name) => {
-    let v = globalThis;
-    for (const part of name.split('.')) v = v == null ? undefined : v[part];
-    return typeof v !== 'function';
-  });
-  native.setMissingBuiltins(missing);
-}
+native.checkBuiltins();
 
 // Keys the harness adds to the plugin options. Real callers never pass them.
 const HARNESS_KEYS = ['__sourceType', '__parserPlugins', '__harness'];

@@ -210,6 +210,11 @@ impl<'a> Emitter<'a> {
 const FALLTHROUGH: &str =
     "Match: No case succesfully matched. Make exhaustive or add a wildcard case using '_'. Argument: ";
 
+/// The statement a match runs when no case matches: `throw Error(<message> + value);`.
+fn fallthrough(root: &str) -> String {
+    format!("throw Error({} + {root}); ", js_string(FALLTHROUGH))
+}
+
 #[derive(Clone)]
 enum KeyPart {
     Ident(String),
@@ -249,6 +254,15 @@ enum Binding {
     Id { key: Vec<KeyPart>, kind: &'static str, id: String },
     ArrayRest { key: Vec<KeyPart>, kind: &'static str, id: String, exclude: usize },
     ObjectRest { key: Vec<KeyPart>, kind: &'static str, id: String, exclude: Vec<KeyPart> },
+}
+
+/// The tests of a case's conditions, to join with `&&`.
+fn case_tests(root: &str, conds: &[Cond]) -> Vec<String> {
+    let mut tests = vec![];
+    for cond in conds {
+        tests_of(root, cond, &mut tests);
+    }
+    tests
 }
 
 fn tests_of(root: &str, c: &Cond, out: &mut Vec<String>) {
@@ -584,10 +598,7 @@ impl<'s> Blanker<'s> {
             let last = if has_wildcard { cases.pop() } else { None };
             pieces.push(Piece::Gen("(".into(), start));
             for c in &cases {
-                let mut tests = vec![];
-                for cond in &c.conds {
-                    tests_of(&root, cond, &mut tests);
-                }
+                let tests = case_tests(&root, &c.conds);
                 let mut t = tests.join(" && ");
                 if let Some((gs, ge)) = c.guard {
                     if !t.is_empty() {
@@ -609,10 +620,7 @@ impl<'s> Blanker<'s> {
                     pieces.push(Piece::Copy(c.body.0, c.body.1));
                     pieces.push(Piece::Gen(")".into(), c.body.1));
                 }
-                None => pieces.push(Piece::Gen(
-                    format!("(() => {{ throw Error({} + {root}); }})()", js_string(FALLTHROUGH)),
-                    end,
-                )),
+                None => pieces.push(Piece::Gen(format!("(() => {{ {}}})()", fallthrough(&root)), end)),
             }
             pieces.push(Piece::Gen(")".into(), end));
         } else {
@@ -620,10 +628,7 @@ impl<'s> Blanker<'s> {
             pieces.push(Piece::Gen(format!("(({root}) => {{ "), start));
             for c in &cases {
                 let binds = self.bindings_text(&root, &c.binds);
-                let mut tests = vec![];
-                for cond in &c.conds {
-                    tests_of(&root, cond, &mut tests);
-                }
+                let tests = case_tests(&root, &c.conds);
                 let open_block = !tests.is_empty() || !binds.is_empty();
                 let mut t = String::new();
                 if !tests.is_empty() {
@@ -645,7 +650,7 @@ impl<'s> Blanker<'s> {
                 pieces.push(Piece::Gen(if open_block { "); } " } else { "); " }.into(), c.body.1));
             }
             if !has_wildcard {
-                pieces.push(Piece::Gen(format!("throw Error({} + {root}); ", js_string(FALLTHROUGH)), end));
+                pieces.push(Piece::Gen(fallthrough(&root), end));
             }
             // The argument's loc excludes its parens, and `(a, b)` must stay one argument.
             pieces.push(Piece::Gen("})((".into(), arg.0));
@@ -683,10 +688,7 @@ impl<'s> Blanker<'s> {
         };
         for c in &cases {
             let binds = self.bindings_text(&root, &c.binds);
-            let mut tests = vec![];
-            for cond in &c.conds {
-                tests_of(&root, cond, &mut tests);
-            }
+            let tests = case_tests(&root, &c.conds);
             let mut t = String::new();
             if !tests.is_empty() {
                 let _ = write!(t, "if ({}) ", tests.join(" && "));
@@ -705,7 +707,7 @@ impl<'s> Blanker<'s> {
             pieces.push(Piece::Gen(format!(" break {label}; }}{}", if guarded { " } " } else { " " }), c.body.1));
         }
         if !has_wildcard {
-            pieces.push(Piece::Gen(format!("throw Error({} + {root}); ", js_string(FALLTHROUGH)), end));
+            pieces.push(Piece::Gen(fallthrough(&root), end));
         }
         pieces.push(Piece::Gen("}".into(), end));
         self.plans.push(Plan { start, end, pieces });

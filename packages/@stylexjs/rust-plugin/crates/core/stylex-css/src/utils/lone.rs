@@ -41,11 +41,10 @@ pub fn unit(c: char) -> Option<u16> {
 /// True when `s` holds a character in the mapped range, whatever the mode.
 pub fn has_mapped_range(s: &str) -> bool {
   // U+10F800..U+10FFFF is F4 8F A0..BF xx in UTF-8.
+  // memchr jumps between the F4 bytes, which most text has none of.
   let b = s.as_bytes();
   b.len() >= 4
-    && b
-      .windows(3)
-      .any(|w| w[0] == 0xF4 && w[1] == 0x8F && w[2] >= 0xA0)
+    && memchr::memchr_iter(0xF4, &b[..b.len() - 2]).any(|i| b[i + 1] == 0x8F && b[i + 2] >= 0xA0)
 }
 
 /// The string's UTF-16 code units as JS sees them.

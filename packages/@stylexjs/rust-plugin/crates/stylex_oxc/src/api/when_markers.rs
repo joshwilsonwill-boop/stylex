@@ -92,9 +92,7 @@ impl<'c> Cx<'c> {
       bail(&err::arg_len("defineMarker", 0))?;
     }
     let Some(file) = file_hash_name else {
-      bail(
-        "Unable to generate hash for defineMarker(). Check that the file has a valid extension and that unstable_moduleResolution is configured.",
-      )?
+      bail(&err::no_file_hash("defineMarker"))?
     };
     let id = format!(
       "{}{}",

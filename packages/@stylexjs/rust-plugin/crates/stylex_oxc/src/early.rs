@@ -616,11 +616,12 @@ fn extra(program: &Program<'_>, ts: bool) -> Vec<Early> {
     b.get(i + 5)
       .is_some_and(|c| c.is_ascii_whitespace() || *c == b'{')
   });
-  let zero = (1..b.len().saturating_sub(1)).any(|i| {
-    b[i] == b'0'
-      && b[i + 1].is_ascii_digit()
-      && !(b[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&b[i - 1]))
-  });
+  // A `0` that starts a number and has a digit after it. memchr jumps between the `0`s.
+  let zero = b.len() > 2
+    && memchr::memchr_iter(b'0', &b[1..b.len() - 1]).any(|k| {
+      let i = k + 1;
+      b[i + 1].is_ascii_digit() && !(b[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&b[i - 1]))
+    });
   if !class && !zero && !text.contains("\\8") && !text.contains("\\9") {
     return vec![];
   }

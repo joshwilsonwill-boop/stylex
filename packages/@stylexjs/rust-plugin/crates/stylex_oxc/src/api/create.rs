@@ -144,7 +144,7 @@ pub fn stylex_create_set_with(
   let mut rules_buf: Vec<(String, Injectable, Vec<String>)> = Vec::new();
   for (ns_name, ns) in namespaces {
     let Val::Obj(ns) = ns else {
-      bail("A StyleX namespace must be an object.")?
+      bail(err::NON_OBJECT_NAMESPACE)?
     };
     validate_namespace(ns, &mut Vec::new())?;
     let flat = flatten_raw_style_object(ns, opts)?;
@@ -279,6 +279,33 @@ impl<'c> Cx<'c> {
     Ok(())
   }
 
+  /// Debug data (`file:line`) for each namespace of a `create` argument, with `debug` and
+  /// `enableDebugDataProp`.
+  fn debug_tags(&self, arg: &Expression) -> HashMap<String, String> {
+    let mut tags = HashMap::default();
+    if self.opts.css.debug
+      && self.opts.debug_data_prop
+      && let Expression::ObjectExpression(o) = arg.without_parentheses()
+    {
+      let short = short_filename(self.opts.filename.as_deref().unwrap_or(""), self.opts);
+      for p in &o.properties {
+        if let ObjectPropertyKind::ObjectProperty(p) = p
+          && let Some(k) = p.key.static_name()
+        {
+          let (line, col) = crate::code_frame::line_col(self.code, p.span.start as usize);
+          let line = original_line(self.opts, line, col);
+          if !short.is_empty() {
+            tags.insert(
+              crate::eval::str_of(k.as_js_str()),
+              format!("{short}:{line}"),
+            );
+          }
+        }
+      }
+    }
+    tags
+  }
+
   pub(crate) fn compile_create<'p, 'a>(
     &mut self,
     scope: &Scope<'p, 'a>,
@@ -330,27 +357,7 @@ impl<'c> Cx<'c> {
         rules.push((k, v));
       }
     }
-    let mut tags = HashMap::default();
-    if self.opts.css.debug
-      && self.opts.debug_data_prop
-      && let Expression::ObjectExpression(o) = arg.without_parentheses()
-    {
-      let short = short_filename(self.opts.filename.as_deref().unwrap_or(""), self.opts);
-      for p in &o.properties {
-        if let ObjectPropertyKind::ObjectProperty(p) = p
-          && let Some(k) = p.key.static_name()
-        {
-          let (line, col) = crate::code_frame::line_col(self.code, p.span.start as usize);
-          let line = original_line(self.opts, line, col);
-          if !short.is_empty() {
-            tags.insert(
-              crate::eval::str_of(k.as_js_str()),
-              format!("{short}:{line}"),
-            );
-          }
-        }
-      }
-    }
+    let mut tags = self.debug_tags(arg);
     // `injectDevClassNames` (dev) and `convertToTestStyles` (test), after the debug tags.
     let is_test = self.opts.css.test;
     if (self.opts.css.dev && self.opts.dev_class_names) || is_test {
@@ -365,21 +372,7 @@ impl<'c> Cx<'c> {
           out.extend(std::mem::take(comp));
         }
         // JS objects enumerate integer-like keys first, ahead of the dev class name.
-        if out.keys().any(|k| crate::value::is_index_key(k)) {
-          let mut idx: Vec<(u64, String, Option<String>)> = vec![];
-          let mut rest = Compiled::default();
-          for (k, v) in out {
-            if crate::value::is_index_key(&k) {
-              idx.push((k.parse().unwrap_or(u64::MAX), k, v));
-            } else {
-              rest.insert(k, v);
-            }
-          }
-          idx.sort_by_key(|(n, _, _)| *n);
-          out = idx.into_iter().map(|(_, k, v)| (k, v)).collect();
-          out.extend(rest);
-        }
-        *comp = out;
+        *comp = crate::value::js_order(out);
       }
     }
     let mut dyn_text = HashMap::default();

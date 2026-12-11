@@ -29,6 +29,44 @@ pub struct Output {
   pub edits: Option<Vec<crate::emit::Edit>>,
 }
 
+thread_local! {
+  /// The arena of this thread's last transform, reset. The next file reuses its memory instead
+  /// of growing a new arena from small chunks.
+  static ARENA: std::cell::RefCell<Option<Allocator>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A reset arena larger than this is freed rather than kept for the next file.
+const KEEP_ARENA_BYTES: usize = 4 << 20;
+
+/// A transform's arena: the thread's kept one when there is one (a nested transform, started
+/// from a JS callback, gets a new one), put back reset when the transform ends.
+struct Arena(Option<Allocator>);
+
+impl Arena {
+  fn take() -> Arena {
+    let kept = ARENA.try_with(|a| a.borrow_mut().take()).ok().flatten();
+    Arena(Some(kept.unwrap_or_default()))
+  }
+}
+
+impl std::ops::Deref for Arena {
+  type Target = Allocator;
+  fn deref(&self) -> &Allocator {
+    self.0.as_ref().expect("arena present until drop")
+  }
+}
+
+impl Drop for Arena {
+  fn drop(&mut self) {
+    if let Some(mut a) = self.0.take() {
+      a.reset();
+      if a.capacity() <= KEEP_ARENA_BYTES {
+        let _ = ARENA.try_with(|slot| *slot.borrow_mut() = Some(a));
+      }
+    }
+  }
+}
+
 pub fn transform(code: &str, opts: &Opts) -> Res<Output> {
   crate::fscache::scope(|| transform_file(code, opts))
 }
@@ -44,7 +82,7 @@ fn transform_file(code: &str, opts: &Opts) -> Res<Output> {
       edits: None,
     });
   }
-  let allocator = Allocator::default();
+  let allocator = Arena::take();
   let parsed = parse::parse(&allocator, code, opts)?;
   clock.lap(crate::stages::PARSE);
   let program = &parsed.ret.program;
@@ -147,52 +185,22 @@ impl<'c> Cx<'c> {
       {
         return Err(e);
       }
-      let (decl, exported) = match stmt {
-        Statement::VariableDeclaration(d) => (Some(&**d), false),
-        Statement::ExportDeclaration(e) => match &e.declaration {
-          Declaration::VariableDeclaration(d) => (Some(&**d), true),
-          _ => (None, false),
-        },
-        Statement::ExportDefaultDeclaration(e) => {
-          if let Some(Expression::CallExpression(c)) = e
-            .declaration
-            .as_expression()
-            .map(|e| e.without_parentheses())
-            && scope.imports.api(&c.callee) == Some("create")
-          {
-            self.create_export_default(&scope, c, stmt_span.start)?;
-          }
-          (None, false)
-        },
-        _ => (None, false),
+      if let Statement::ExportDefaultDeclaration(e) = stmt
+        && let Some(Expression::CallExpression(c)) = e
+          .declaration
+          .as_expression()
+          .map(|e| e.without_parentheses())
+        && scope.imports.api(&c.callee) == Some("create")
+      {
+        self.create_export_default(&scope, c, stmt_span.start)?;
+      }
+      let Some(decl) = crate::imports::var_declaration(stmt) else {
+        continue;
       };
-      let Some(decl) = decl else { continue };
+      let exported = matches!(stmt, Statement::ExportDeclaration(_));
       let single = decl.declarations.len() == 1;
       for v in &decl.declarations {
-        // `const styles = (cov().s[0]++, stylex.create({...}))`, as coverage instrumentation
-        // writes it: Babel evaluates a sequence to its last expression, so `styles` is still the
-        // style object. Only `create` is followed there; the statement itself is never removed.
-        let mut in_sequence = false;
-        let init = match v.init.as_ref().map(|e| e.without_parentheses()) {
-          Some(Expression::SequenceExpression(sq)) => {
-            match sq.expressions.last().map(|e| e.without_parentheses()) {
-              Some(last @ Expression::CallExpression(c))
-                if scope.imports.api(&c.callee) == Some("create") =>
-              {
-                in_sequence = true;
-                Some(last)
-              },
-              _ => None,
-            }
-          },
-          // `stylex.create({...}) as const` (or `satisfies T`): Babel evaluates
-          // through TypeScript wrappers, so props() folds, but it keeps every style.
-          Some(e) if crate::api::create::create_under_ts(e, &scope).is_some() => {
-            in_sequence = true;
-            crate::api::create::create_under_ts(e, &scope)
-          },
-          other => other,
-        };
+        let (init, in_sequence) = pass1_init(v, &scope);
         let (BindingPattern::BindingIdentifier(id), Some(Expression::CallExpression(c))) =
           (&v.id, init)
         else {
@@ -526,6 +534,33 @@ impl<'x, 'c, 's, 'p, 'a> Visit<'a> for Pass2<'x, 'c, 's, 'p, 'a> {
     if let Some(init) = &it.init {
       self.visit_expression(init);
     }
+  }
+}
+
+/// A declarator's initializer as pass 1 reads it, and whether it is wrapped. Babel follows a
+/// `create` call through two wrappers, but then keeps every style and never removes the statement:
+/// a sequence, evaluated to its last expression (`const styles = (cov().s[0]++, stylex.create({...}))`,
+/// as coverage instrumentation writes it), and TypeScript's `as const` or `satisfies T`.
+fn pass1_init<'b, 'a>(
+  v: &'b VariableDeclarator<'a>,
+  scope: &Scope<'_, 'a>,
+) -> (Option<&'b Expression<'a>>, bool) {
+  match v.init.as_ref().map(|e| e.without_parentheses()) {
+    Some(Expression::SequenceExpression(sq)) => {
+      match sq.expressions.last().map(|e| e.without_parentheses()) {
+        Some(last @ Expression::CallExpression(c))
+          if scope.imports.api(&c.callee) == Some("create") =>
+        {
+          (Some(last), true)
+        },
+        _ => (None, false),
+      }
+    },
+    Some(e) => match crate::api::create::create_under_ts(e, scope) {
+      Some(call) => (Some(call), true),
+      None => (Some(e), false),
+    },
+    None => (None, false),
   }
 }
 

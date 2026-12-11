@@ -56,7 +56,7 @@ pub const VALID_CALLEES: [&str; 5] = ["String", "Number", "Math", "Object", "Arr
 
 /// Built-ins the host Node lacks, as `String.prototype.isWellFormed` or `Math.f16round`
 /// (Node 18 has no `isWellFormed`, Node 22 no `f16round`). Babel evaluates in that Node, and a
-/// call to a missing method deopts. js/main.js sets it at load from `builtin_names`.
+/// call to a missing method deopts. `host::check_builtins` sets it at load.
 static MISSING: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 static ANY_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -80,25 +80,18 @@ fn is_listed(missing: &[String], owner: &str, name: &str) -> bool {
   })
 }
 
-/// Every built-in the evaluator may call, named as `builtin_names` gives them to js/main.js.
-pub fn builtin_names() -> Vec<String> {
-  let mut out = vec![];
-  for callee in VALID_CALLEES {
-    out.extend(
-      callee_methods(callee)
-        .iter()
-        .map(|m| format!("{callee}.{m}")),
-    );
-  }
-  for (owner, list) in [
-    ("String.prototype", STRING_METHODS),
-    ("Array.prototype", ARRAY_METHODS),
-    ("Number.prototype", NUMBER_METHODS),
-    ("Object.prototype", OBJECT_METHODS),
-  ] {
-    out.extend(list.iter().map(|m| format!("{owner}.{m}")));
-  }
-  out
+/// Every built-in the evaluator may call, by owner (`Math`, `String.prototype`, ...), for
+/// `host::check_builtins`.
+pub fn builtin_groups() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
+  VALID_CALLEES
+    .iter()
+    .map(|&c| (c, callee_methods(c)))
+    .chain([
+      ("String.prototype", STRING_METHODS),
+      ("Array.prototype", ARRAY_METHODS),
+      ("Number.prototype", NUMBER_METHODS),
+      ("Object.prototype", OBJECT_METHODS),
+    ])
 }
 
 fn callee_methods(callee: &str) -> &'static [&'static str] {

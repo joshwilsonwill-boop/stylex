@@ -3,95 +3,25 @@ CSS `calc()` expression parsing with operator precedence.
 */
 
 use stylex_css::stylex_unreachable;
-use stylex_css::utils::number::{to_js_string, write_js_number};
+use stylex_css::utils::number::write_js_number;
 
 use crate::perr;
 use crate::{
   CssParseError,
-  css_types::{calc_constant::CalcConstant, common_types::Percentage},
+  css_types::{calc_constant::CalcConstant, common_types::Percentage, length::Length},
   token_parser::TokenParser,
   token_types::{SimpleToken, TokenList},
 };
 use std::fmt::{self, Display};
 
-/// Dimension with value and unit for calc expressions
+/// The two sides of `+`, `-`, `*` or `/`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct CalcDimension {
-  pub value: f64,
-  pub unit: String,
-}
-
-impl CalcDimension {
-  pub fn new(value: f64, unit: impl Into<String>) -> Self {
-    Self {
-      value,
-      unit: unit.into(),
-    }
-  }
-}
-
-impl Display for CalcDimension {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    write!(f, "{}{}", to_js_string(self.value), self.unit)
-  }
-}
-
-/// Addition operation: { type: '+', left: CalcValue, right: CalcValue }
-#[derive(Debug, Clone, PartialEq)]
-pub struct Addition {
+pub struct Operands {
   pub left: Box<CalcValue>,
   pub right: Box<CalcValue>,
 }
 
-impl Addition {
-  pub fn new(left: CalcValue, right: CalcValue) -> Self {
-    Self {
-      left: Box::new(left),
-      right: Box::new(right),
-    }
-  }
-}
-
-/// Subtraction operation: { type: '-', left: CalcValue, right: CalcValue }
-#[derive(Debug, Clone, PartialEq)]
-pub struct Subtraction {
-  pub left: Box<CalcValue>,
-  pub right: Box<CalcValue>,
-}
-
-impl Subtraction {
-  pub fn new(left: CalcValue, right: CalcValue) -> Self {
-    Self {
-      left: Box::new(left),
-      right: Box::new(right),
-    }
-  }
-}
-
-/// Multiplication operation: { type: '*', left: CalcValue, right: CalcValue }
-#[derive(Debug, Clone, PartialEq)]
-pub struct Multiplication {
-  pub left: Box<CalcValue>,
-  pub right: Box<CalcValue>,
-}
-
-impl Multiplication {
-  pub fn new(left: CalcValue, right: CalcValue) -> Self {
-    Self {
-      left: Box::new(left),
-      right: Box::new(right),
-    }
-  }
-}
-
-/// Division operation: { type: '/', left: CalcValue, right: CalcValue }
-#[derive(Debug, Clone, PartialEq)]
-pub struct Division {
-  pub left: Box<CalcValue>,
-  pub right: Box<CalcValue>,
-}
-
-impl Division {
+impl Operands {
   pub fn new(left: CalcValue, right: CalcValue) -> Self {
     Self {
       left: Box::new(left),
@@ -124,13 +54,13 @@ pub enum CalcValueOrOperator {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CalcValue {
   Number(f64),
-  Dimension(CalcDimension),
+  Dimension(Length),
   Percentage(Percentage),
   Constant(CalcConstant),
-  Addition(Addition),
-  Subtraction(Subtraction),
-  Multiplication(Multiplication),
-  Division(Division),
+  Addition(Operands),
+  Subtraction(Operands),
+  Multiplication(Operands),
+  Division(Operands),
   Group(Group),
 }
 
@@ -152,9 +82,7 @@ impl CalcValue {
 
     match token {
       SimpleToken::Number(value) => Ok(CalcValue::Number(value)),
-      SimpleToken::Dimension { value, unit } => {
-        Ok(CalcValue::Dimension(CalcDimension::new(value, unit)))
-      },
+      SimpleToken::Dimension { value, unit } => Ok(CalcValue::Dimension(Length::new(value, unit))),
       SimpleToken::Percentage(value) => {
         // The token already carries the authored percent: `50%` is `50`.
         Ok(CalcValue::Percentage(Percentage::new(value)))
@@ -277,23 +205,25 @@ impl CalcValue {
         let left = Self::compose_add_and_subtraction(left_slice)?;
         let right = Self::split_by_multiplication_or_division(right_slice)?;
 
-        Self::apply_mult_div_operator(&values_and_operators[op_index], left, right)
+        Self::apply_operator(&values_and_operators[op_index], left, right)
       },
     }
   }
 
-  /// Apply a `*` or `/` operator to two parsed values; other operators are unreachable.
-  fn apply_mult_div_operator(
+  /// Apply the operator `position()` found to two parsed values.
+  fn apply_operator(
     op: &CalcValueOrOperator,
     left: CalcValue,
     right: CalcValue,
   ) -> Result<CalcValue, CssParseError> {
     match op {
       CalcValueOrOperator::Operator(operator) => match operator.as_str() {
-        "*" => Ok(CalcValue::Multiplication(Multiplication::new(left, right))),
-        "/" => Ok(CalcValue::Division(Division::new(left, right))),
+        "*" => Ok(CalcValue::Multiplication(Operands::new(left, right))),
+        "/" => Ok(CalcValue::Division(Operands::new(left, right))),
+        "+" => Ok(CalcValue::Addition(Operands::new(left, right))),
+        "-" => Ok(CalcValue::Subtraction(Operands::new(left, right))),
         _ => stylex_unreachable!(
-          "position() only matches '*' or '/' operators; got '{}'",
+          "position() only matches arithmetic operators; got '{}'",
           operator
         ),
       },
@@ -329,28 +259,7 @@ impl CalcValue {
         let left = Self::compose_add_and_subtraction(left_slice)?;
         let right = Self::compose_add_and_subtraction(right_slice)?;
 
-        Self::apply_add_sub_operator(&values_and_operators[op_index], left, right)
-      },
-    }
-  }
-
-  /// Apply a `+` or `-` operator to two parsed values; other operators are unreachable.
-  fn apply_add_sub_operator(
-    op: &CalcValueOrOperator,
-    left: CalcValue,
-    right: CalcValue,
-  ) -> Result<CalcValue, CssParseError> {
-    match op {
-      CalcValueOrOperator::Operator(operator) => match operator.as_str() {
-        "+" => Ok(CalcValue::Addition(Addition::new(left, right))),
-        "-" => Ok(CalcValue::Subtraction(Subtraction::new(left, right))),
-        _ => stylex_unreachable!(
-          "position() only matches '+' or '-' operators; got '{}'",
-          operator
-        ),
-      },
-      CalcValueOrOperator::Value(_) => {
-        stylex_unreachable!("position() guarantees a CalcValueOrOperator::Operator at op_index")
+        Self::apply_operator(&values_and_operators[op_index], left, right)
       },
     }
   }

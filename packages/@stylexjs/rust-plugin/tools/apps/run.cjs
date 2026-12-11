@@ -27,15 +27,14 @@ const { spawnSync } = require('node:child_process');
 
 const PKG = path.resolve(__dirname, '../..');
 const REPO = path.resolve(PKG, '../../..');
-const argv = process.argv.slice(2);
-const arg = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
-const callsDir = path.resolve(arg('--calls', path.join(PKG, '.build/apps')));
+const { args } = require('../args.cjs').parseArgs();
+const callsDir = path.resolve(args.calls ?? path.join(PKG, '.build/apps'));
 // The apps whose production build runs here. react-router's build fails before StyleX runs.
-const APPS = (arg('--apps', 'vite,vite-react,vite-rsc,webpack,esbuild,rspack,nextjs')).split(',');
-const jsonOut = arg('--json', null);
-const withDev = !argv.includes('--no-dev');
+const APPS = (args.apps ?? 'vite,vite-react,vite-rsc,webpack,esbuild,rspack,nextjs').split(',');
+const jsonOut = args.json ?? null;
+const withDev = args['no-dev'] == null;
 
-if (argv.includes('--record')) {
+if (args.record != null) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'stylex-apps-'));
   const r = spawnSync(process.execPath, [path.join(PKG, 'tools/bench/record-apps.cjs'), '--out', tmp, '--apps', APPS.join(',')], { stdio: 'inherit' });
   fs.mkdirSync(callsDir, { recursive: true });

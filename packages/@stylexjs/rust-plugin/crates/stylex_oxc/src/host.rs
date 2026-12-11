@@ -631,16 +631,48 @@ impl Drop for Compiler {
   }
 }
 
-/// Every built-in the evaluator may call (`String.prototype.isWellFormed`, `Math.f16round`,
-/// ...). js/main.js reports the ones its Node lacks with `setMissingBuiltins` at load.
-#[napi(js_name = "builtinNames")]
-pub fn builtin_names() -> Vec<String> {
-  crate::builtins::builtin_names()
-}
-
-#[napi(js_name = "setMissingBuiltins")]
-pub fn set_missing_builtins(names: Vec<String>) {
-  crate::builtins::set_missing_builtins(names);
+/// Finds the built-ins the evaluator may call (`builtins::builtin_groups`) that this Node lacks
+/// (`String.prototype.isWellFormed` on Node 18, `Math.f16round` before Node 24) and records them
+/// (`builtins::set_missing_builtins`). js/main.js calls it at load. A name is there when every
+/// step of its path from the global object is there and the last one is a function, as the JS
+/// check `typeof globalThis.String.prototype.at === 'function'`.
+#[napi(js_name = "checkBuiltins")]
+pub fn check_builtins(env: Env) -> Result<()> {
+  use napi::sys;
+  let raw = env.raw();
+  // SAFETY (every napi call below): plain calls on this call's env, on the JS thread, with
+  // values of this call's handle scope.
+  let get = |v: sys::napi_value, name: &str| -> Option<sys::napi_value> {
+    let mut kind = 0;
+    unsafe { sys::napi_typeof(raw, v, &mut kind) };
+    if kind == sys::ValueType::napi_undefined || kind == sys::ValueType::napi_null {
+      return None;
+    }
+    let key = std::ffi::CString::new(name).ok()?;
+    let mut out = std::ptr::null_mut();
+    let status = unsafe { sys::napi_get_named_property(raw, v, key.as_ptr(), &mut out) };
+    (status == sys::Status::napi_ok).then_some(out)
+  };
+  let mut global = std::ptr::null_mut();
+  if unsafe { sys::napi_get_global(raw, &mut global) } != sys::Status::napi_ok {
+    return Err(Error::new(Status::GenericFailure, "no global object"));
+  }
+  let mut missing = vec![];
+  for (owner, methods) in crate::builtins::builtin_groups() {
+    let obj = owner.split('.').try_fold(global, &get);
+    for m in methods {
+      let is_fn = obj.and_then(|o| get(o, m)).is_some_and(|f| {
+        let mut kind = 0;
+        let status = unsafe { sys::napi_typeof(raw, f, &mut kind) };
+        status == sys::Status::napi_ok && kind == sys::ValueType::napi_function
+      });
+      if !is_fn {
+        missing.push(format!("{owner}.{m}"));
+      }
+    }
+  }
+  crate::builtins::set_missing_builtins(missing);
+  Ok(())
 }
 
 /// Runs a function from the compiled file that a JS callback calls (`eval::call_closure`).

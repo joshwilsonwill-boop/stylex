@@ -26,6 +26,15 @@ pub struct InlineStyle<'b, 'a> {
   pub expr: &'b Expression<'a>,
 }
 
+/// Babel's `inlineStyles[varName] = ...`: a repeated variable keeps its first slot and takes the
+/// last expression.
+fn set_inline<'b, 'a>(inline: &mut Vec<InlineStyle<'b, 'a>>, style: InlineStyle<'b, 'a>) {
+  match inline.iter_mut().find(|s| s.var_name == style.var_name) {
+    Some(slot) => *slot = style,
+    None => inline.push(style),
+  }
+}
+
 pub struct DynFn<'b, 'a> {
   pub params_text: String,
   pub inline: Vec<InlineStyle<'b, 'a>>,
@@ -70,6 +79,18 @@ fn annotation_end(text: &str, from: usize, limit: usize) -> usize {
   limit
 }
 
+/// The whole `create` argument evaluated as one value, as Babel does for shapes it does not
+/// read namespace by namespace. No dynamic styles.
+fn eval_whole<'b, 'a>(
+  ev: &mut Eval<'_, '_, 'a>,
+  arg: &Expression<'a>,
+) -> Res<Option<(Obj, DynFns<'b, 'a>)>> {
+  Ok(match ev.eval(arg)? {
+    Some(Val::Obj(v)) => Some((std::rc::Rc::unwrap_or_clone(v), DynFns::default())),
+    _ => None,
+  })
+}
+
 /// `evaluateStyleXCreateArg`: the plain object plus the dynamic functions found in it.
 ///
 /// `code` is the text the spans index. For a Flow file that is the text with types blanked
@@ -108,16 +129,10 @@ pub fn evaluate_create_arg<'b, 'a>(
   for p in &o.properties {
     // Babel's ObjectMethod is not an ObjectProperty: evaluate the whole argument.
     let ObjectPropertyKind::ObjectProperty(p) = p else {
-      return Ok(match ev.eval(arg)? {
-        Some(Val::Obj(v)) => Some((std::rc::Rc::unwrap_or_clone(v), DynFns::default())),
-        _ => None,
-      });
+      return eval_whole(ev, arg);
     };
     if p.method || p.kind != PropertyKind::Init {
-      return Ok(match ev.eval(arg)? {
-        Some(Val::Obj(v)) => Some((std::rc::Rc::unwrap_or_clone(v), DynFns::default())),
-        _ => None,
-      });
+      return eval_whole(ev, arg);
     }
     let Some(key) = ev.key_of(&p.key, p.computed)? else {
       return Ok(None);
@@ -149,10 +164,7 @@ pub fn evaluate_create_arg<'b, 'a>(
       f.get_expression().map(|e| e.without_parentheses())
     else {
       // Babel evaluates the whole argument, so the evaluator gives the reason.
-      return Ok(match ev.eval(arg)? {
-        Some(Val::Obj(v)) => Some((std::rc::Rc::unwrap_or_clone(v), DynFns::default())),
-        _ => None,
-      });
+      return eval_whole(ev, arg);
     };
     let saved = std::mem::take(&mut ev.shadowed);
     ev.shadowed = saved.iter().cloned().chain(names.iter().cloned()).collect();
@@ -258,13 +270,7 @@ fn evaluate_partial<'b, 'a>(
           };
           obj.insert(key, Val::Obj(v.into()));
           for style in styles {
-            match inline
-              .iter_mut()
-              .find(|s: &&mut InlineStyle| s.var_name == style.var_name)
-            {
-              Some(slot) => *slot = style,
-              None => inline.push(style),
-            }
+            set_inline(&mut inline, style);
           }
         } else {
           match ev.eval(&p.value)? {
@@ -278,20 +284,14 @@ fn evaluate_partial<'b, 'a>(
                 format!("--x-{}", create_hash(&path.join("_")))
               };
               obj.insert(key, Val::Str(format!("var({var_name})")));
-              // Babel's `inlineStyles[varName] = ...`: a repeated key keeps its first slot and
-              // takes the last expression.
-              let style = InlineStyle {
-                var_name,
-                path,
-                expr: &p.value,
-              };
-              match inline
-                .iter_mut()
-                .find(|s: &&mut InlineStyle| s.var_name == style.var_name)
-              {
-                Some(slot) => *slot = style,
-                None => inline.push(style),
-              }
+              set_inline(
+                &mut inline,
+                InlineStyle {
+                  var_name,
+                  path,
+                  expr: &p.value,
+                },
+              );
             },
           }
         }
@@ -369,16 +369,15 @@ pub fn inherit_rules(fns: &DynFns) -> Vec<(String, Injectable)> {
       let pe = s.path.iter().any(|p| p.starts_with("::"));
       out.push((
         s.var_name.clone(),
-        Injectable {
-          ltr: format!(
+        Injectable::new(
+          format!(
             "@property {} {{ syntax: \"*\"; inherits: {};}}",
             s.var_name,
             if pe { "true" } else { "false" }
           ),
-          rtl: None,
-          priority: 0.0,
-          ..Default::default()
-        },
+          None,
+          0.0,
+        ),
       ));
     }
   }
@@ -445,6 +444,22 @@ fn dynamic_styles<'b, 'a>(
     }
   }
   out
+}
+
+/// The unit a number in an inline style takes: the suffix of its property, the first key of
+/// `path` that is not a condition.
+fn inline_unit(path: &[String]) -> &'static str {
+  let prop = path
+    .iter()
+    .find(|k| !k.starts_with(':') && !k.starts_with('@') && k.as_str() != "default")
+    .or(path.last())
+    .map_or("", String::as_str);
+  // `get_time_units()` is the key set of NUMBER_PROPERTY_SUFFIXIES, built afresh per call.
+  if NUMBER_PROPERTY_SUFFIXIES.contains_key(prop) || LENGTH_UNITS.contains(prop) {
+    get_number_suffix(prop)
+  } else {
+    ""
+  }
 }
 
 /// The arrow function a dynamic namespace compiles to. `hoist` turns a static object into the
@@ -564,20 +579,7 @@ pub fn build_fn(
       .inline
       .iter()
       .map(|s| {
-        let prop = s
-          .path
-          .iter()
-          .find(|k| !k.starts_with(':') && !k.starts_with('@') && k.as_str() != "default")
-          .cloned()
-          .unwrap_or_else(|| s.path.last().cloned().unwrap_or_default());
-        // `get_time_units()` is the key set of NUMBER_PROPERTY_SUFFIXIES, built afresh per call.
-        let unit = if NUMBER_PROPERTY_SUFFIXIES.contains_key(prop.as_str())
-          || LENGTH_UNITS.contains(prop.as_str())
-        {
-          get_number_suffix(&prop)
-        } else {
-          ""
-        };
+        let unit = inline_unit(&s.path);
         let v = if !unit.is_empty() {
           let e = original(s.expr);
           format!(

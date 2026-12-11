@@ -67,38 +67,21 @@ fn try_parse_group_fails_when_wrong_close_token() {
   assert!(CalcValue::try_parse_parenthesized_group(&mut tokens).is_err());
 }
 
-// ── apply_mult_div_operator (named extracted fn, covers unreachable arms) ──
+// ── apply_operator (covers unreachable arms) ──
 
 #[test]
 #[should_panic]
-fn apply_mult_div_operator_unknown_operator_panics() {
-  // Unreachable in normal flow: `position()` only finds `*` or `/`.
+fn apply_operator_unknown_operator_panics() {
+  // Unreachable in normal flow: `position()` only finds arithmetic operators.
   let op = CalcValueOrOperator::Operator("??".to_string());
-  let _ = CalcValue::apply_mult_div_operator(&op, CalcValue::Number(1.0), CalcValue::Number(2.0));
+  let _ = CalcValue::apply_operator(&op, CalcValue::Number(1.0), CalcValue::Number(2.0));
 }
 
 #[test]
 #[should_panic]
-fn apply_mult_div_operator_value_variant_panics() {
+fn apply_operator_value_variant_panics() {
   let op = CalcValueOrOperator::Value(CalcValue::Number(5.0));
-  let _ = CalcValue::apply_mult_div_operator(&op, CalcValue::Number(1.0), CalcValue::Number(2.0));
-}
-
-// ── apply_add_sub_operator (named extracted fn, covers unreachable arms) ──
-
-#[test]
-#[should_panic]
-fn apply_add_sub_operator_unknown_operator_panics() {
-  // Unreachable in normal flow: `position()` only finds `+` or `-`.
-  let op = CalcValueOrOperator::Operator("??".to_string());
-  let _ = CalcValue::apply_add_sub_operator(&op, CalcValue::Number(1.0), CalcValue::Number(2.0));
-}
-
-#[test]
-#[should_panic]
-fn apply_add_sub_operator_value_variant_panics() {
-  let op = CalcValueOrOperator::Value(CalcValue::Number(5.0));
-  let _ = CalcValue::apply_add_sub_operator(&op, CalcValue::Number(1.0), CalcValue::Number(2.0));
+  let _ = CalcValue::apply_operator(&op, CalcValue::Number(1.0), CalcValue::Number(2.0));
 }
 
 // ── left/right Err paths in compose_add_and_subtraction ──

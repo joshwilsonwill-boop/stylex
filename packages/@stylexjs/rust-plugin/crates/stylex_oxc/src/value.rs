@@ -463,12 +463,12 @@ pub fn is_index_key(k: &str) -> bool {
 }
 
 /// Reorders keys the way a JS object enumerates them: array-index keys first, ascending.
-pub fn js_order(o: Obj) -> Obj {
+pub fn js_order<V>(o: IndexMap<String, V>) -> IndexMap<String, V> {
   if !o.keys().any(|k| is_index_key(k)) {
     return o;
   }
-  let mut idx: Vec<(u64, String, Val)> = vec![];
-  let mut rest = Obj::default();
+  let mut idx: Vec<(u64, String, V)> = vec![];
+  let mut rest = IndexMap::default();
   for (k, v) in o {
     if is_index_key(&k) {
       idx.push((k.parse().unwrap(), k, v));
@@ -477,7 +477,7 @@ pub fn js_order(o: Obj) -> Obj {
     }
   }
   idx.sort_by_key(|(n, _, _)| *n);
-  let mut out: Obj = idx.into_iter().map(|(_, k, v)| (k, v)).collect();
+  let mut out: IndexMap<String, V> = idx.into_iter().map(|(_, k, v)| (k, v)).collect();
   out.extend(rest);
   out
 }

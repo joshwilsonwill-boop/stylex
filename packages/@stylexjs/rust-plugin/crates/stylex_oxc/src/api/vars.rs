@@ -3,7 +3,7 @@
 use crate::fx::IndexMap;
 use oxc_ast::ast::*;
 
-use crate::api::first_arg;
+use crate::api::{first_arg, static_object};
 use crate::css::*;
 use crate::diagnostics::{self as err, Res, bail};
 use crate::eval::{Eval, Scope};
@@ -39,10 +39,10 @@ pub(crate) fn collect_vars_by_at_rule(
         .push(format!("--{name_hash}:{v};"));
     },
     Val::Null | Val::Undefined => {},
-    Val::Arr(_) => bail("Array is not supported in defineVars")?,
+    Val::Arr(_) => bail(ARRAY_VAR)?,
     Val::Obj(o) => {
       if !o.contains_key("default") {
-        bail(&format!("Default value is not defined for {key} variable."))?;
+        bail(&no_default(key))?;
       }
       for (at, v) in o.iter() {
         let mut next = at_rules.to_vec();
@@ -52,7 +52,7 @@ pub(crate) fn collect_vars_by_at_rule(
         collect_vars_by_at_rule(key, name_hash, v, coll, &next)?;
       }
     },
-    _ => bail("Invalid value in defineVars")?,
+    _ => bail(INVALID_VAR)?,
   }
   Ok(())
 }
@@ -88,15 +88,7 @@ pub fn stylex_define_vars(vars: &Obj, export_id: &str, opts: &Opts) -> Res<(Obj,
           iv.map(|iv| format!(" initial-value: {iv}"))
             .unwrap_or_default()
         );
-        rules.push((
-          nh.clone(),
-          Injectable {
-            ltr,
-            rtl: None,
-            priority: 0.0,
-            ..Default::default()
-          },
-        ));
+        rules.push((nh.clone(), Injectable::new(ltr, None, 0.0)));
         v
       },
       None => value,
@@ -116,12 +108,7 @@ pub fn stylex_define_vars(vars: &Obj, export_id: &str, opts: &Opts) -> Res<(Obj,
     }
     rules.push((
       format!("{group}{suffix}"),
-      Injectable {
-        ltr,
-        rtl: None,
-        priority: priority_for_at_rule(&at) / 10.0,
-        ..Default::default()
-      },
+      Injectable::new(ltr, None, priority_for_at_rule(&at) / 10.0),
     ));
   }
   Ok((out, rules))
@@ -133,7 +120,7 @@ pub fn stylex_create_theme(
   opts: &Opts,
 ) -> Res<(Obj, Vec<Rule>)> {
   let Some(Val::Str(group)) = theme_vars.get("__varGroupHash__") else {
-    bail("Can only override variables theme created with defineVars().")?
+    bail(NOT_A_THEME)?
   };
   let mut keys: Vec<&String> = overrides.keys().collect();
   sort_strings(&mut keys);
@@ -176,12 +163,7 @@ pub fn stylex_create_theme(
     };
     rules.push((
       format!("{override_class}{suffix}"),
-      Injectable {
-        ltr,
-        rtl: None,
-        priority,
-        ..Default::default()
-      },
+      Injectable::new(ltr, None, priority),
     ));
   }
   let mut out = Obj::default();
@@ -339,6 +321,15 @@ pub fn stylex_create_theme_nested(
   stylex_create_theme(&flat_theme, &flat_overrides, opts)
 }
 
+const ARRAY_VAR: &str = "Array is not supported in defineVars";
+const INVALID_FN: &str = "Function values in defineVars() must be zero-argument and return a static value supported by defineVars().";
+const INVALID_VAR: &str = "Invalid value in defineVars";
+const NOT_A_THEME: &str = "Can only override variables theme created with defineVars().";
+
+fn no_default(key: &str) -> String {
+  format!("Default value is not defined for {key} variable.")
+}
+
 impl<'c> Cx<'c> {
   /// Registers `rules`, replaces the call with `obj` and binds `name` to it.
   fn bind_object(
@@ -384,9 +375,7 @@ impl<'c> Cx<'c> {
     file_hash_name: Option<&String>,
   ) -> Res<()> {
     let Some(file) = file_hash_name else {
-      bail(
-        "Unable to generate hash for defineVars(). Check that the file has a valid extension and that unstable_moduleResolution is configured.",
-      )?
+      bail(&err::no_file_hash("defineVars"))?
     };
     let arg = first_arg(c, "defineVars")?;
     let mut ev = Eval::new(scope, self.opts);
@@ -440,19 +429,7 @@ impl<'c> Cx<'c> {
       None => scope.values.remove(&name),
     };
     result?;
-    for (k, ds) in &deps {
-      for d in ds {
-        if d != "__varGroupHash__" && !vars.contains_key(d) {
-          bail(&format!(
-            "Unknown same-group reference \"{d}\" found while resolving \"{k}\" in defineVars()."
-          ))?;
-        }
-      }
-    }
-    for ds in deps.values_mut() {
-      ds.shift_remove("__varGroupHash__");
-    }
-    assert_no_cycles(&deps)?;
+    check_same_group_refs(&vars, deps)?;
     let (obj, mut rules) = stylex_define_vars(&vars, &format!("{file}//{name}"), self.opts)?;
     let mut all = side;
     all.append(&mut rules);
@@ -473,11 +450,10 @@ impl<'c> Cx<'c> {
     let Some(theme) = ev.eval(c.arguments[0].as_expression().unwrap())? else {
       bail(&err::non_static("createTheme"))?
     };
-    let overrides = match eval_typed(&mut ev, c.arguments[1].as_expression().unwrap())? {
-      Some(Val::Obj(o)) => o,
-      Some(_) => bail(&err::non_style_object("createTheme"))?,
-      None => bail(&err::non_static("createTheme"))?,
-    };
+    let overrides = static_object(
+      eval_typed(&mut ev, c.arguments[1].as_expression().unwrap())?,
+      "createTheme",
+    )?;
     let theme_obj = match theme {
       Val::Obj(o) => std::rc::Rc::unwrap_or_clone(o),
       p @ Val::VarsProxy(..) => {
@@ -492,7 +468,7 @@ impl<'c> Cx<'c> {
         }
         o
       },
-      _ => bail("Can only override variables theme created with defineVars().")?,
+      _ => bail(NOT_A_THEME)?,
     };
     let side = std::mem::take(&mut ev.side);
     let (mut obj, mut rules) = stylex_create_theme(&theme_obj, &overrides, self.opts)?;
@@ -532,19 +508,13 @@ impl<'c> Cx<'c> {
     } else {
       eval_typed(&mut ev, arg)?
     };
-    let v = match v {
-      _ if consts && crate::api::consts::uses_import_or_side(scope, arg) => {
-        bail(&err::non_static(api))?
-      },
-      Some(Val::Obj(v)) => v,
-      Some(_) => bail(&err::non_style_object(api))?,
-      None => bail(&err::non_static(api))?,
-    };
+    if consts && crate::api::consts::uses_import_or_side(scope, arg) {
+      bail(&err::non_static(api))?;
+    }
+    let v = static_object(v, api)?;
     // Babel evaluates before it checks the file name.
     let Some(file) = file_hash_name else {
-      bail(&format!(
-        "Unable to generate hash for {api}(). Check that the file has a valid extension and that unstable_moduleResolution is configured."
-      ))?
+      bail(&err::no_file_hash(api))?
     };
     let mut rules = std::mem::take(&mut ev.side);
     let export_id = format!("{file}//{name}");
@@ -585,11 +555,10 @@ impl<'c> Cx<'c> {
     if !matches!(theme.get("__varGroupHash__"), Some(Val::Str(s)) if !s.is_empty()) {
       bail("Can only override variables theme created with unstable_defineVarsNested().")?;
     }
-    let overrides = match eval_typed(&mut ev, c.arguments[1].as_expression().unwrap())? {
-      Some(Val::Obj(o)) => o,
-      Some(_) => bail(&err::non_style_object(api))?,
-      None => bail(&err::non_static(api))?,
-    };
+    let overrides = static_object(
+      eval_typed(&mut ev, c.arguments[1].as_expression().unwrap())?,
+      api,
+    )?;
     let mut rules = std::mem::take(&mut ev.side);
     let (mut obj, more) = stylex_create_theme_nested(&theme, &overrides, self.opts)?;
     if self.opts.css.test || self.opts.css.dev {
@@ -697,12 +666,12 @@ fn default_value(v: &Val) -> Res<Option<String>> {
   match v {
     Val::Str(_) | Val::Num(_) => Ok(v.to_js_string()),
     Val::Null | Val::Undefined => Ok(None),
-    Val::Arr(_) => bail("Array is not supported in defineVars"),
+    Val::Arr(_) => bail(ARRAY_VAR),
     Val::Obj(o) => match o.get("default") {
       None | Some(Val::Undefined) => bail("Default value is not defined for variable."),
       Some(d) => default_value(d),
     },
-    _ => bail("Invalid value in defineVars"),
+    _ => bail(INVALID_VAR),
   }
 }
 
@@ -831,21 +800,8 @@ fn pre_eval_at<'b, 'p: 'b, 'a>(
           },
         }
       }
-      // JS enumeration order: array-index keys first. Without index keys the order stands.
-      if !out.keys().any(|k| crate::value::is_index_key(k)) {
-        return Ok(Some(Pre::O(out)));
-      }
-      let order: Vec<String> =
-        crate::value::js_order(out.keys().map(|k| (k.clone(), Val::Null)).collect())
-          .into_keys()
-          .collect();
-      let mut sorted = IndexMap::with_capacity_and_hasher(order.len(), Default::default());
-      for k in order {
-        // `out` is only drained here, so its order no longer matters: swap_remove is O(1).
-        let v = out.swap_remove(&k).unwrap();
-        sorted.insert(k, v);
-      }
-      Ok(Some(Pre::O(sorted)))
+      // JS enumeration order: array-index keys first.
+      Ok(Some(Pre::O(crate::value::js_order(out))))
     },
     _ => Ok(ev.eval(e)?.map(Pre::V)),
   }
@@ -955,7 +911,7 @@ impl<'s, 'p, 'a> Normalizer<'s, 'p, 'a> {
     deps: &mut crate::fx::IndexSet<String>,
   ) -> Res<Val> {
     if !f.params.items.is_empty() {
-      bail(&invalid_fn())?;
+      bail(INVALID_FN)?;
     }
     let Some(body) = f.get_expression() else {
       bail(&err::non_static("defineVars"))?
@@ -974,7 +930,7 @@ impl<'s, 'p, 'a> Normalizer<'s, 'p, 'a> {
     };
     self.side.append(&mut ev.side);
     match r {
-      Pre::Fn(_) => bail(&invalid_fn()),
+      Pre::Fn(_) => bail(INVALID_FN),
       Pre::V(v) if as_typed(&v).is_some() => Ok(v),
       r => self.normalize(r, root_key, deps, false),
     }
@@ -991,20 +947,14 @@ impl<'s, 'p, 'a> Normalizer<'s, 'p, 'a> {
       Pre::Fn(f) => self.call(f, root_key, deps),
       Pre::V(v) => {
         if as_typed(&v).is_some() {
-          return if allow_type {
-            Ok(v)
-          } else {
-            bail(&invalid_fn())
-          };
+          return if allow_type { Ok(v) } else { bail(INVALID_FN) };
         }
         match v {
           Val::Str(_) | Val::Num(_) | Val::Null => Ok(v),
-          Val::Arr(_) => bail("Array is not supported in defineVars"),
+          Val::Arr(_) => bail(ARRAY_VAR),
           Val::Obj(o) => {
             if matches!(o.get("default"), None | Some(Val::Undefined)) {
-              bail(&format!(
-                "Default value is not defined for {root_key} variable."
-              ))?;
+              bail(&no_default(root_key))?;
             }
             let mut out = Obj::default();
             for (k, x) in std::rc::Rc::unwrap_or_clone(o) {
@@ -1012,14 +962,12 @@ impl<'s, 'p, 'a> Normalizer<'s, 'p, 'a> {
             }
             Ok(Val::Obj(out.into()))
           },
-          _ => bail("Invalid value in defineVars"),
+          _ => bail(INVALID_VAR),
         }
       },
       Pre::O(m) => {
         if !m.contains_key("default") || matches!(m.get("default"), Some(Pre::V(Val::Undefined))) {
-          bail(&format!(
-            "Default value is not defined for {root_key} variable."
-          ))?;
+          bail(&no_default(root_key))?;
         }
         let mut out = Obj::default();
         for (k, x) in m {
@@ -1037,7 +985,7 @@ fn resolve_closures<'b, 'a>(ev: &mut Eval<'_, '_, 'a>, p: Pre<'b, 'a>) -> Res<Pr
     match v {
       Val::Closure(..) => {
         if depth > 0 || ev.closure_arity(&v).is_none_or(|n| n > 0) {
-          return bail(&invalid_fn());
+          return bail(INVALID_FN);
         }
         let r = ev.call_no_args(&v)?;
         val(ev, r, depth + 1)
@@ -1070,8 +1018,25 @@ fn resolve_closures<'b, 'a>(ev: &mut Eval<'_, '_, 'a>, p: Pre<'b, 'a>) -> Res<Pr
   })
 }
 
-fn invalid_fn() -> String {
-  "Function values in defineVars() must be zero-argument and return a static value supported by defineVars().".into()
+/// Every same-group reference in a defineVars() call names a variable of the group, and the
+/// references have no cycle.
+fn check_same_group_refs(
+  vars: &Obj,
+  mut deps: IndexMap<String, crate::fx::IndexSet<String>>,
+) -> Res<()> {
+  for (k, ds) in &deps {
+    for d in ds {
+      if d != "__varGroupHash__" && !vars.contains_key(d) {
+        bail(&format!(
+          "Unknown same-group reference \"{d}\" found while resolving \"{k}\" in defineVars()."
+        ))?;
+      }
+    }
+  }
+  for ds in deps.values_mut() {
+    ds.shift_remove("__varGroupHash__");
+  }
+  assert_no_cycles(&deps)
 }
 
 fn assert_no_cycles(deps: &IndexMap<String, crate::fx::IndexSet<String>>) -> Res<()> {

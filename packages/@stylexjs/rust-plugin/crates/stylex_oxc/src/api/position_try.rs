@@ -3,13 +3,13 @@
 use crate::fx::IndexMap;
 use oxc_ast::ast::*;
 
-use crate::api::first_arg;
+use crate::api::{first_arg, static_object};
 use crate::css::*;
 use crate::diagnostics::{self as err, Res, bail};
 use crate::eval::{Eval, Scope};
 use crate::options::Opts;
 use crate::transform::Cx;
-use crate::value::{Obj, Val};
+use crate::value::Obj;
 use stylex_css::utils::hash::create_hash;
 
 pub fn stylex_position_try(style: &Obj, opts: &Opts) -> Res<(String, Injectable)> {
@@ -43,15 +43,7 @@ pub fn stylex_position_try(style: &Obj, opts: &Opts) -> Res<(String, Injectable)
   } else {
     Some(format!("@position-try {name} {{{rtl_s}}}"))
   };
-  Ok((
-    name,
-    Injectable {
-      ltr,
-      rtl,
-      priority: 0.0,
-      ..Default::default()
-    },
-  ))
+  Ok((name, Injectable::new(ltr, rtl, 0.0)))
 }
 
 impl<'c> Cx<'c> {
@@ -63,13 +55,12 @@ impl<'c> Cx<'c> {
   ) -> Res<(String, Vec<Rule>)> {
     let mut ev = Eval::new(scope, self.opts);
     let arg = first_arg(c, api)?;
-    let style = match ev.eval(arg)? {
-      // Babel's top-level positionTry only knows firstThatWorks, not inline keyframes.
-      _ if !ev.side.is_empty() => bail(&err::non_static(api))?,
-      Some(Val::Obj(v)) => v,
-      Some(_) => bail(&err::non_style_object(api))?,
-      None => bail(&err::non_static(api))?,
-    };
+    let style = ev.eval(arg)?;
+    // Babel's top-level positionTry only knows firstThatWorks, not inline keyframes.
+    if !ev.side.is_empty() {
+      bail(&err::non_static(api))?;
+    }
+    let style = static_object(style, api)?;
     if style
       .keys()
       .any(|k| !VALID_PROPERTIES.contains(&k.as_str()))

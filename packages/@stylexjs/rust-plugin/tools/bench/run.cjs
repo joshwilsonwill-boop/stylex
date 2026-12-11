@@ -9,6 +9,7 @@
 
 // One benchmark for Babel and oxs on the same files.
 //
+//   yarn workspace @stylexjs/rust-plugin build:lto   (the addon users get; `build` is not LTO)
 //   yarn workspace @stylexjs/rust-plugin bench [--sets fixtures,apps,lots,private]
 //     [--modes warm,cold,first,pool] [--engines babel,oxs] [--reps 11] [--rounds 2]
 //     [--first-n 20] [--pool-threads 8] [--pool-iters 40] [--out .bench/run.json]
