@@ -592,6 +592,13 @@ function generate(seed, index) {
     } else body.push(`${form} ${name}${ann}${G.inner()}=${G.inner()}${call};${G.trailing()}`);
     ctx.tags.push(`create:${form}`);
     ctx.creates.push({ name, namespaces });
+    // a reference from a type only (gone once a type-stripping plugin has run)
+    if (syntax !== 'js' && R.p(0.08)) {
+      const plain = namespaces.filter((n) => /^[A-Za-z_$][\w$]*$/.test(n.name) && !['default', 'class', 'new'].includes(n.name));
+      const target = R.p(0.5) && plain.length ? `${name}.${R.pick(plain).name}` : name;
+      body.push(`${R.p(0.3) ? 'export ' : ''}type ${name}Ref${k} = { s: typeof ${target} };`);
+      ctx.tags.push('create:type-ref');
+    }
   }
   // an unused create, alone on its line
   if (R.p(0.03)) {

@@ -18,15 +18,16 @@ const H = "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.cr
 
 function run(which, code, kind, stylexFirst = true) {
   const plugin = which === 'babel' ? real.default ?? real : oxsBabel;
-  const strip = kind === 'ts' ? [ts, { isTSX: false }] : [flow];
+  const strip = kind === 'ts' ? [ts, { isTSX: false }] : kind === 'tsonly' ? [ts, { isTSX: true, onlyRemoveTypeImports: true }] : [flow];
+  if (kind === 'tsonly') kind = 'ts';
   const plugins = stylexFirst ? [[plugin, {}], strip] : [strip, [plugin, {}]];
   try {
-    const r = babel.transformSync(H + code, {
+    const r = babel.transformSync(code.startsWith('import type') ? code : H + code, {
       filename: kind === 'ts' ? '/app/src/a.ts' : '/app/src/a.js',
       babelrc: false,
       configFile: false,
-      parserOpts: { plugins: kind === 'ts' ? ['typescript'] : ['flow', 'jsx'] },
-      plugins,
+      parserOpts: { plugins: kind === 'ts' ? ['typescript', 'jsx'] : ['flow', 'jsx'] },
+      plugins: plugins.map((pl) => (pl[0] === ts ? [ts, { ...pl[1], isTSX: true }] : pl)),
     });
     return r.code;
   } catch (e) {
@@ -44,6 +45,13 @@ const programs = {
   'ts-value-inside-create': ['ts', "export const t = stylex.create({c: {color: 'green' as const}});"],
   'ts-stylex-after': ['ts', 'export const x = stylex.props(styles.a as any);', false],
   'flow-cast': ['flow', 'export const x = stylex.props((styles.a: any));'],
+  // A type-only StyleX import is gone when Babel adds the sx import, so it is named `stylex`.
+  'flow-type-import-with-sx': ['flow', "import type { StyleXStyles } from '@stylexjs/stylex';\nexport const C = (p: {s: StyleXStyles}) => <div sx={p.s} />;"],
+  'flow-type-specifiers-with-sx': ['flow', "import { type StyleXStyles } from '@stylexjs/stylex';\nexport const C = (p: {s: StyleXStyles}) => <div sx={p.s} />;"],
+  'ts-type-import-with-sx': ['ts', "import type { StyleXStyles } from '@stylexjs/stylex';\nexport const C = (p: {s: StyleXStyles}) => <div sx={p.s} />;"],
+  // `import { type A } from 'm'` stays as `import 'm'` with onlyRemoveTypeImports.
+  'ts-type-specifier-only-remove-type-imports': ['tsonly', "import { type Foo } from './types';\nexport const x = stylex.props(styles.a as any);"],
+  'flow-type-import-stylex-after': ['flow', "import type { StyleXStyles } from '@stylexjs/stylex';\nexport const C = (p: {s: StyleXStyles}) => <div sx={p.s} />;", false],
   'flow-cast-array': ['flow', 'export const x = stylex.props([(styles.a: any), styles.b]);'],
 };
 

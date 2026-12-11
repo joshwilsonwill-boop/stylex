@@ -98,6 +98,10 @@ Notes on the table:
 
 ## Recent speed work
 
+- **Smaller values.** `Val::VarsProxy` held two `String`s inline, which made every value 56
+  bytes. It now holds them behind an `Rc`, and a value is 32 bytes. Natively, alternating
+  builds: create-complex.js 304 to 290 µs, lotsOfStyles.js 419.7 to 409.8 ms, apps unchanged
+  (medians).
 - **Flow files on the TypeScript fast path.** The fast path's text checks searched byte pairs
   and every line; they now use memchr and look only at lines holding a keyword, and the Flow
   line index is built only when Flow's parser runs. `fast_prepare` on the 232 private corpus
@@ -109,7 +113,9 @@ Notes on the table:
   path now also takes `unknown`, `never` and `undefined` types, which Flow's parser reads as
   primitives with the same spans (245 private files take it, all equal to Flow's parser; 1,080
   of 5,000 `fuzz-types` programs). With both, oj is about 1.1 to 1.2x faster on those 240 files
-  (oj/oxs geomean 0.78 before, 0.82 and 0.90 in two runs after).
+  (oj/oxs geomean 0.78 before, 0.82 and 0.90 in two runs after). Files that go through
+  Flow's parser build the line index by jumping between line terminator bytes with memchr:
+  8.7 to 4.3 µs a file over the private corpus (same line starts on all 8,000 files).
 - **Less time around each call.** Three small changes, each checked with the output check.
   The JS thread now spins up to 1 ms for its transform's result instead of 50 µs while it is
   the only JS thread compiling (parking and waking cost 10 µs or more per call, more under
@@ -137,6 +143,14 @@ Notes on the table:
   The search for the first `sx` prop walked the whole tree whenever the text held `sx`, as in
   `MozOsxFontSmoothing`; it now walks only when an occurrence stands alone (no name character
   on either side). lotsOfStyles.js natively: 453.6 to 446.0 ms (median of 6, alternating).
+  Packing 163,547 rules for JS now checks for separators with memchr and prints whole
+  priorities as integers (the same text, checked on 2 million values), natively 439.5 to
+  421.3 ms (best of 6). Both together in Node, interleaved fresh processes: 1.3% faster.
+  In JS, the packed rules are read field by field with `indexOf` instead of one `split`,
+  whose array of 650,000 fields was garbage that the collector then promoted: reading the
+  rules of lotsOfStyles.js takes about 30 ms instead of 48 (median of 10), and the whole file
+  was 16% and 35% faster in two interleaved runs on a loaded host (load 60 to 75). App files
+  read their rules about 30% faster too (5 µs to 3.6 to 6.9 µs).
 - **First call: V8 code cache.** `js/index.js` is now a small loader. It compiles `main.js`
   (the API, the old `index.js`) and `options.js` with `vm.Script` and keeps V8's cached data
   in a per-user directory under the temp directory (`stylex-rust-plugin-<uid>`, mode 700),

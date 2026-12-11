@@ -71,6 +71,10 @@ pub struct Opts {
   /// `inputSourceMap`: a map object or JSON string to compose with, or `true` to read the
   /// file's own `sourceMappingURL` comment like Babel does (emit).
   pub input_source_map: Option<J>,
+  /// Per file, from js/babel.js when it compiles a reprint of the AST: (printed line, printed
+  /// column, original line) at each mapping, sorted. Debug `file:line` data reads the
+  /// original line through it, as Babel's nodes keep their source lines.
+  pub line_map: Option<Vec<(u32, u32, u32)>>,
   /// When to parse as Flow (`flow` option). See `parse.rs`.
   pub flow: crate::parse::FlowOptions,
   /// oxs only, set by js/babel.js. Folded props in JSX spreads and sx props print as
@@ -233,6 +237,7 @@ impl Opts {
           .get("inputSourceMap")
           .is_some_and(|v| !v.is_null() && *v != J::Bool(false)),
       },
+      line_map: None,
       input_source_map: o
         .get("inputSourceMap")
         .filter(|v| !v.is_null() && *v != &J::Bool(false))

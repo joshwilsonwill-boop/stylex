@@ -33,15 +33,15 @@
     "kind": "import-order"
   },
   {
-    "id": "type-import-stripped-sx-binding",
-    "note": "a type-only StyleX import removed by a type-stripping plugin: Babel names the added sx import stylex",
+    "id": "type-only-reference-under-strip",
+    "note": "a create() referenced elsewhere only from types: Babel removes it once a type-stripping plugin in the pass has removed the types",
     "pipelineOnly": true,
     "withPlugin": [
       "@babel/plugin-transform-typescript",
       "@babel/plugin-transform-flow-strip-types"
     ],
     "rewrite": [
-      "^import type [^;]*;",
+      "^(export )?type \\w+Ref\\d+ = \\{ s: typeof [\\w$.]+ \\};",
       "gm",
       ""
     ]

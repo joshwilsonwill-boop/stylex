@@ -994,6 +994,20 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
     if self.past_bail {
       *self.non_null = None;
     }
+    // A computed key Babel's evaluate resolves (`styles[k]` with a const `k`), for the dynamic
+    // namespace check below; the kept entry still names no property, as in Babel.
+    let evaluated_key = match it {
+      MemberExpression::ComputedMemberExpression(m) if prop.is_none() && obj.is_some() => {
+        let mut ev = Eval::new(self.scope, self.opts);
+        ev.disable_imports = true;
+        match ev.eval(&m.expression) {
+          Ok(Some(Val::Str(s))) => Some(s),
+          Ok(Some(Val::Num(n))) => Some(to_js_string(n)),
+          _ => None,
+        }
+      },
+      _ => None,
+    };
     // Babel cannot evaluate a dynamic namespace (`styles.fn`) here, nor a styles object read
     // before its declaration (`USED_BEFORE_DECLARATION`).
     if let Some(o) = &obj
@@ -1001,6 +1015,7 @@ impl<'k, 's, 'p, 'a> BailCollector<'k, 's, 'p, 'a> {
       && (it.span().start < sv.call.end
         || prop
           .as_ref()
+          .or(evaluated_key.as_ref())
           .is_some_and(|p| sv.created.dyn_text.contains_key(p.as_str())))
     {
       *self.non_null = None;

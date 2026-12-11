@@ -380,9 +380,10 @@ impl<'c> Cx<'c> {
     let side = std::mem::take(&mut ev.side);
     drop(ev);
     // Function values see the group itself, as Babel's self-reference proxy.
-    let prev = scope
-      .values
-      .insert(name.clone(), Val::VarsProxy(file.clone(), name.clone()));
+    let prev = scope.values.insert(
+      name.clone(),
+      Val::VarsProxy(std::rc::Rc::new((file.clone(), name.clone()))),
+    );
     let mut norm = Normalizer {
       scope: &*scope,
       opts: self.opts,

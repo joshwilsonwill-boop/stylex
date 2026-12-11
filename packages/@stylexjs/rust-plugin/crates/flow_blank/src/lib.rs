@@ -39,6 +39,11 @@ impl LineIndex {
         let mut starts = vec![0u32];
         let mut i = 0;
         while i < b.len() {
+            // Jump to the next byte that can start a line terminator.
+            match memchr::memchr3(b'\n', b'\r', 0xE2, &b[i..]) {
+                Some(n) => i += n,
+                None => break,
+            }
             match b[i] {
                 b'\n' => {
                     i += 1;

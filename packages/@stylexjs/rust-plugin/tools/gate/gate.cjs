@@ -421,6 +421,27 @@ async function main() {
         };
       },
     });
+    // The same corpus through an app-like Babel pipeline, js/babel.js against the Babel plugin
+    // (tests/private/pipeline.cjs). land.sh refuses fewer identical files or more oxs-only errors
+    // or semantic differences than main.
+    if (fs.existsSync(path.join(pkg, 'tests/private/pipeline.cjs'))) {
+      steps.push({
+        name: 'private corpus through a Babel pipeline (opt-in)',
+        run: () => node('private-pipeline', ['tests/private/pipeline.cjs', '--json', j('private-pipeline'), '--jobs', String(jobs)]),
+        ids: () => {
+          const w = readJson(j('private-pipeline'));
+          if (!w) return { ids: [], passed: 0, total: 0, note: 'no corpus' };
+          const sets = Object.entries(w.sets);
+          status.privatePipeline = { files: w.files, sets: Object.fromEntries(sets.map(([k, t]) => [k, { same: t.same, oxsErrorOnly: t.oxsErrorOnly, semantic: t.semantic }])) };
+          return {
+            ids: [],
+            passed: sets.reduce((n, [, t]) => n + t.same, 0),
+            total: w.files * sets.length,
+            note: sets.map(([k, t]) => `${k} ${t.same}/${w.files} same, ${t.semantic} semantic, ${t.oxsErrorOnly} oxs-only errors`).join('; '),
+          };
+        },
+      });
+    }
   }
 
   const results = await Promise.all(steps.map((s) => s.run()));

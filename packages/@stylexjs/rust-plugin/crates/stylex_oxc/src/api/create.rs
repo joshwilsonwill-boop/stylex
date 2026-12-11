@@ -349,7 +349,8 @@ impl<'c> Cx<'c> {
         if let ObjectPropertyKind::ObjectProperty(p) = p
           && let Some(k) = p.key.static_name()
         {
-          let line = crate::code_frame::line_col(self.code, p.span.start as usize).0;
+          let (line, col) = crate::code_frame::line_col(self.code, p.span.start as usize);
+          let line = original_line(self.opts, line, col);
           if !short.is_empty() {
             tags.insert(
               crate::eval::str_of(k.as_js_str()),
@@ -724,4 +725,18 @@ pub(crate) fn flow_cast_follows(code: &str, end: u32) -> bool {
   };
   let ty = ty.trim_start();
   !(ty.starts_with("const") && !ident(&ty[5..]))
+}
+
+/// The file's line of a position in the compiled text: through `Opts::line_map` when the text
+/// is a reprint (the last mapping at or before the position on its line), else the line itself.
+fn original_line(opts: &Opts, line: usize, col: usize) -> usize {
+  let Some(map) = &opts.line_map else {
+    return line;
+  };
+  let (l, c) = (line as u32, col as u32);
+  let i = map.partition_point(|&(ml, mc, _)| (ml, mc) <= (l, c));
+  match i.checked_sub(1).map(|j| map[j]) {
+    Some((ml, _, orig)) if ml == l => orig as usize,
+    _ => line,
+  }
 }

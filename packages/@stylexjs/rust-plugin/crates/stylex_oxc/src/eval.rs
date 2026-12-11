@@ -614,7 +614,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         .parse::<usize>()
         .ok()
         .map(|i| a.get(i).cloned().unwrap_or(Val::Undefined)),
-      Val::VarsProxy(file, export) => Some(self.proxy_get(file, export, key)),
+      Val::VarsProxy(p) => Some(self.proxy_get(&p.0, &p.1, key)),
       _ => None,
     }
   }
@@ -704,7 +704,7 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           _ => Val::Undefined,
         },
       },
-      Val::VarsProxy(f, e) => self.proxy_get(f, e, key),
+      Val::VarsProxy(p) => self.proxy_get(&p.0, &p.1, key),
       // Host values are read live, as Babel reads them.
       Val::JsObj(id, _) | Val::JsFn(id) => host_op(&[
         Val::Str("get".into()),
@@ -1018,7 +1018,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
           if let Some(src) = self.scope.imports.var_sources.get(name) {
             self.scope.used_imports.borrow_mut().insert(*src);
           }
-          return Ok(Some(Val::VarsProxy(file.clone(), export.clone())));
+          return Ok(Some(Val::VarsProxy(std::rc::Rc::new((
+            file.clone(),
+            export.clone(),
+          )))));
         }
         if let Some((path, export)) = self.scope.imports.files.get(name) {
           let (path, export) = (path.clone(), export.clone());
@@ -1253,9 +1256,10 @@ impl<'s, 'p, 'a> Eval<'s, 'p, 'a> {
         Some(v) => v,
         None => return Ok(None),
       };
-      if let Val::VarsProxy(f, e) = &cur
+      if let Val::VarsProxy(p) = &cur
         && static_levels >= 2
       {
+        let (f, e) = (&p.0, &p.1);
         let parts: Vec<std::borrow::Cow<str>> = chain[..static_levels]
           .iter()
           .map(|l| static_key(l).unwrap())

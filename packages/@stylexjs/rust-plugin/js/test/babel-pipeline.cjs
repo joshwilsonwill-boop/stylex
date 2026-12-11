@@ -120,3 +120,12 @@ console.log('ok hermes annotated catch parameter, call type arguments');
   }
 }
 console.log('ok hermes call type arguments that read as comparisons');
+
+// A Flow file (the flow parser plugin, an @flow comment first) whose compiled text gains an import
+// above that comment (sx): call type arguments stay type arguments when it is read back.
+{
+  const code = "// @flow\nexport function C() {\n  const [a, b] = useState<string>(x);\n  const m = new Map<string, number>();\n  return <span sx={[]} />;\n}\n";
+  const run7 = (plugin) => babel.transformSync(code, { babelrc: false, configFile: false, filename: '/app/f.js', parserOpts: { plugins: ['jsx', 'flow'] }, plugins: [[plugin, {}]] }).code;
+  assert.strictEqual(run7(adapter), run7(real), '@flow file with call type arguments and an added import');
+}
+console.log('ok @flow call type arguments with an added import');

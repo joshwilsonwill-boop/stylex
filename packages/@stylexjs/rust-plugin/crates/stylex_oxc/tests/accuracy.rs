@@ -789,3 +789,22 @@ fn sx_after_a_bailed_spread_hoists_second() {
     "{text}"
   );
 }
+
+// fuzz2 650db130. A bailed props() call whose first array element calls a dynamic style through
+// a computed key (`st2[k3]()`): Babel cannot evaluate the dynamic namespace there, as with
+// `st2.active`, so the later namespace keeps its null longhands.
+#[test]
+fn computed_dynamic_namespace_before_a_kept_namespace_keeps_nulls() {
+  let code = "import { create, props } from '@stylexjs/stylex';\nconst k3 = 'active';\nconst styles = create({ b2: { flex: 1 } });\nexport const st2 = create({ active: () => ({}) });\nexport function C() {\n  return props([st2[k3](), styles.b2]);\n}\n";
+  let out = compile(code, json!({"filename": "/app/a.js"}));
+  let text = code_of(&out);
+  let direct_code = code.replace("st2[k3]()", "st2.active()");
+  let direct_out = compile(&direct_code, json!({"filename": "/app/a.js"}));
+  let direct = code_of(&direct_out);
+  assert!(direct.contains(": null"), "{direct}");
+  assert_eq!(
+    text.matches(": null").count(),
+    direct.matches(": null").count(),
+    "{text}"
+  );
+}

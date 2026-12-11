@@ -175,6 +175,29 @@ fn comment_above_and_after(program: &Program<'_>, code: &str, start: u32, end: u
     .is_some_and(|c| c.span.end == prev_end)
 }
 
+/// A removed last statement with a comment after it on its line: Babel moves the comment to the
+/// previous statement and spaces it by the file's lines, so two or more line breaks there print
+/// a blank line. The output keeps only the breaks before the removed text, so it needs one more
+/// when those are fewer than two.
+fn far_comment_after_removed_last(program: &Program<'_>, code: &str, start: u32, end: u32) -> bool {
+  if program.body.last().is_none_or(|st| st.span().end != end) {
+    return false;
+  }
+  let after = &code[end as usize..];
+  let rest = after.trim_start_matches([' ', '\t']);
+  if !(rest.starts_with("//") || rest.starts_with("/*")) {
+    return false;
+  }
+  let prev_end = code[..start as usize].trim_end().len();
+  if prev_end == 0 {
+    return false;
+  }
+  let breaks = |t: &str| t.matches('\n').count();
+  let kept = breaks(&code[prev_end..start as usize]);
+  let source = kept + breaks(&code[start as usize..end as usize]);
+  source >= 2 && kept < 2
+}
+
 impl<'a> Scan<'a, '_> {
   fn check_replacement(&mut self, idx: usize, span: Span) {
     let text = self.texts[idx].trim_start();
@@ -520,7 +543,11 @@ pub(crate) fn scan_program(
   // above and a same-line comment after it, Babel's printer leaves a blank line between them.
   // Leaving the removed line empty reproduces that.
   for (i, (s, e, t)) in edits.list.iter().enumerate() {
-    if s < e && t.is_empty() && comment_above_and_after(program, code, *s, *e) {
+    if s < e
+      && t.is_empty()
+      && (comment_above_and_after(program, code, *s, *e)
+        || far_comment_after_removed_last(program, code, *s, *e))
+    {
       fixes.push((i, Fix::Newline));
     }
   }

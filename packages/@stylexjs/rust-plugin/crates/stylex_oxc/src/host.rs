@@ -294,7 +294,7 @@ const PACK_MARK: char = '\u{2}';
 /// with a separator in it. Those use the JSON form.
 pub fn rules_packed(out: &crate::transform::Output) -> Option<String> {
   use std::fmt::Write;
-  let clean = |s: &str| !s.bytes().any(|b| b <= 2);
+  let clean = |s: &str| memchr::memchr3(0, 1, 2, s.as_bytes()).is_none();
   let mut t = String::with_capacity(
     1 + out
       .rules
@@ -319,8 +319,15 @@ pub fn rules_packed(out: &crate::transform::Output) -> Option<String> {
     t.push(PACK_SEP);
     t.push_str(inj.rtl.as_deref().unwrap_or(PACK_NULL));
     t.push(PACK_SEP);
-    // Shortest round-trip text, so JS `+text` gives the same number JSON.parse would.
-    let _ = write!(t, "{}", inj.priority);
+    // Shortest round-trip text, so JS `+text` gives the same number JSON.parse would. Whole
+    // priorities (most of them) print as integers, which is the same text, without the float
+    // formatter.
+    let p = inj.priority;
+    if p.fract() == 0.0 && p.abs() < 1e15 && !(p == 0.0 && p.is_sign_negative()) {
+      let _ = write!(t, "{}", p as i64);
+    } else {
+      let _ = write!(t, "{p}");
+    }
   }
   Some(t)
 }
@@ -607,6 +614,7 @@ impl Compiler {
     syntax_hint: Option<String>,
     input_source_map: Option<String>,
     prefix: Option<String>,
+    line_map: Option<Vec<u32>>,
   ) -> Result<TransformOutput> {
     use crate::compiler_thread::{Outcome, Work, ensure_js_stack, run_on_compiler_thread};
     ensure_js_stack()?;
@@ -621,6 +629,7 @@ impl Compiler {
       filename,
       syntax_hint,
       input_source_map,
+      line_map,
       lone: self.lone || source_lone,
       mapped: self.mapped || source_mapped,
     };

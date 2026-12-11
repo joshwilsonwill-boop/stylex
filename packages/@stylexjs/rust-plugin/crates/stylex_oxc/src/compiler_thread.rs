@@ -58,6 +58,8 @@ pub enum Work {
     filename: Option<String>,
     syntax_hint: Option<String>,
     input_source_map: Option<String>,
+    /// Printed-to-original lines for debug data (`Opts::line_map`), flat triples.
+    line_map: Option<Vec<u32>>,
     /// The input or the options have lone surrogates (`host::run_lone`).
     lone: bool,
     /// The input or the options have characters in the mapped range.
@@ -318,6 +320,7 @@ fn run_work(work: Work) -> std::result::Result<Outcome, String> {
       filename,
       syntax_hint,
       input_source_map,
+      line_map,
       lone,
       mapped,
     } => {
@@ -339,7 +342,15 @@ fn run_work(work: Work) -> std::result::Result<Outcome, String> {
           Value::String(t)
         }
       });
+      opts.line_map = line_map.map(|v| {
+        v.as_chunks::<3>()
+          .0
+          .iter()
+          .map(|c| (c[0], c[1], c[2]))
+          .collect()
+      });
       let (r, lone) = host::run_lone(&code, &opts, lone, mapped);
+      opts.line_map = None;
       opts.filename = None;
       opts.syntax_hint = None;
       opts.input_source_map = None;

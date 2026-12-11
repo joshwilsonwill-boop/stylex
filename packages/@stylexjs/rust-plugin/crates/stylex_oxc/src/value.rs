@@ -16,8 +16,9 @@ pub enum Val {
   Str(String),
   Arr(Rc<Vec<Val>>),
   Obj(Rc<Obj>),
-  /// A `defineVars` export of another `.stylex` file: (canonical file name, export name).
-  VarsProxy(String, String),
+  /// A `defineVars` export of another `.stylex` file: (canonical file name, export name). Shared
+  /// behind an `Rc`, which keeps `Val` to two words of payload.
+  VarsProxy(Rc<(String, String)>),
   /// A JS function from the options (an `env` function), by its id in the JS-side table.
   /// Call it with `crate::eval::call_js`.
   JsFn(u32),
@@ -212,7 +213,7 @@ pub fn js_str(v: &Val, proxy_str: &dyn Fn(&str, &str) -> String) -> String {
       out
     },
     Val::Obj(_) => "[object Object]".into(),
-    Val::VarsProxy(f, e) => proxy_str(f, e),
+    Val::VarsProxy(p) => proxy_str(&p.0, &p.1),
     Val::Closure(..) => CLOSURE_SOURCE.into(),
     Val::JsFn(_) => "function () { [native code] }".into(),
     Val::JsObj(id, _) => crate::eval::host_string(*id),

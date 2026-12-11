@@ -25,7 +25,7 @@ const dropJsxSpace = () => ({
   },
 });
 
-function run(which, code, before = [hermes]) {
+function run(which, code, before = [hermes], options = {}) {
   const plugin = which === 'babel' ? real.default ?? real : oxsBabel;
   try {
     return babel.transformSync(code, {
@@ -33,7 +33,7 @@ function run(which, code, before = [hermes]) {
       babelrc: false,
       configFile: false,
       ...(before.includes(hermes) ? {} : { parserOpts: { plugins: ['jsx', 'flow'] } }),
-      plugins: [...before, [plugin, {}]],
+      plugins: [...before, [plugin, options]],
     }).code;
   } catch (e) {
     return { threw: String(e && e.message).split('\n')[0].replace(/^(?:[A-Za-z]:)?[^:]*\.js: /, '') };
@@ -60,6 +60,11 @@ cases['flow-strip-before-line-pragma'] = (_c, { which }) => run(which, '// @flow
 cases['flow-strip-before-pragma-with-text'] = (_c, { which }) => run(which, '/**\n * Header\n * @flow\n */\n' + T, [flowStrip]);
 cases['hermes-docblock-line'] = (_c, { which }) => run(which, '// @flow\n' + T);
 cases['hermes-docblock-block'] = (_c, { which }) => run(which, '/* @flow */\n' + T);
+// Debug data names the file's lines, not the reprint's (lowered components move lines).
+const debugOpts = { dev: true, debug: true, unstable_moduleResolution: { type: 'haste' } };
+const lowered = "import stylex from '@stylexjs/stylex';\ncomponent A(label: string, kind: string) {\n  return (\n    <div title=\"t\">\n      <span {...stylex.props(styles.a)}>\n        {label}\n      </span>\n    </div>\n  );\n}\ncomponent B(\n) {\n  return (\n    <section id=\"s\">\n      <p {...stylex.props(styles.b)}>\n      </p>\n    </section>\n  );\n}\nconst styles = stylex.create({\n  a: {\n    color: 'red',\n  },\n  b: {\n  },\n});\n";
+cases['debug-lines-after-components'] = (_c, { which }) => run(which, lowered, [hermes], debugOpts);
+cases['debug-lines-one-line-create'] = (_c, { which }) => run(which, lowered.replace(/stylex\.create\(\{[\s\S]*\}\);/, "stylex.create({a: {color: 'red'}, b: {}});"), [hermes], debugOpts);
 const spaced = H + 'export function F() {\n  return (\n    <div {...stylex.props(styles.a)}>\n      <i />\n      {1}\n      <b>\n        x\n      </b>\n    </div>\n  );\n}\n';
 cases['children-without-space-from-earlier-plugin'] = (_compile, { which }) => run(which, spaced, [dropJsxSpace]);
 module.exports = cases;

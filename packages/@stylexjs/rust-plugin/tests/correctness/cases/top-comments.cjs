@@ -1,5 +1,6 @@
 // Comments above the file's first statement when the compiler adds imports at the top
-// (runtime injection), and when the injection import merges into one the file has.
+// (runtime injection), and when the injection import merges into one the file has. Also a
+// comment left after an unused create() the compiler removes.
 // Only the Babel output's layout is compared, so the transformSync form runs through the
 // package's Babel plugin too.
 
@@ -56,4 +57,11 @@ cases['flow-line-inject-string-merged-named-source'] = (compile, { which }) =>
     runtimeInjection: '@stylexjs/stylex/lib/stylex-inject',
     importSources: [{ from: 'react-strict-dom', as: 'css' }],
   });
+const removed = {
+  'removed-create-multiline-then-comment': "import {create} from '@stylexjs/stylex';\nconst styles =\n  create\n  ({}\n); // note\n",
+  'removed-create-one-line-then-comment': "import {create} from '@stylexjs/stylex';\nconst styles = create({}); // note\n",
+  'removed-create-after-blank-then-comment': "import {create} from '@stylexjs/stylex';\n\nconst styles = create({}); // note\n",
+  'removed-create-then-block-comment': "import {create} from '@stylexjs/stylex';\nconst styles =\n  create({}); /* note */\n",
+};
+for (const [name, code] of Object.entries(removed)) cases[name] = (compile, { which }) => printed(compile, which, code, {});
 module.exports = cases;

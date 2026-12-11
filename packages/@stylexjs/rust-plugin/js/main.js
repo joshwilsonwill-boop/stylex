@@ -535,13 +535,27 @@ function untag(_key, v) {
   return v;
 }
 // The packed form (host.rs rules_packed): \u0002, then class \0 ltr \0 rtl \0 priority per
-// rule, joined by \0, with \u0001 for a null rtl. Splitting is about 3x faster than JSON.parse.
+// rule, joined by \0, with \u0001 for a null rtl. Reading it is about 3x faster than JSON.parse,
+// and reading field by field is faster than one split, whose array of every field is garbage
+// (lotsOfStyles.js: about 30 against 48 ms).
 function unpackRules(text) {
-  const f = text.slice(1).split('\u0000');
-  const out = new Array(f.length / 4);
-  for (let i = 0, j = 0; i < f.length; i += 4, j++) {
-    const rtl = f[i + 2];
-    out[j] = [f[i], { ltr: f[i + 1], rtl: rtl === '\u0001' ? null : rtl }, +f[i + 3]];
+  const out = [];
+  const n = text.length;
+  let p = 1;
+  while (p < n) {
+    let q = text.indexOf('\u0000', p);
+    const className = text.slice(p, q);
+    p = q + 1;
+    q = text.indexOf('\u0000', p);
+    const ltr = text.slice(p, q);
+    p = q + 1;
+    q = text.indexOf('\u0000', p);
+    const rtl = q - p === 1 && text.charCodeAt(p) === 1 ? null : text.slice(p, q);
+    p = q + 1;
+    q = text.indexOf('\u0000', p);
+    if (q < 0) q = n;
+    out.push([className, { ltr, rtl }, +text.slice(p, q)]);
+    p = q + 1;
   }
   return out;
 }
@@ -579,7 +593,9 @@ function verifyOutput(text, filename, syntaxHint) {
 // Transforms run in this process (js/index.js keeps a code cache that covers them).
 let transforms = 0;
 
-function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows = true) {
+// `lineMap` (js/babel.js, a reprint): [printed line, printed column, original line, ...] for
+// debug data lines (Opts::line_map).
+function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows = true, lineMap = undefined) {
   transforms++;
   let out;
   let failure = null;
@@ -597,6 +613,7 @@ function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows
       filename == null ? syntaxHint : undefined,
       inputMapText(inputSourceMap),
       entry.prefix,
+      lineMap,
     );
   } catch (e) {
     failure = e;
@@ -611,7 +628,7 @@ function run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows
     // A string method needed the host (normalize() or localeCompare() beyond ASCII): compile
     // again with a callback. The entry keeps it for later files.
     entry.callJs = makeCallJs(entry.fns, host);
-    return run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows);
+    return run(entry, code, filename, syntaxHint, inputSourceMap, prefixHostThrows, lineMap);
   }
   if (failure !== null) throw toError(failure);
   if (out.lone) unmapLone(out);
@@ -690,11 +707,11 @@ function createCompiler(options = {}) {
   };
 }
 
-function transformWith(options, code, filename, plugins, inputSourceMap, prefixHostThrows) {
+function transformWith(options, code, filename, plugins, inputSourceMap, prefixHostThrows, lineMap) {
   // Options are re-checked per file (cheap), so changes made in place take effect.
   const e = options.flow == null && flowAll(plugins) ? entryFor(withParserPlugins(options, plugins)) : entryFor(options);
   const hint = plugins ? syntaxHint(plugins.map((p) => (Array.isArray(p) ? p[0] : p))) : undefined;
-  return run(e, code, filename, hint, inputSourceMap, prefixHostThrows);
+  return run(e, code, filename, hint, inputSourceMap, prefixHostThrows, lineMap);
 }
 
 /** processStylexRules(rules, config) -> css. Same contract as the Babel plugin's. */
@@ -717,7 +734,7 @@ function processStylexRules(rules, config = {}) {
 module.exports = { transformSync, createCompiler, processStylexRules };
 // For js/babel.js: createCompiler's transform, but a callback's throw comes out as a HostThrow.
 Object.defineProperty(module.exports, 'transformInBabel', {
-  value: (options, code, filename, plugins, inputSourceMap) => transformWith(options, code, filename, plugins, inputSourceMap, false),
+  value: (options, code, filename, plugins, inputSourceMap, lineMap) => transformWith(options, code, filename, plugins, inputSourceMap, false, lineMap),
 });
 Object.defineProperty(module.exports, 'HostThrow', { value: HostThrow });
 Object.defineProperty(module.exports, 'transformCount', { value: () => transforms });

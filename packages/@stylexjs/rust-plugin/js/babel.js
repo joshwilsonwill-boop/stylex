@@ -139,6 +139,27 @@ function pluginName(p) {
 // leaves parserOpts.plugins empty, so retry with the common syntax plugins. hermes-parser reads
 // every file as Flow, so then Flow is on for the whole file too: without `all`, Babel's Flow
 // plugin needs an `@flow` comment first to read `f<?T>(x)` and `new C<T>()` as type arguments.
+// Whether a comment before the file's first token has @flow (Babel's flow plugin takes the first
+// comment there with @flow or @noflow; strings and semicolons, as in 'use strict';, do not end
+// the search): how that plugin decides to read ambiguous type arguments.
+function flowPragma(code) {
+  const text = String(code).replace(/^#![^\n]*/, '');
+  const comment = /\s*(?:\/\*([\s\S]*?)\*\/|\/\/([^\n]*)|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|;)/y;
+  let at = 0;
+  for (;;) {
+    comment.lastIndex = at;
+    const m = comment.exec(text);
+    if (m == null) return false;
+    if (m[1] == null && m[2] == null) {
+      at = comment.lastIndex;
+      continue;
+    }
+    const pragma = /\*?\s*@((?:no)?flow)\b/.exec(m[1] ?? m[2]);
+    if (pragma != null) return pragma[1] === 'flow';
+    at = comment.lastIndex;
+  }
+}
+
 // hermes-parser as babel-plugin-syntax-hermes-parser finds it from the project, or null.
 let hermesParserCache;
 function hermesParser(file) {
@@ -161,6 +182,12 @@ function parse(code, file, readBack = false) {
   // `f<T>(x)` would parse as the comparisons `f < T > x`.
   if (overrides.length && !names.includes('typescript') && !/\.tsx?$/.test(file.opts.filename || '')) {
     return parseFlow(code, file, parserOpts, overrides, readBack);
+  }
+  // Babel's flow plugin reads `f<T>(x)` as type arguments only when an @flow comment comes first
+  // (or with `all`). The file had one; compiled text may not (an added import goes above it).
+  if (readBack && names.includes('flow') && flowPragma(file.code)) {
+    const plugins = (parserOpts.plugins || []).map((p) => (pluginName(p) === 'flow' ? ['flow', { ...(Array.isArray(p) ? p[1] : {}), all: true }] : p));
+    return parser.parse(code, { ...parseOptions(file, parserOpts), plugins });
   }
   try {
     return parser.parse(code, parseOptions(file, parserOpts));
@@ -320,6 +347,13 @@ function blankWrappers(code, program, types) {
     while (i < code.length && /[\s)]/.test(code[i])) i++;
     return words.some((w) => code.startsWith(w, i)) ? i : -1;
   };
+  // A type-only import is gone before Babel's StyleX adds its own imports (it names the sx
+  // namespace `stylex` then, not `_stylex`).
+  // Only `import type` and `import typeof` as a whole: `import { type A } from 'm'` may stay as
+  // `import 'm'` (TypeScript's onlyRemoveTypeImports).
+  for (const st of program.body) {
+    if (st.type === 'ImportDeclaration' && (st.importKind === 'type' || st.importKind === 'typeof')) ranges.push([st.start, st.end]);
+  }
   const visit = (node) => {
     if (types.has(node.type)) {
       const e = node.expression;
@@ -362,8 +396,7 @@ function blankWrappers(code, program, types) {
   t.traverseFast(program, (n) => {
     if (types.has(n.type)) any = true;
   });
-  if (!any) return code;
-  visit(program);
+  if (any) visit(program);
   if (ranges.length === 0) return code;
   const chars = code.split('');
   for (const [s, e] of ranges) {
@@ -896,6 +929,18 @@ function mapErrorPositions(file, code, copied, source, printMap) {
   };
 }
 
+// Debug data (`file:line` on namespaces and data-style-src) of a reprint: the compiler maps the
+// printed lines back through the generator's mappings, as Babel's nodes keep the file's lines.
+function lineMapOf(printMap, options) {
+  if (printMap == null || !(options.debug || options.dev)) return undefined;
+  const out = [];
+  for (const m of printMap) {
+    if (m.original == null) continue;
+    out.push(m.generated.line, m.generated.column, m.original.line);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 // ---------------------------------------------------------------- the plugin
 
 function toBabelError(error, file) {
@@ -1021,7 +1066,7 @@ function stylexOxsPlugin(api, rawOptions) {
           let result;
           try {
             const input = wantMap && file.inputMap != null ? file.inputMap.toObject() : undefined;
-            result = transformInBabel(compilerOptions, code, file.opts.filename, (file.opts.parserOpts || {}).plugins, input);
+            result = transformInBabel(compilerOptions, code, file.opts.filename, (file.opts.parserOpts || {}).plugins, input, lineMapOf(printMap, compilerOptions));
           } catch (error) {
             // Babel logs its option diagnostics before it visits the file, so they show even
             // when the file then throws.

@@ -1,0 +1,18 @@
+{
+  "note": "flow-strip-types in the same pass and a create() referenced elsewhere only from types (typeof styles.b): the types are gone by Program exit, so Babel removes the now unreferenced styles declaration. oxs keeps it",
+  "filename": "$ROOT/src/C.js",
+  "syntax": "flow",
+  "options": {},
+  "files": [],
+  "pipeline": {
+    "plugins": [
+      [
+        "@babel/plugin-transform-flow-strip-types",
+        {}
+      ]
+    ],
+    "presets": [],
+    "stylexAt": 0
+  },
+  "code": "/**\n * @flow\n */\nimport * as stylex from \"@stylexjs/stylex\";\nconst styles = stylex.create({ a: { color: \"red\" }, b: { color: \"blue\" } });\ntype P = { s: typeof styles.b };\nexport function C(): React.Node {\n  return <div {...stylex.props(styles.a)} />;\n}\n"
+}
